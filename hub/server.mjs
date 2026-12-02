@@ -48,7 +48,7 @@ function execFileAsync(exe, args, opts = {}) {
 
 function loadOrCreateConfig() {
   if (fs.existsSync(CONFIG_PATH)) {
-    return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
   }
   const cfg = {
     host: "127.0.0.1",
@@ -377,6 +377,9 @@ function createMcpServer() {
     },
     async ({ conversationId, tailLines }) => {
       audit("read_conversation_transcript", { conversationId, tailLines });
+      if (!isValidTaskId(conversationId)) {
+        return { content: [{ type: "text", text: `Invalid conversationId: ${conversationId}` }], isError: true };
+      }
       const p = path.join(BRAIN_DIR, conversationId, ".system_generated", "logs", "transcript.jsonl");
       if (!fs.existsSync(p)) {
         return { content: [{ type: "text", text: `Transcript not found: ${p}` }], isError: true };
@@ -572,7 +575,7 @@ function createMcpServer() {
       }
 
       const child = taskProcesses.get(taskId);
-      const pid = child?.pid || task.pid;
+      const pid = child?.pid || null;
       task.status = "cancelled";
       task.finishedAt = new Date().toISOString();
       task.stderrTail = (task.stderrTail || "") + "\n[Cancelled by cancel_task]";
@@ -594,7 +597,14 @@ function createMcpServer() {
       return {
         content: [{
           type: "text",
-          text: JSON.stringify({ ok: true, id: task.id, pid: pid || null, status: "cancelled", killed }, null, 2)
+          text: JSON.stringify({
+            ok: true,
+            id: task.id,
+            pid,
+            status: "cancelled",
+            killed,
+            ...(pid ? {} : { note: "Process handle not owned by current hub instance (skipped PID kill to avoid killing a reused PID)." })
+          }, null, 2)
         }]
       };
     }
@@ -1274,8 +1284,27 @@ const httpServer = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST") {
+    const MAX_BODY_BYTES = 10 * 1024 * 1024;
     const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    let totalBytes = 0;
+    try {
+      for await (const chunk of req) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Payload Too Large (max 10MB)" }));
+          return;
+        }
+        chunks.push(chunk);
+      }
+    } catch {
+      if (!res.headersSent) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Request stream error" }));
+      }
+      return;
+    }
+
     let body;
     try {
       body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -1291,8 +1320,16 @@ const httpServer = http.createServer(async (req, res) => {
       transport.close().catch(() => {});
       server.close().catch(() => {});
     });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } catch (err) {
+      audit("http_error", err?.message || String(err));
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Internal MCP transport error" }));
+      }
+    }
     return;
   }
 

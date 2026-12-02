@@ -32,15 +32,15 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    cloudflared tunnel route dns gemini-hub mcp.<user-domain>
    ```
    Copy `hub/tunnel-config.example.yml` → `hub/tunnel-config.yml`, fill in the tunnel UUID, credentials JSON path, and hostname, and set `publicDomain` in `hub/config.json`. Always keep `--protocol http2` in `run-all.mjs` for stability.
-4. **CRITICAL — Start on the Real Interactive Desktop (`WinSta0\Default`)**:
+5. **CRITICAL — Start on the Real Interactive Desktop (`WinSta0\Default`)**:
    - **DO NOT** start `run-all.mjs` directly from a sandboxed agent shell (`exebox-*` isolated desktop), or `desktop_list_windows` will return `0 windows` and `desktop_get_desktop_state` will fail with `BitBlt failed (0x80070006)`.
    - Instead, register and start the interactive Windows Scheduled Task:
      ```powershell
      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -RegisterTask
      ```
-5. **Optional — Gemini CLI Free API Key Mode**:
+6. **Optional — Gemini CLI Free API Key Mode**:
    - Personal OAuth login for `Gemini CLI` is deprecated; if the user wants `dispatch_gemini_cli`, configure `%USERPROFILE%\.gemini\settings.json` with `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`, set User env `GEMINI_API_KEY` (from a billing-disabled free-tier Google AI Studio project) and `GEMINI_CLI_TRUST_WORKSPACE=true`.
-6. **Verify End-to-End**:
+7. **Verify End-to-End**:
    ```powershell
    node .\scripts\verify.mjs
    ```
@@ -49,7 +49,7 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    - `tools/list` returns all 30+ tools
    - `desktop_list_windows` returns `> 0` visible windows
    - `desktop_ocr_find` returns detected lines and `(cx, cy)` coordinates
-7. **Connect Gemini**:
+8. **Connect Gemini**:
    - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Apps / Custom apps → Add Custom App**
    - Paste `https://<publicDomain><secretPath>` (or the URL printed in `hub/current-public-url.txt`) and save.
    - **Mobile tip**: Conversations started on desktop/web continue to work with MCP inside the mobile Gemini App; to start a brand-new MCP conversation on mobile, open `gemini.google.com` in a mobile browser.

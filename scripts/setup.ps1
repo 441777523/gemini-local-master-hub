@@ -44,10 +44,14 @@ if (-not (Test-Path $ConfigPath)) {
     geminiCliPath = "gemini.cmd"
     cuaDriverPath = "$env:LOCALAPPDATA\Programs\Cua\cua-driver\bin\cua-driver.exe"
     cocosCreatorPath = ""
+    safeCleanupScript = ""
+    memoryFilePath = ""
+    geminiApiKey = ""
     maxOutputChars = 32000
   }
-  $cfg | ConvertTo-Json -Depth 4 | Set-Content -Path $ConfigPath -Encoding UTF8
-  Write-Host "  Created $ConfigPath"
+  $json = $cfg | ConvertTo-Json -Depth 4
+  [System.IO.File]::WriteAllText($ConfigPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+  Write-Host "  Created $ConfigPath (UTF-8 without BOM)"
   Write-Host "  Your private secretPath: /mcp-$secretHex (KEEP SECRET!)"
 } else {
   Write-Host "  Keeping existing $ConfigPath"

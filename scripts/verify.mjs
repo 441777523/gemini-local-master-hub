@@ -10,7 +10,7 @@ if (!fs.existsSync(CONFIG_PATH)) {
   process.exit(1);
 }
 
-const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
 const baseArg = process.argv[2];
 const BASE = baseArg
   ? baseArg.replace(/\/+$/, "")

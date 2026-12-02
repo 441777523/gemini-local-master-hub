@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -13,7 +13,7 @@ if (!fs.existsSync(CONFIG_FILE)) {
   process.exit(1);
 }
 
-const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
+const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, ""));
 const port = cfg.port || 28790;
 const cfBin = fs.existsSync(path.join(ROOT, "bin", "cloudflared.exe"))
   ? path.join(ROOT, "bin", "cloudflared.exe")
@@ -113,14 +113,23 @@ function startTunnel() {
   });
 }
 
+function killTree(child) {
+  if (!child?.pid) return;
+  try {
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 });
+  } catch {
+    try { child.kill("SIGKILL"); } catch {}
+  }
+}
+
 function shutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[hub-daemon] Received ${sig}, shutting down...`);
   if (mcpTimer) clearTimeout(mcpTimer);
   if (cfTimer) clearTimeout(cfTimer);
-  try { cfChild?.kill(); } catch {}
-  try { mcpChild?.kill(); } catch {}
+  killTree(cfChild);
+  killTree(mcpChild);
   process.exit(0);
 }
 
