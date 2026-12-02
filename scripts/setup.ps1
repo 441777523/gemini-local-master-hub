@@ -2,6 +2,8 @@ param(
   [string]$PublicDomain = "",
   [string]$TunnelName = "gemini-hub",
   [string[]]$AllowedRoots = @($env:USERPROFILE),
+  [string]$AgyStandardModel = "",
+  [string]$AgyHeavyModel = "",
   [switch]$AllowAllPaths,
   [switch]$RegisterTask
 )
@@ -37,8 +39,8 @@ if (-not (Test-Path $ConfigPath)) {
     publicDomain = $PublicDomain
     tunnelName = $TunnelName
     agyPath = "$env:LOCALAPPDATA\agy\bin\agy.exe"
-    agyStandardModel = ""
-    agyHeavyModel = ""
+    agyStandardModel = $AgyStandardModel
+    agyHeavyModel = $AgyHeavyModel
     geminiCliPath = "gemini.cmd"
     cuaDriverPath = "$env:LOCALAPPDATA\Programs\Cua\cua-driver\bin\cua-driver.exe"
     cocosCreatorPath = ""
@@ -79,4 +81,8 @@ if ($RegisterTask) {
   Write-Host "[4/4] Skipping Scheduled Task registration. Re-run with -RegisterTask to start on real interactive desktop."
 }
 
+Write-Host "`n[Tip] Antigravity Model Selection (Optional & Changeable Anytime):" -ForegroundColor Cyan
+Write-Host "  Run 'agy models' to inspect available Antigravity model IDs on this machine."
+Write-Host "  Set 'agyStandardModel' (routine tasks) and 'agyHeavyModel' (complex tasks) in hub/config.json."
+Write-Host "  Leave them empty to use your local agy.exe default model — you can change them anytime in config.json or per-task in chat."
 Write-Host "`nDone! Run 'node scripts/verify.mjs' after starting the daemon to verify all tools."

@@ -130,6 +130,8 @@ flowchart TB
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -AllowedRoots @("D:\projects") -RegisterTask
    ```
    > 首次运行会自动生成高熵随机 `secretPath` 并写入 `hub/config.json`（已被 `.gitignore` 忽略，切勿提交）。
+   >
+   > **提示（自由配置 Antigravity 模型）**：安装时脚本会提醒你按需配置 `hub/config.json` 中的 `agyStandardModel`（日常轻量档）和 `agyHeavyModel`（复杂重活档），可运行 `agy models` 查看本机可用模型 ID；留空则自动使用本机 `agy.exe` 默认模型，**后续可随时修改配置或在对话里直接指定模型切换**。
 3. **（推荐）升级为永久固定域名**：
    ```powershell
    cloudflared tunnel login

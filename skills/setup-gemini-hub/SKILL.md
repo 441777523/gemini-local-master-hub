@@ -22,7 +22,10 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    ```
    - Never commit `hub/config.json`, `hub/tunnel-config.yml`, `hub/audit.log`, or `hub/tasks/`.
    - Keep `allowAllPaths: false` unless the user explicitly requests full-disk access.
-3. **Optional — Configure Permanent Cloudflare Named Tunnel** (recommended over temporary `trycloudflare.com` URLs):
+3. **Configure Antigravity Models (Optional & Freely Changeable)**:
+   - If the user has `agy.exe` installed, run `agy models` to list available Antigravity model IDs and **ask the user** which models they want for `agyStandardModel` (routine coding/edits/GUI automation) and `agyHeavyModel` (complex multi-file features/bug fixes) in `hub/config.json`.
+   - Inform the user that leaving them blank uses their local `agy.exe` default model, and they can **change models at any time** either by editing `hub/config.json` or by specifying a model directly in chat (`model` parameter).
+4. **Optional — Configure Permanent Cloudflare Named Tunnel** (recommended over temporary `trycloudflare.com` URLs):
    ```powershell
    cloudflared tunnel login
    cloudflared tunnel create gemini-hub
