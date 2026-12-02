@@ -32,10 +32,11 @@
 
 ---
 
-## 更新日志（已同步至 v1.2.0）
+## 更新日志（已同步至 v1.3.0）
 
 | 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
+| **v1.3.0** | **省上下文 5 件套 + 按场景精简模式** | ① 新增 **`code_outline`**（纯 Node 代码大纲，先看目录再精准读行，省 80%~90% 上下文）；② 新增 **`batch_read`**（最多 10 文件 1 趟读完）与 **`batch_edit`**（多文件多段原子替换，1 处失败全撤回，保留 CRLF/LF 与 BOM）；③ 新增 **`local_memory`**（与本机 Antigravity 共用 `MEMORY.md`，带只读/限行追加保护，满 100 行自动安全写旁路 `MEMORY.gemini.md`）；④ **`get_task_status`** 零 API 消耗纯本地智能裁剪超长日志（保头尾 + 关键报错原文 + 附完整日志路径 + 结案自动附带 `git status`）；⑤ 新增 **`?mode=code` / `?mode=desktop` / `?mode=all`** 按场景精简端点，纯写代码时砍掉闲置桌面工具 Schema 开销。 |
 | **v1.2.0** | **Antigravity 模型自由选择 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` **不写死任何模型**，支持每次派活通过 `model` 参数自由指定任意模型，也可在 `hub/config.json` 中自定义 `agyStandardModel` / `agyHeavyModel` 分流档位（留空则自动跟随本机 `agy.exe` 默认模型）；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护（含异常防崩与防重复拉起）。 |
 | **v1.1.2** | **`dispatch_gemini_cli` 直跑修复** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
 | **v1.1.1** | **`vision_inspect` 坐标换算 & 过滤优化** | 强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`，支持 `click: true` 识别后一键点击；`find_files` / `grep_search` 默认排除 `_backup/` 目录。 |
@@ -58,22 +59,26 @@ flowchart TB
 
 ---
 
-## 完整工具功能速查表（30 个通用工具 + 1 个可选引擎工具）
+## 完整工具功能速查表（34 个通用工具 + 1 个可选引擎工具）
 
 | 大类 | 工具名称 | 大白话：能帮你干啥 | 啥时候用 |
 | :--- | :--- | :--- | :--- |
-| **看文件和改代码（7）** | `list_dir` | 打开文件夹看看里面有啥文件 | 想看某个目录下有哪些东西 |
+| **看文件和改代码（10）** | `list_dir` | 打开文件夹看看里面有啥文件 | 想看某个目录下有哪些东西 |
+|  | `code_outline` | 先扫一眼大文件的类、函数、标题“目录”和行号（省 80%+ 上下文） | 动几千行大文件前先快速定位目标函数 |
 |  | `read_file` | 打开代码或文档按行看具体内容 | 检查代码逻辑、看配置或读文档 |
+|  | `batch_read` | 一趟同时读多个文件/指定行段（最多 10 个，防撑爆上限） | 需要跨多个文件联查逻辑时减少往返 |
 |  | `write_file` | 新建文件，或把新内容写入/追加进文件 | 生成新脚本、写新文档或覆盖配置 |
 |  | `edit_file` | 精准替换代码里的某几行（自动保留 CRLF/LF 与 UTF-8 BOM） | 局部改 Bug、改参数、改配置 |
+|  | `batch_edit` | 多文件多段原子精准替换（1 处失败全撤回，保留 CRLF/LF 与 BOM） | 一次改多个文件或多处代码，提速防改漏 |
 |  | `find_files` | 按文件名通配符递归搜文件（自动跳过缓存与 `_backup/`） | 忘了某个文件藏在哪个子目录里 |
 |  | `grep_search` | 纯 Node 全项目搜关键词或正则（不依赖 `rg`） | 找某个函数、变量在哪定义和调用 |
 |  | `git_inspect` | 只看不改地检查 `git status` / `diff` / `log` | 核对改了多少文件、确认没改乱 |
-| **跑命令与派活（10）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
+| **跑命令、记忆与派活（11）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
 |  | `manage_process` | 查端口占用、WMI 脱离拉起后台常驻服务或按 PID 停止 | 重启本地服务、清理卡死的后台程序 |
+|  | `local_memory` | 与本机 Antigravity 共用 `MEMORY.md`（只读/搜索/安全追加，满百行自动写旁路） | 让 Gemini 和 Antigravity 记忆互通、不重复交代背景 |
 |  | `dispatch_antigravity` | **主力外包（方案 B）**：异步派活给本机 Antigravity（不写死模型，支持 `model` 自由选模型或在 `config.json` 自配 `standard`/`heavy` 档位） | 改大量代码、复杂多步本地 GUI 自动化 |
 |  | `dispatch_gemini_cli` | **轻量外包**：异步派活给本机 Gemini CLI（自动带代理与 Key） | 读文档做总结、查代码、写小脚本 |
-|  | `get_task_status` | 查派出去的后台任务干完了没、输出和报错是什么 | 等 Antigravity / CLI / 构建跑完看汇报 |
+|  | `get_task_status` | 查派出去的后台任务结果（超长日志 0 成本本地提取头尾+报错行，结案附 `git status`） | 等 Antigravity / CLI / 构建跑完看汇报 |
 |  | `list_tasks` | 查看最近派出去的所有后台任务记录 | 翻历史任务状态和日志 |
 |  | `cancel_task` | 按 `taskId` 一键中止正在运行的后台任务及其子进程树 | 派出去的任务卡死或方向跑偏，立刻叫停 |
 |  | `list_antigravity_conversations` | 列出本机 Antigravity 的历史对话列表 | 找到之前某次会话的 ID |
@@ -146,6 +151,7 @@ flowchart TB
 5. **接入 Gemini**：
    - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → Apps / Custom apps → 添加自定义应用**
    - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
+   - **按场景省额度技巧**：可在同一条 URL 后附加 `?mode=code`（仅暴露 20 个写代码/搜索/派活/共享记忆工具，砍掉 14 个闲置桌面工具 Schema）或 `?mode=desktop`（仅暴露桌面与视觉工具），在 Gemini 里分别添加「全能版」和「纯代码轻量版」按需选用。
    - **手机远程使用提示**：在电脑网页版/桌面端已开启的会话，切到**手机 Gemini App** 里可以继续正常触发 MCP；如需在手机上**新开会话**使用 MCP，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起。
 
 ---

@@ -18,6 +18,7 @@
   "cuaDriverPath": "",
   "cocosCreatorPath": "",
   "safeCleanupScript": "",
+  "memoryFilePath": "",
   "geminiApiKey": "",
   "maxOutputChars": 32000
 }

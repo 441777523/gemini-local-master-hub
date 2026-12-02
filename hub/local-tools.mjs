@@ -353,3 +353,306 @@ export async function visionInspectGemini({
     if (bodyFile) fs.rmSync(bodyFile, { force: true });
   }
 }
+
+// 5. Zero-dependency code outline extractor (saves 80-90% context on large files)
+export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } = {}) {
+  const raw = fs.readFileSync(filePath, "utf8");
+  const lines = raw.split(/\r?\n/);
+  const ext = path.extname(filePath).toLowerCase();
+  const items = [];
+
+  if (ext === ".json") {
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        for (const key of Object.keys(obj).slice(0, maxItems)) {
+          const val = obj[key];
+          const kind = Array.isArray(val) ? `array(${val.length})` : (val === null ? "null" : typeof val);
+          const idx = lines.findIndex((l) => l.includes(`"${key}"`));
+          items.push({ line: idx >= 0 ? idx + 1 : 1, kind: "key", text: `${key}: ${kind}` });
+        }
+      }
+    } catch {}
+  } else if (ext === ".md" || ext === ".markdown") {
+    for (let i = 0; i < lines.length && items.length < maxItems; i++) {
+      const m = lines[i].match(/^(#{1,4})\s+(.+?)\s*$/);
+      if (m) items.push({ line: i + 1, kind: `h${m[1].length}`, text: m[0].slice(0, 120) });
+    }
+  } else {
+    const patterns = [
+      { kind: "class", re: /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:public\s+|private\s+|internal\s+)?class\s+([A-Za-z_$][\w$]*)/ },
+      { kind: "interface", re: /^\s*(?:export\s+)?(?:interface|type|enum|struct|trait)\s+([A-Za-z_$][\w$]*)/ },
+      { kind: "function", re: /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s+([A-Za-z_$][\w$]*)\s*\(/ },
+      { kind: "def", re: /^\s*(?:async\s+)?def\s+([A-Za-z_][\w]*)\s*\(/ },
+      { kind: "func", re: /^\s*func\s+(?:\([^)]+\)\s+)?([A-Za-z_][\w]*)\s*\(/ },
+      { kind: "const_fn", re: /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/ },
+      { kind: "method", re: /^\s*(?:public|private|protected|static|async|override|readonly|\s){0,3}(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::\s*[^={]+)?\s*\{/ },
+      { kind: "ps_fn", re: /^\s*function\s+([A-Za-z_-][\w-]*)/i },
+      { kind: "mcp_tool", re: /^\s*server\.tool\(\s*["']([^"']+)["']/ }
+    ];
+    const skipNames = new Set(["if", "for", "while", "switch", "catch", "constructor", "return", "else", "try"]);
+    for (let i = 0; i < lines.length && items.length < maxItems; i++) {
+      const line = lines[i];
+      if (!line.trim() || line.trim().startsWith("//") || line.trim().startsWith("*")) continue;
+      for (const p of patterns) {
+        const m = line.match(p.re);
+        if (m) {
+          if (p.kind === "method" && skipNames.has(m[1])) break;
+          items.push({ line: i + 1, kind: p.kind, text: line.trim().slice(0, 120) });
+          break;
+        }
+      }
+    }
+  }
+
+  const outLines = items.map((it) => `L${it.line} [${it.kind}] ${it.text}`);
+  let outline = outLines.join("\n");
+  let truncated = false;
+  if (outline.length > maxChars) {
+    outline = outline.slice(0, maxChars) + "\n... [outline truncated]";
+    truncated = true;
+  }
+
+  return {
+    filePath,
+    totalLines: lines.length,
+    symbolCount: items.length,
+    truncated,
+    outline: outline || "(no structural symbols detected; use read_file with line ranges)"
+  };
+}
+
+// 6. Batch read multiple files / line ranges in a single MCP round-trip
+export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 14000 } = {}) {
+  const results = [];
+  let remaining = maxTotalChars;
+
+  for (const item of items.slice(0, 10)) {
+    const startLine = Math.max(1, item.startLine || 1);
+    const endLine = Math.max(startLine, item.endLine || (startLine + 120));
+    try {
+      const resolved = resolvePathSafe(item.filePath);
+      const lines = fs.readFileSync(resolved, "utf8").split(/\r?\n/);
+      const slice = lines.slice(startLine - 1, endLine);
+      let body = slice.map((l, idx) => `${startLine + idx}: ${l}`).join("\n");
+      let truncated = false;
+      if (remaining <= 0) {
+        body = "(skipped: batch character budget reached)";
+        truncated = true;
+      } else if (body.length > remaining) {
+        body = body.slice(0, remaining) + "\n... [batch budget truncated]";
+        truncated = true;
+        remaining = 0;
+      } else {
+        remaining -= body.length;
+      }
+      results.push({
+        ok: true,
+        filePath: resolved,
+        startLine,
+        endLine: Math.min(endLine, lines.length),
+        totalLines: lines.length,
+        truncated,
+        content: body
+      });
+    } catch (err) {
+      results.push({
+        ok: false,
+        filePath: item.filePath,
+        error: err.message
+      });
+    }
+  }
+
+  return { count: results.length, maxTotalChars, results };
+}
+
+// 7. Atomic multi-file / multi-hunk surgical edit (preserves CRLF/LF & UTF-8 BOM)
+export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
+  if (!Array.isArray(edits) || edits.length === 0) {
+    throw new Error("edits array must be non-empty.");
+  }
+  if (edits.length > 20) {
+    throw new Error("Maximum 20 edits per batch_edit call.");
+  }
+
+  // Stage 1: in-memory simulation across all files (atomic validation)
+  const fileStates = new Map();
+  const plan = [];
+
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i];
+    if (!e || typeof e.target !== "string" || !e.target.length) {
+      throw new Error(`Edit #${i + 1}: target must be a non-empty string.`);
+    }
+    const resolved = resolvePathSafe(e.filePath);
+    if (!fileStates.has(resolved)) {
+      const rawBuf = fs.readFileSync(resolved);
+      const hasBom = rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf;
+      const rawText = (hasBom ? rawBuf.subarray(3) : rawBuf).toString("utf8");
+      const usesCrlf = rawText.includes("\r\n");
+      const norm = rawText.replace(/\r\n/g, "\n");
+      fileStates.set(resolved, { hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
+    }
+
+    const st = fileStates.get(resolved);
+    const normTarget = e.target.replace(/\r\n/g, "\n");
+    const normRep = (e.replacement ?? "").replace(/\r\n/g, "\n");
+    const parts = st.norm.split(normTarget);
+    const matchCount = parts.length - 1;
+
+    if (matchCount === 0) {
+      throw new Error(`Edit #${i + 1} (${resolved}): target text not found. Atomic batch aborted (no files modified).`);
+    }
+    if (matchCount > 1 && !e.replaceAll) {
+      throw new Error(`Edit #${i + 1} (${resolved}): target matched ${matchCount} times; set replaceAll=true or provide more context. Atomic batch aborted.`);
+    }
+
+    st.norm = e.replaceAll ? parts.join(normRep) : (parts[0] + normRep + parts.slice(1).join(normTarget));
+    st.editCount += 1;
+    plan.push({ index: i + 1, filePath: resolved, replacedCount: e.replaceAll ? matchCount : 1 });
+  }
+
+  // Stage 2: commit all validated files
+  const filesSummary = [];
+  for (const [resolved, st] of fileStates.entries()) {
+    const outText = st.usesCrlf ? st.norm.replace(/\n/g, "\r\n") : st.norm;
+    const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
+    if (!dryRun) {
+      fs.writeFileSync(resolved, outBuf);
+    }
+    filesSummary.push({
+      filePath: resolved,
+      editsApplied: st.editCount,
+      preservedEol: st.usesCrlf ? "CRLF" : "LF",
+      preservedBom: st.hasBom,
+      bytesBefore: st.bytesBefore,
+      bytesAfter: outBuf.length
+    });
+  }
+
+  return { ok: true, dryRun, totalEdits: plan.length, files: filesSummary, details: plan };
+}
+
+// 8. Zero-API-cost smart log compaction (preserves head + error/warning lines + tail)
+export function compactLogSafe(rawText, { maxChars = 6000, headLines = 30, tailLines = 45 } = {}) {
+  if (!rawText || typeof rawText !== "string") {
+    return { compacted: false, originalChars: 0, text: "" };
+  }
+  if (rawText.length <= maxChars) {
+    return { compacted: false, originalChars: rawText.length, text: rawText };
+  }
+
+  const lines = rawText.split(/\r?\n/);
+  const total = lines.length;
+  const keepIdx = new Set();
+
+  for (let i = 0; i < Math.min(headLines, total); i++) keepIdx.add(i);
+  for (let i = Math.max(0, total - tailLines); i < total; i++) keepIdx.add(i);
+
+  const errRe = /\b(error|err!|exception|fatal|failed|failure|traceback|syntaxerror|typeerror|referenceerror|enoent|econnrefused|unhandled|exit code [1-9])\b|报错|失败|异常/i;
+  let errHits = 0;
+  for (let i = headLines; i < Math.max(headLines, total - tailLines); i++) {
+    if (errRe.test(lines[i])) {
+      errHits++;
+      if (i > 0) keepIdx.add(i - 1);
+      keepIdx.add(i);
+      if (i + 1 < total) keepIdx.add(i + 1);
+      if (errHits >= 40) break;
+    }
+  }
+
+  const sorted = [...keepIdx].sort((a, b) => a - b);
+  const out = [];
+  let prev = -1;
+  for (const idx of sorted) {
+    if (prev !== -1 && idx > prev + 1) {
+      out.push(`... [omitted ${idx - prev - 1} lines] ...`);
+    }
+    out.push(`${idx + 1}: ${lines[idx]}`);
+    prev = idx;
+  }
+
+  let text = out.join("\n");
+  if (text.length > maxChars) {
+    const half = Math.floor(maxChars / 2) - 40;
+    text = text.slice(0, half) + `\n... [trimmed ${text.length - maxChars} chars; set raw=true to inspect full log] ...\n` + text.slice(-half);
+  }
+
+  return {
+    compacted: true,
+    originalChars: rawText.length,
+    originalLines: total,
+    errorLinesMatched: errHits,
+    text
+  };
+}
+
+// 9. Safe shared local memory bridge (read/search MEMORY.md, guarded append with 100-line overflow to sidecar)
+export function localMemorySafe({ action = "read", query = "", entry = "", memoryPath, sidecarPath, maxMainLines = 100 }) {
+  const readIfExists = (p) => (p && fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "");
+
+  if (action === "read") {
+    const mainText = readIfExists(memoryPath);
+    const sideText = readIfExists(sidecarPath);
+    return {
+      ok: true,
+      action: "read",
+      memoryPath,
+      mainLines: mainText ? mainText.split(/\r?\n/).length : 0,
+      sidecarPath,
+      sidecarLines: sideText ? sideText.split(/\r?\n/).length : 0,
+      mainContent: mainText || "(MEMORY.md not found)",
+      sidecarContent: sideText || ""
+    };
+  }
+
+  if (action === "search") {
+    if (!query || !query.trim()) throw new Error("query is required for action='search'.");
+    const q = query.trim().toLowerCase();
+    const hits = [];
+    for (const [label, p] of [["MEMORY.md", memoryPath], ["MEMORY.gemini.md", sidecarPath]]) {
+      const txt = readIfExists(p);
+      if (!txt) continue;
+      txt.split(/\r?\n/).forEach((line, idx) => {
+        if (line.toLowerCase().includes(q)) {
+          hits.push(`${label}:${idx + 1}: ${line}`);
+        }
+      });
+    }
+    return { ok: true, action: "search", query, matchCount: hits.length, matches: hits.slice(0, 60) };
+  }
+
+  if (action === "append") {
+    const cleaned = (entry || "").trim();
+    if (!cleaned) throw new Error("entry is required for action='append'.");
+    const entryLines = cleaned.split(/\r?\n/);
+    if (entryLines.length > 10) {
+      throw new Error(`Append rejected: entry has ${entryLines.length} lines (max 10 lines per append to keep memory concise).`);
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const formatted = cleaned.startsWith("## ") || cleaned.startsWith("- ")
+      ? `\n${cleaned}\n`
+      : `\n## [${today}] Gemini Note\n- ${cleaned}\n`;
+
+    const mainText = readIfExists(memoryPath);
+    const mainLineCount = mainText ? mainText.split(/\r?\n/).length : 0;
+    const useSidecar = !memoryPath || (mainLineCount + entryLines.length + 2 > maxMainLines);
+    const targetPath = useSidecar ? sidecarPath : memoryPath;
+
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    if (!fs.existsSync(targetPath)) {
+      fs.writeFileSync(targetPath, `# MEMORY (Gemini Shared Sidecar)\n\n> Overflow / Gemini-authored notes (main MEMORY.md stays within ${maxMainLines} lines).\n`, "utf8");
+    }
+    fs.appendFileSync(targetPath, formatted, "utf8");
+    return {
+      ok: true,
+      action: "append",
+      targetPath,
+      routedToSidecar: useSidecar,
+      reason: useSidecar ? `Main MEMORY.md has ${mainLineCount} lines (threshold ${maxMainLines}); safely appended to sidecar.` : "Appended to main MEMORY.md."
+    };
+  }
+
+  throw new Error(`Unsupported action: ${action}`);
+}

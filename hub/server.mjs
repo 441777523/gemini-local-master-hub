@@ -7,7 +7,18 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { configureCuaBridge, callCuaTool, getCuaStatus, closeCuaBridge } from "./cua-bridge.mjs";
-import { editFileSafe, findFilesSafe, grepSearchSafe, visionInspectGemini, detectProxyUrl } from "./local-tools.mjs";
+import {
+  editFileSafe,
+  findFilesSafe,
+  grepSearchSafe,
+  visionInspectGemini,
+  detectProxyUrl,
+  codeOutlineSafe,
+  batchReadSafe,
+  batchEditSafe,
+  compactLogSafe,
+  localMemorySafe
+} from "./local-tools.mjs";
 
 const ROOT_DIR = path.resolve(import.meta.dirname);
 const CONFIG_PATH = path.join(ROOT_DIR, "config.json");
@@ -210,11 +221,34 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
   return clickRes;
 }
 
-function createMcpServer() {
+const CODE_MODE_TOOLS = new Set([
+  "list_dir", "read_file", "write_file", "edit_file", "find_files", "grep_search",
+  "code_outline", "batch_read", "batch_edit", "git_inspect",
+  "run_shell", "manage_process", "dispatch_antigravity", "dispatch_gemini_cli",
+  "get_task_status", "list_tasks", "cancel_task",
+  "list_antigravity_conversations", "read_conversation_transcript",
+  "local_memory"
+]);
+const DESKTOP_MODE_TOOLS = new Set([
+  "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state",
+  "desktop_bring_to_front", "desktop_click", "desktop_drag", "desktop_type_text",
+  "desktop_hotkey", "desktop_scroll", "desktop_clipboard", "desktop_run_steps",
+  "desktop_ocr_find", "desktop_find_image", "vision_inspect",
+  "run_shell", "get_task_status", "cancel_task", "local_memory"
+]);
+
+function createMcpServer(mode = "all") {
+  const normalizedMode = (mode === "code" || mode === "desktop") ? mode : "all";
   const server = new McpServer({
     name: "gemini-local-master-hub",
-    version: "1.2.0"
+    version: "1.3.0"
   });
+  const _registerTool = server.tool.bind(server);
+  server.tool = (name, ...rest) => {
+    if (normalizedMode === "code" && !CODE_MODE_TOOLS.has(name)) return;
+    if (normalizedMode === "desktop" && !DESKTOP_MODE_TOOLS.has(name)) return;
+    return _registerTool(name, ...rest);
+  };
 
   // 1. Filesystem: list
   server.tool(
@@ -480,13 +514,28 @@ function createMcpServer() {
   // 9. Check async task status & output
   server.tool(
     "get_task_status",
-    "Get live status and output of any async task (agy / shell / gemini_cli / build).",
+    "Get live status and output of any async task (agy / shell / gemini_cli / build). Automatically compacts very long logs locally (0 API cost, preserves head + error lines + tail) unless raw=true, and appends concise git status when finished.",
     {
-      taskId: z.string().describe("Task ID returned by dispatch_* or run_shell(asyncMode=true)")
+      taskId: z.string().describe("Task ID returned by dispatch_* or run_shell(asyncMode=true)"),
+      raw: z.boolean().optional().default(false).describe("If true, return uncompacted stdout/stderr tail")
     },
-    async ({ taskId }) => {
+    async ({ taskId, raw }) => {
       const task = loadTask(taskId);
       if (!task) return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
+      const outRaw = task.stdoutTail || "(no stdout yet)";
+      const errRaw = task.stderrTail || "";
+      const outCompact = raw ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: 6000 });
+      const errCompact = raw ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: 3000 });
+
+      let gitChanges = null;
+      if (task.status !== "running" && task.cwd && fs.existsSync(path.join(task.cwd, ".git"))) {
+        try {
+          const { stdout } = await execFileAsync("git", ["-C", task.cwd, "status", "--short"], { timeout: 5000 });
+          const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
+          gitChanges = lines.length ? lines.slice(0, 20) : [];
+        } catch {}
+      }
+
       return {
         content: [{
           type: "text",
@@ -497,8 +546,11 @@ function createMcpServer() {
             startedAt: task.startedAt,
             finishedAt: task.finishedAt,
             exitCode: task.exitCode,
-            output: task.stdoutTail || "(no stdout yet)",
-            errors: task.stderrTail || ""
+            compacted: Boolean(outCompact.compacted || errCompact.compacted),
+            ...(outCompact.compacted || errCompact.compacted ? { fullLogHint: `Full uncompacted record saved in tasks/${task.id}.json (or call get_task_status with raw=true).` } : {}),
+            ...(gitChanges !== null ? { gitChanges } : {}),
+            output: outCompact.text,
+            errors: errCompact.text
           }, null, 2)
         }]
       };
@@ -1120,6 +1172,97 @@ function createMcpServer() {
     );
   }
 
+  // =========================================================================
+  // v1.3.0 Context-Saving & Shared-Memory Tools (4 tools)
+  // =========================================================================
+
+  server.tool(
+    "code_outline",
+    "Extract structural outline (classes, functions, methods, headings, JSON keys with line numbers) from a file without reading the whole file. Saves 80-90% context.",
+    {
+      filePath: z.string().describe("Absolute file path"),
+      maxItems: z.number().int().min(10).max(500).optional().default(200)
+    },
+    async ({ filePath, maxItems }) => {
+      const resolved = resolvePathSafe(filePath);
+      audit("code_outline", { resolved, maxItems });
+      try {
+        const res = codeOutlineSafe(resolved, { maxItems, maxChars: 12000 });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[code_outline error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "batch_read",
+    "Read multiple files or specific line ranges in a single MCP round-trip (up to 10 items, capped at 14000 chars total to keep context lean).",
+    {
+      items: z.array(z.object({
+        filePath: z.string().describe("Absolute file path"),
+        startLine: z.number().int().min(1).optional().default(1),
+        endLine: z.number().int().min(1).optional()
+      })).min(1).max(10).describe("List of files/ranges to read"),
+      maxTotalChars: z.number().int().min(1000).max(24000).optional().default(14000)
+    },
+    async ({ items, maxTotalChars }) => {
+      audit("batch_read", { count: items.length, maxTotalChars });
+      try {
+        const res = batchReadSafe(items, resolvePathSafe, { maxTotalChars });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[batch_read error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "batch_edit",
+    "Apply multiple exact substring replacements across one or more files atomically (validates all edits in memory first; aborts all if any fails; preserves CRLF/LF & UTF-8 BOM).",
+    {
+      edits: z.array(z.object({
+        filePath: z.string().describe("Absolute file path"),
+        target: z.string().describe("Exact text block to replace"),
+        replacement: z.string().describe("Replacement text"),
+        replaceAll: z.boolean().optional().default(false)
+      })).min(1).max(20).describe("Ordered list of edits to apply atomically"),
+      dryRun: z.boolean().optional().default(false).describe("Preview validation without writing files")
+    },
+    async ({ edits, dryRun }) => {
+      audit("batch_edit", { count: edits.length, dryRun });
+      try {
+        const res = batchEditSafe(edits, resolvePathSafe, { dryRun });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[batch_edit error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "local_memory",
+    "Share project memory with local Antigravity MEMORY.md (read, search, or guarded append <=10 lines; never overwrites; overflows safely to MEMORY.gemini.md when main file reaches 100 lines).",
+    {
+      action: z.enum(["read", "search", "append"]).default("read"),
+      query: z.string().optional().describe("Keyword for action='search'"),
+      entry: z.string().optional().describe("Concise note (<=10 lines) for action='append'")
+    },
+    async ({ action, query, entry }) => {
+      audit("local_memory", { action, query: query?.slice(0, 80), entryLen: entry?.length || 0 });
+      try {
+        const homeDir = process.env.USERPROFILE || process.env.HOME || "";
+        const defaultMemDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-memory", "memory");
+        const memoryPath = config.memoryFilePath || path.join(defaultMemDir, "MEMORY.md");
+        const sidecarPath = path.join(path.dirname(memoryPath), "MEMORY.gemini.md");
+        const res = localMemorySafe({ action, query, entry, memoryPath, sidecarPath, maxMainLines: 100 });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[local_memory error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
   return server;
 }
 
@@ -1140,7 +1283,8 @@ const httpServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: "1.2.0",
+      version: "1.3.0",
+      modes: ["all", "code", "desktop"],
       allowAllPaths: Boolean(config.allowAllPaths),
       cuaBridge: getCuaStatus()
     }));
@@ -1165,7 +1309,8 @@ const httpServer = http.createServer(async (req, res) => {
       return;
     }
 
-    const server = createMcpServer();
+    const mode = url.searchParams.get("mode") || "all";
+    const server = createMcpServer(mode);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       transport.close().catch(() => {});
