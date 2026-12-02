@@ -1,5 +1,7 @@
 # Gemini Local Master Hub
 
+**中文** | [English](./README_EN.md) | [llms.txt](./llms.txt)
+
 > **让 Gemini 真正「长出手、长出眼、能指挥整台 Windows 电脑」的本地 MCP 总控中枢。**
 
 平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到你硬盘里的代码、跑不了 PowerShell 命令、操作不了桌面软件，也没法和本机其他 AI 编程工具协同干活。
