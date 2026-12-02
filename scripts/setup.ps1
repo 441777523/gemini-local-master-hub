@@ -37,6 +37,8 @@ if (-not (Test-Path $ConfigPath)) {
     publicDomain = $PublicDomain
     tunnelName = $TunnelName
     agyPath = "$env:LOCALAPPDATA\agy\bin\agy.exe"
+    agyStandardModel = ""
+    agyHeavyModel = ""
     geminiCliPath = "gemini.cmd"
     cuaDriverPath = "$env:LOCALAPPDATA\Programs\Cua\cua-driver\bin\cua-driver.exe"
     cocosCreatorPath = ""

@@ -12,6 +12,8 @@
   "publicDomain": "mcp.example.com",
   "tunnelName": "gemini-hub",
   "agyPath": "",
+  "agyStandardModel": "",
+  "agyHeavyModel": "",
   "geminiCliPath": "",
   "cuaDriverPath": "",
   "cocosCreatorPath": "",

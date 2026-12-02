@@ -17,7 +17,7 @@
 
 ### 装完之后，你可以直接让 Gemini 帮你做什么？
 - **像本地 IDE 一样读写改代码**：浏览目录、按行读文件、**精准局部替换代码（自动保留 CRLF/LF 与 UTF-8 BOM）**、自动跳过缓存目录极速搜文件/搜代码、只读检查 `git status/diff/log`。
-- **把 Gemini 变成「总指挥」，异步派活给本机智能体（方案 B）**：遇到大型功能开发或复杂多步流程，一键派单给本机 `Antigravity (agy)`（支持 `standard` / `heavy` 档位自动分流）或官方 `Gemini CLI` 在后台跑，随时查进度、翻历史对话续跑。
+- **把 Gemini 变成「总指挥」，异步派活给本机智能体（方案 B）**：遇到大型功能开发或复杂多步流程，一键派单给本机 `Antigravity (agy)`（**不写死任何模型**，支持每次派活自由指定任意模型，或在 `config.json` 中自定义 `standard` / `heavy` 分流档位，留空则自动跟随本机默认模型）或官方 `Gemini CLI` 在后台跑，随时查进度、取消任务、翻历史对话续跑。
 - **直接操控任意 Windows 桌面软件与窗口（方案 A）**：内置常驻 `cua-driver 0.71.1+` 桥接，支持枚举窗口、读取 UIA 控件树、后台静默点击、鼠标拖拽、键盘输入、组合键、滚轮、剪贴板，以及把多步动作打包一次执行的 `desktop_run_steps`。
 - **三套本地视觉定位，专治纯 Canvas / 游戏界面与「客户端不显示图片」**：
   - **离线文字定位（`desktop_ocr_find`）**：调用 Windows 原生 WinRT OCR，零依赖毫秒级找普通文字并点击；
@@ -36,7 +36,7 @@
 
 | 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v1.2.0** | **`dispatch_antigravity` 分流 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` 新增 `tier`（`standard` / `heavy`）智能分流与 `model` 覆盖，日常改码走轻量档位省额度、复杂功能切高阶档位；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护。 |
+| **v1.2.0** | **Antigravity 模型自由选择 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` **不写死任何模型**，支持每次派活通过 `model` 参数自由指定任意模型，也可在 `hub/config.json` 中自定义 `agyStandardModel` / `agyHeavyModel` 分流档位（留空则自动跟随本机 `agy.exe` 默认模型）；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护（含异常防崩与防重复拉起）。 |
 | **v1.1.2** | **`dispatch_gemini_cli` 直跑修复** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
 | **v1.1.1** | **`vision_inspect` 坐标换算 & 过滤优化** | 强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`，支持 `click: true` 识别后一键点击；`find_files` / `grep_search` 默认排除 `_backup/` 目录。 |
 | **v1.1.0** | **新增 6 大核心工具 + 响应提速** | 新增 `edit_file`（保留 CRLF/LF 与 BOM）、`find_files`、`grep_search`、`git_inspect`（只读）、`manage_process`（WMI 脱离拉起常驻服务）、`vision_inspect`；并将 `desktop_get_window_state` 默认 `include_screenshot` 改为 `false`，公网响应提速 **3~5 倍**。 |
@@ -71,7 +71,7 @@ flowchart TB
 |  | `git_inspect` | 只看不改地检查 `git status` / `diff` / `log` | 核对改了多少文件、确认没改乱 |
 | **跑命令与派活（10）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
 |  | `manage_process` | 查端口占用、WMI 脱离拉起后台常驻服务或按 PID 停止 | 重启本地服务、清理卡死的后台程序 |
-|  | `dispatch_antigravity` | **主力外包（方案 B）**：按 `standard`/`heavy` 档位异步派活给本机 Antigravity | 改大量代码、复杂多步本地 GUI 自动化 |
+|  | `dispatch_antigravity` | **主力外包（方案 B）**：异步派活给本机 Antigravity（不写死模型，支持 `model` 自由选模型或在 `config.json` 自配 `standard`/`heavy` 档位） | 改大量代码、复杂多步本地 GUI 自动化 |
 |  | `dispatch_gemini_cli` | **轻量外包**：异步派活给本机 Gemini CLI（自动带代理与 Key） | 读文档做总结、查代码、写小脚本 |
 |  | `get_task_status` | 查派出去的后台任务干完了没、输出和报错是什么 | 等 Antigravity / CLI / 构建跑完看汇报 |
 |  | `list_tasks` | 查看最近派出去的所有后台任务记录 | 翻历史任务状态和日志 |

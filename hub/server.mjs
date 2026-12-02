@@ -51,6 +51,8 @@ function loadOrCreateConfig() {
     publicDomain: "",
     tunnelName: "gemini-hub",
     agyPath: path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe"),
+    agyStandardModel: "",
+    agyHeavyModel: "",
     geminiCliPath: "gemini.cmd",
     cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
     cocosCreatorPath: "",
@@ -379,12 +381,12 @@ function createMcpServer() {
   // 7. Dispatch task asynchronously to local Antigravity (Plan B)
   server.tool(
     "dispatch_antigravity",
-    "Dispatch a task asynchronously to local Antigravity (agy.exe). Routing tiers: tier='standard' (default, uses gemini-4-hydrogen-medium for routine coding, local edits, scripts, and game GUI automation) or tier='heavy' (uses gemini-4-neon-medium for multi-file feature development and complex bug fixes). You can also override model explicitly.",
+    "Dispatch a task asynchronously to local Antigravity (agy.exe) to write code, fix bugs, run tests, continue an existing conversation, OR execute complex multi-step GUI/desktop/browser workflows locally. Supports explicit model override via `model`, or configurable tier routing (`tier`: 'standard' / 'heavy') mapped from hub/config.json (`agyStandardModel` / `agyHeavyModel`); if both are empty, uses your local Antigravity default model.",
     {
       prompt: z.string().describe("Clear task instruction for Antigravity"),
       workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target project directory"),
-      tier: z.enum(["standard", "heavy"]).optional().default("standard").describe("standard = gemini-4-hydrogen-medium (routine edits/GUI automation); heavy = gemini-4-neon-medium (multi-file features/complex bugs)"),
-      model: z.string().optional().describe("Optional explicit Antigravity model ID override (e.g. gemini-4-hydrogen-medium, gemini-4-neon-medium)"),
+      tier: z.enum(["standard", "heavy"]).optional().default("standard").describe("Optional routing tier mapped to config.json `agyStandardModel` / `agyHeavyModel` (ignored when `model` is explicitly provided; falls back to agy default if unconfigured)"),
+      model: z.string().optional().describe("Optional explicit Antigravity model ID (run `agy models` locally to see available IDs; overrides `tier` and config defaults)"),
       mode: z.enum(["plan", "accept-edits", "auto"]).optional().default("auto"),
       effort: z.enum(["low", "medium", "high"]).optional().default("medium"),
       fullPermissions: z.boolean().optional().default(true).describe("Pass --dangerously-skip-permissions for autonomous execution"),
@@ -392,14 +394,15 @@ function createMcpServer() {
     },
     async ({ prompt, workspaceDir, tier, model, mode, effort, fullPermissions, conversationId }) => {
       const resolvedDir = resolvePathSafe(workspaceDir);
-      const defaultStandardModel = config.agyStandardModel || "gemini-4-hydrogen-medium";
-      const defaultHeavyModel = config.agyHeavyModel || "gemini-4-neon-medium";
-      const resolvedModel = model || (tier === "heavy" ? defaultHeavyModel : defaultStandardModel);
-      audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: resolvedModel, mode, effort, conversationId, prompt: prompt.slice(0, 200) });
+      const tierModel = tier === "heavy" ? (config.agyHeavyModel || "") : (config.agyStandardModel || "");
+      const resolvedModel = (model && model.trim()) || (tierModel && tierModel.trim()) || "";
+      audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: resolvedModel || "(agy-default)", mode, effort, conversationId, prompt: prompt.slice(0, 200) });
       if (!fs.existsSync(AGY_BIN)) {
         return { content: [{ type: "text", text: `agy.exe not found at ${AGY_BIN}. Set agyPath in hub/config.json.` }], isError: true };
       }
-      const args = ["-p", prompt, "--model", resolvedModel, "--mode", mode, "--effort", effort, "--output-format", "text", "--add-dir", resolvedDir];
+      const args = ["-p", prompt];
+      if (resolvedModel) args.push("--model", resolvedModel);
+      args.push("--mode", mode, "--effort", effort, "--output-format", "text", "--add-dir", resolvedDir);
       if (fullPermissions) args.push("--dangerously-skip-permissions");
       if (conversationId) args.push("--resume", conversationId);
 
@@ -408,7 +411,7 @@ function createMcpServer() {
         exe: AGY_BIN,
         args,
         cwd: resolvedDir,
-        label: `[${resolvedModel}] ${prompt.slice(0, 90)}`
+        label: `[${resolvedModel || "default"}] ${prompt.slice(0, 90)}`
       });
       return {
         content: [{
@@ -417,7 +420,7 @@ function createMcpServer() {
             taskId: task.id,
             status: "running",
             tier,
-            model: resolvedModel,
+            model: resolvedModel || "(agy default)",
             effort,
             workspaceDir: resolvedDir,
             tip: "Call get_task_status(taskId) after 15-30s to inspect progress/output."
