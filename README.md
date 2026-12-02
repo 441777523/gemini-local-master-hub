@@ -38,14 +38,40 @@ flowchart TB
 
 ---
 
-## 完整工具清单（29 个通用工具 + 1 个可选引擎工具）
+## 完整工具功能速查表（29 个通用工具 + 1 个可选引擎工具）
 
-1. **文件与精准改码（6）**：`list_dir`、`read_file`、`write_file`、`edit_file`、`find_files`、`grep_search`
-2. **命令行、Git 与进程管理（3）**：`run_shell`、`git_inspect`、`manage_process`
-3. **多智能体协同 · 方案 B（6）**：`dispatch_antigravity`、`dispatch_gemini_cli`、`list_antigravity_conversations`、`read_conversation_transcript`、`get_task_status`、`list_tasks`
-4. **桌面 GUI 直控 · 方案 A（11）**：`desktop_list_windows`、`desktop_get_window_state`、`desktop_get_desktop_state`、`desktop_bring_to_front`、`desktop_click`、`desktop_type_text`、`desktop_hotkey`、`desktop_scroll`、`desktop_drag`、`desktop_clipboard`、`desktop_run_steps`
-5. **本地视觉定位（3）**：`desktop_ocr_find`、`desktop_find_image`、`vision_inspect`
-6. **可选引擎扩展（1）**：`cocos_build`（仅在 `hub/config.json` 配置了 `cocosCreatorPath` 时自动注册）
+| 大类 | 工具名称 | 大白话：能帮你干啥 | 啥时候用 |
+| :--- | :--- | :--- | :--- |
+| **看文件和改代码（7）** | `list_dir` | 打开文件夹看看里面有啥文件 | 想看某个目录下有哪些东西 |
+|  | `read_file` | 打开代码或文档按行看具体内容 | 检查代码逻辑、看配置或读文档 |
+|  | `write_file` | 新建文件，或把新内容写入/追加进文件 | 生成新脚本、写新文档或覆盖配置 |
+|  | `edit_file` | 精准替换代码里的某几行（自动保留 CRLF/LF 与 UTF-8 BOM） | 局部改 Bug、改参数、改配置 |
+|  | `find_files` | 按文件名通配符递归搜文件（自动跳过缓存与 `_backup/`） | 忘了某个文件藏在哪个子目录里 |
+|  | `grep_search` | 纯 Node 全项目搜关键词或正则（不依赖 `rg`） | 找某个函数、变量在哪定义和调用 |
+|  | `git_inspect` | 只看不改地检查 `git status` / `diff` / `log` | 核对改了多少文件、确认没改乱 |
+| **跑命令与派活（9）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
+|  | `manage_process` | 查端口占用、WMI 脱离拉起后台常驻服务或按 PID 停止 | 重启本地服务、清理卡死的后台程序 |
+|  | `dispatch_antigravity` | **主力外包（方案 B）**：异步派活给本机 Antigravity 干重活 | 改大量代码、复杂多步本地 GUI 自动化 |
+|  | `dispatch_gemini_cli` | **轻量外包**：异步派活给本机 Gemini CLI（自动带代理与 Key） | 读文档做总结、查代码、写小脚本 |
+|  | `get_task_status` | 查派出去的后台任务干完了没、输出和报错是什么 | 等 Antigravity / CLI / 构建跑完看汇报 |
+|  | `list_tasks` | 查看最近派出去的所有后台任务记录 | 翻历史任务状态和日志 |
+|  | `list_antigravity_conversations` | 列出本机 Antigravity 的历史对话列表 | 找到之前某次会话的 ID |
+|  | `read_conversation_transcript` | 读取指定 Antigravity 历史对话的最新记录 | 接着上次中断的进度继续干 |
+|  | `cocos_build` *(可选)* | 后台一键打包 Cocos 项目（仅在 `config.json` 配了路径时启用） | 改完游戏代码后重新出测试包 |
+| **看屏幕与找目标（7）** | `vision_inspect` | **长眼睛**：本地调视觉模型看图或截屏，转纯文本 + 真实像素坐标（支持 `click: true`） | 绕过客户端剥离图片限制、认花体字按钮/图标并直点 |
+|  | `desktop_ocr_find` | Windows 原生 WinRT OCR 离线认普通文字并算中心坐标 | 找常规桌面软件或网页上的文字按钮 |
+|  | `desktop_find_image` | 拿一张小图模板在屏幕上找一模一样的位置（零 Python 依赖） | 专门找固定图标、红点、自绘按钮 |
+|  | `desktop_list_windows` | 查看电脑当前开着哪些可见窗口及 `pid`/`window_id` | 找目标软件或游戏窗口的编号 |
+|  | `desktop_get_window_state` | 读取窗口的 UIA 控件树与元素编号（默认不传图以提速） | 精准后台操控普通 Windows 桌面软件 |
+|  | `desktop_get_desktop_state` | 截取主屏并返回分辨率与截图数据（适合支持 MCP 图片块的客户端；若客户端剥离图片请改用 `vision_inspect`） | 获取桌面坐标系或原图 |
+|  | `desktop_clipboard` | 读取或写入 Windows 系统剪贴板文本 | 读写复制出来的文本内容 |
+| **模拟人手操作（7）** | `desktop_bring_to_front` | 把指定软件或窗口切到最前面 | 需要前台聚焦某个窗口时 |
+|  | `desktop_click` | 模拟鼠标左/右/中键单击或双击（优先支持后台静默点） | 点按钮、领奖励、点软件菜单 |
+|  | `desktop_drag` | 模拟按住鼠标从 `(from_x, from_y)` 拖到 `(to_x, to_y)` | 拖节点、拖图标、滑动列表 |
+|  | `desktop_type_text` | 模拟键盘往指定控件或焦点输入框里打字 | 自动填表单、输入搜索词 |
+|  | `desktop_hotkey` | 模拟单键（如回车/ESC）或组合键（如 `Ctrl+C`、`Alt+F4`） | 关弹窗、复制粘贴、快捷操作 |
+|  | `desktop_scroll` | 模拟鼠标滚轮上下左右滚动 | 翻看长网页或长列表 |
+|  | `desktop_run_steps` | 把多步点击/输入/按键打包为一次往返连续执行 | 减少公网延迟，一口气连招操作 |
 
 ---
 
