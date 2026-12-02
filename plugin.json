@@ -1,8 +1,8 @@
 {
   "name": "gemini-local-master-hub",
   "displayName": "Gemini Local Master Hub",
-  "version": "1.0.0",
-  "description": "Turn Gemini Desktop into a full local Windows master controller: filesystem & PowerShell, multi-agent async dispatch (Antigravity / Gemini CLI), cua-driver 0.71.1+ GUI control (click, drag, run_steps), and zero-dependency local WinRT OCR & image template matching over a permanent Cloudflare Tunnel.",
+  "version": "1.1.0",
+  "description": "Turn Gemini Desktop into a full local Windows master controller: surgical code editing & search, read-only git inspect, detached process management, multi-agent async dispatch (Antigravity / Gemini CLI), cua-driver 0.71.1+ GUI control, zero-dependency WinRT OCR & .NET template matching, and local Gemini Vision inspect over a permanent Cloudflare Tunnel.",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/441777523/gemini-local-master-hub",
   "repository": "https://github.com/441777523/gemini-local-master-hub",

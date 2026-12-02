@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { configureCuaBridge, callCuaTool, getCuaStatus, closeCuaBridge } from "./cua-bridge.mjs";
+import { editFileSafe, findFilesSafe, grepSearchSafe, visionInspectGemini } from "./local-tools.mjs";
 
 const ROOT_DIR = path.resolve(import.meta.dirname);
 const CONFIG_PATH = path.join(ROOT_DIR, "config.json");
@@ -192,7 +193,7 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
 function createMcpServer() {
   const server = new McpServer({
     name: "gemini-local-master-hub",
-    version: "1.0.0"
+    version: "1.1.0"
   });
 
   // 1. Filesystem: list
@@ -490,7 +491,7 @@ function createMcpServer() {
     {
       pid: z.number().int().describe("Process ID from desktop_list_windows"),
       window_id: z.number().int().describe("HWND window_id from desktop_list_windows"),
-      include_screenshot: z.boolean().optional().default(true),
+      include_screenshot: z.boolean().optional().default(false),
       include_accessibility_tree: z.boolean().optional().default(true),
       query: z.string().optional().describe("Optional case-insensitive substring filter (a|b for either)"),
       max_elements: z.number().int().min(1).max(1000).optional().default(150),
@@ -764,6 +765,204 @@ function createMcpServer() {
   );
 
   // =========================================================================
+  // Coding, Git Inspection, Process Management & Local Vision Bypass (6 tools)
+  // =========================================================================
+
+  server.tool(
+    "edit_file",
+    "Perform an exact substring replacement in a local text file while preserving CRLF/LF line endings and UTF-8 BOM. Supports dryRun and replaceAll.",
+    {
+      filePath: z.string().describe("Absolute file path"),
+      target: z.string().describe("Exact text block to replace"),
+      replacement: z.string().describe("Replacement text"),
+      replaceAll: z.boolean().optional().default(false),
+      dryRun: z.boolean().optional().default(false)
+    },
+    async ({ filePath, target, replacement, replaceAll, dryRun }) => {
+      const resolved = resolvePathSafe(filePath);
+      audit("edit_file", { resolved, replaceAll, dryRun, targetLen: target.length, repLen: replacement.length });
+      try {
+        const res = editFileSafe({ filePath: resolved, target, replacement, replaceAll, dryRun });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }], isError: !res.ok };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[edit_file error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "find_files",
+    "Recursively search for files by wildcard pattern using pure Node.js. Automatically excludes library/, temp/, node_modules/, build/, dist/, and .git/.",
+    {
+      rootDir: z.string().describe("Absolute root directory to search"),
+      pattern: z.string().optional().default("*"),
+      maxResults: z.number().int().min(1).max(300).optional().default(100),
+      excludeDirs: z.array(z.string()).optional().default([])
+    },
+    async ({ rootDir, pattern, maxResults, excludeDirs }) => {
+      const resolved = resolvePathSafe(rootDir);
+      audit("find_files", { resolved, pattern, maxResults });
+      try {
+        const res = findFilesSafe({ rootDir: resolved, pattern, maxResults, excludeDirs });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[find_files error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "grep_search",
+    "Search text or regex across project files using pure Node.js (zero external rg dependency, skips binaries and cache dirs). Returns 'path:line:content'.",
+    {
+      rootDir: z.string().describe("Absolute root directory to search"),
+      query: z.string().describe("Text or regex pattern to find"),
+      isRegex: z.boolean().optional().default(false),
+      caseSensitive: z.boolean().optional().default(false),
+      fileGlob: z.string().optional().default("*"),
+      maxResults: z.number().int().min(1).max(200).optional().default(80),
+      excludeDirs: z.array(z.string()).optional().default([])
+    },
+    async ({ rootDir, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs }) => {
+      const resolved = resolvePathSafe(rootDir);
+      audit("grep_search", { resolved, query, isRegex, fileGlob, maxResults });
+      try {
+        const res = grepSearchSafe({ rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[grep_search error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "git_inspect",
+    "Read-only git inspection (status, diff_stat, diff, log). Never modifies git state or commits.",
+    {
+      repoDir: z.string().describe("Absolute path to git repository"),
+      mode: z.enum(["status", "diff_stat", "diff", "log"]).optional().default("status"),
+      filePath: z.string().optional(),
+      limit: z.number().int().min(1).max(50).optional().default(10)
+    },
+    async ({ repoDir, mode, filePath, limit }) => {
+      const resolved = resolvePathSafe(repoDir);
+      audit("git_inspect", { resolved, mode, filePath, limit });
+      let args;
+      if (mode === "status") args = ["-C", resolved, "status", "--short", "-b"];
+      else if (mode === "diff_stat") args = ["-C", resolved, "diff", "--stat"];
+      else if (mode === "diff") args = filePath ? ["-C", resolved, "diff", "--", filePath] : ["-C", resolved, "diff"];
+      else args = ["-C", resolved, "log", "--oneline", "-n", String(limit)];
+
+      try {
+        const { stdout, stderr } = await execFileAsync("git", args, { timeout: 15000 });
+        const cap = config.maxOutputChars || 32000;
+        const text = (stdout || stderr || "(clean / empty)").slice(0, cap);
+        return { content: [{ type: "text", text }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[git_inspect error] ${err?.stderr || err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "manage_process",
+    "Inspect listening ports/processes, launch detached persistent background services via WMI Win32_Process Create, stop a specific PID, or run an optional configured safe cleanup script.",
+    {
+      action: z.enum(["list_ports", "start_detached", "stop_pid", "safe_cleanup"]),
+      ports: z.array(z.number().int()).optional(),
+      commandLine: z.string().optional(),
+      cwd: z.string().optional(),
+      pid: z.number().int().optional()
+    },
+    async ({ action, ports, commandLine, cwd, pid }) => {
+      audit("manage_process", { action, ports, pid, commandLine: commandLine?.slice(0, 150) });
+      try {
+        if (action === "list_ports") {
+          const filter = Array.isArray(ports) && ports.length > 0
+            ? `Where-Object { $_.LocalPort -in @(${ports.join(",")}) }`
+            : "Select-Object -First 40";
+          const ps = `Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ${filter} | Sort-Object LocalPort | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; [ordered]@{ port=$_.LocalPort; pid=$_.OwningProcess; name=$p.ProcessName } } | ConvertTo-Json -Compress`;
+          const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 15000 });
+          return { content: [{ type: "text", text: stdout.trim() || "[]" }] };
+        }
+        if (action === "start_detached") {
+          if (!commandLine) return { content: [{ type: "text", text: "commandLine is required for start_detached" }], isError: true };
+          const workDir = cwd ? resolvePathSafe(cwd) : ROOT_DIR;
+          const ps = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}'; CurrentDirectory = '${workDir.replace(/'/g, "''")}' }; [ordered]@{ returnValue=$r.ReturnValue; processId=$r.ProcessId; cwd='${workDir.replace(/'/g, "''")}' } | ConvertTo-Json -Compress`;
+          const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 15000 });
+          return { content: [{ type: "text", text: stdout.trim() }] };
+        }
+        if (action === "stop_pid") {
+          if (!pid) return { content: [{ type: "text", text: "pid is required for stop_pid" }], isError: true };
+          await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force -ErrorAction Stop`], { timeout: 10000 });
+          return { content: [{ type: "text", text: JSON.stringify({ stoppedPid: pid, ok: true }) }] };
+        }
+        if (action === "safe_cleanup") {
+          const cleanupScript = config.safeCleanupScript;
+          if (!cleanupScript || !fs.existsSync(cleanupScript)) {
+            return { content: [{ type: "text", text: "safeCleanupScript is not configured in hub/config.json." }], isError: true };
+          }
+          const { stdout, stderr } = await execFileAsync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cleanupScript], { timeout: 20000 });
+          return { content: [{ type: "text", text: (stdout || stderr || "safe_cleanup completed").trim() }] };
+        }
+        return { content: [{ type: "text", text: `Unsupported action: ${action}` }], isError: true };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[manage_process error] ${err?.stderr || err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "vision_inspect",
+    "Inspect a local image file (imagePath) OR a live window/desktop screenshot locally using Gemini Flash Vision API (requires GEMINI_API_KEY), returning pure-text analysis and exact (x, y) pixel coordinates. Bypasses MCP clients that strip image blocks and recognizes stylized fonts/icons that WinRT OCR misses. Set click=true to auto-click returned {\"x\":..., \"y\":...} coordinates.",
+    {
+      prompt: z.string(),
+      imagePath: z.string().optional(),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      model: z.string().optional().default("gemini-3.5-flash-lite"),
+      maxDimension: z.number().int().min(256).max(2048).optional().default(1280),
+      click: z.boolean().optional().default(false),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async ({ prompt, imagePath, pid, window_id, model, maxDimension, click, delivery_mode }) => {
+      audit("vision_inspect", { imagePath, pid, window_id, model, click, prompt: prompt.slice(0, 120) });
+      let tmpPng = null;
+      try {
+        const targetImg = imagePath ? resolvePathSafe(imagePath) : (tmpPng = await captureToTempPng({ pid, window_id }));
+        const res = await visionInspectGemini({
+          imagePath: targetImg,
+          prompt,
+          tmpDir: TMP_CAPTURES_DIR,
+          model,
+          maxDimension,
+          apiKey: config.geminiApiKey || process.env.GEMINI_API_KEY
+        });
+        let clicked = null;
+        if (click && !imagePath) {
+          const m = res.answer.match(/\{\s*"x"\s*:\s*(\d+(?:\.\d+)?)\s*,\s*"y"\s*:\s*(\d+(?:\.\d+)?)\s*\}/);
+          if (m) {
+            const cx = Math.round(Number(m[1]));
+            const cy = Math.round(Number(m[2]));
+            const clickRes = await clickWithFallback({ pid, window_id, x: cx, y: cy, delivery_mode });
+            clicked = {
+              x: cx,
+              y: cy,
+              isError: Boolean(clickRes.isError),
+              result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
+            };
+          }
+        }
+        return { content: [{ type: "text", text: JSON.stringify({ ...res, clicked }, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[vision_inspect error] ${err?.message || err}` }], isError: true };
+      } finally {
+        if (tmpPng) fs.rmSync(tmpPng, { force: true });
+      }
+    }
+  );
+
+  // =========================================================================
   // Optional Engine Extension: Cocos Creator CLI Build (registered only if configured)
   // =========================================================================
   if (config.cocosCreatorPath && fs.existsSync(config.cocosCreatorPath)) {
@@ -821,7 +1020,7 @@ const httpServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: "1.0.0",
+      version: "1.1.0",
       allowAllPaths: Boolean(config.allowAllPaths),
       cuaBridge: getCuaStatus()
     }));
