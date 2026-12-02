@@ -36,7 +36,7 @@
 
 | 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v1.3.0** | **省上下文 5 件套 + 按场景精简模式** | ① 新增 **`code_outline`**（纯 Node 代码大纲，先看目录再精准读行，省 80%~90% 上下文）；② 新增 **`batch_read`**（最多 10 文件 1 趟读完）与 **`batch_edit`**（多文件多段原子替换，1 处失败全撤回，保留 CRLF/LF 与 BOM）；③ 新增 **`local_memory`**（与本机 Antigravity 共用 `MEMORY.md`，带只读/限行追加保护，满 100 行自动安全写旁路 `MEMORY.gemini.md`）；④ **`get_task_status`** 零 API 消耗纯本地智能裁剪超长日志（保头尾 + 关键报错原文 + 附完整日志路径 + 结案自动附带 `git status`）；⑤ 新增 **`?mode=code` / `?mode=desktop` / `?mode=all`** 按场景精简端点，纯写代码时砍掉闲置桌面工具 Schema 开销。 |
+| **v1.3.0** | **省上下文 4 件套 + 共享记忆与保错日志** | ① 新增 **`code_outline`**（纯 Node 代码大纲，先看目录再精准读行，省 80%~90% 上下文）；② 新增 **`batch_read`**（最多 10 文件 1 趟读完）与 **`batch_edit`**（多文件多段原子替换，1 处失败全撤回，保留 CRLF/LF 与 BOM）；③ 新增 **`local_memory`**（与本机 Antigravity 共用 `MEMORY.md`，带只读/限行追加保护，满 100 行自动安全写旁路 `MEMORY.gemini.md`）；④ **`get_task_status`** 零 API 消耗纯本地智能裁剪超长日志（保头尾 + 关键报错原文 + 附完整日志路径 + 结案自动附带 `git status`）。 |
 | **v1.2.0** | **Antigravity 模型自由选择 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` **不写死任何模型**，支持每次派活通过 `model` 参数自由指定任意模型，也可在 `hub/config.json` 中自定义 `agyStandardModel` / `agyHeavyModel` 分流档位（留空则自动跟随本机 `agy.exe` 默认模型）；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护（含异常防崩与防重复拉起）。 |
 | **v1.1.2** | **`dispatch_gemini_cli` 直跑修复** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
 | **v1.1.1** | **`vision_inspect` 坐标换算 & 过滤优化** | 强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`，支持 `click: true` 识别后一键点击；`find_files` / `grep_search` 默认排除 `_backup/` 目录。 |
@@ -48,7 +48,7 @@
 
 ```mermaid
 flowchart TB
-    G["Gemini 网页版 / 桌面端<br/>(手机续聊用App，新会话用手机浏览器)"] -->|Streamable HTTP MCP<br/>?mode=all / code / desktop| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
+    G["Gemini 网页版 / 桌面端<br/>(手机续聊用App，新会话用手机浏览器)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
     CF --> HUB["Local Master Hub (Node.js :28790)"]
 
     HUB --> M1["1. 文件、代码大纲与批量改码 (9 工具)<br/>list_dir / code_outline / read_file / batch_read<br/>write_file / edit_file / batch_edit / find_files / grep_search"]
@@ -151,7 +151,6 @@ flowchart TB
 5. **接入 Gemini**：
    - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → Apps / Custom apps → 添加自定义应用**
    - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
-   - **按场景省额度技巧**：可在同一条 URL 后附加 `?mode=code`（仅暴露 20 个写代码/搜索/派活/共享记忆工具，砍掉 14 个闲置桌面工具 Schema）或 `?mode=desktop`（仅暴露桌面与视觉工具），在 Gemini 里分别添加「全能版」和「纯代码轻量版」按需选用。
    - **手机远程使用提示**：在电脑网页版/桌面端已开启的会话，切到**手机 Gemini App** 里可以继续正常触发 MCP；如需在手机上**新开会话**使用 MCP，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起。
 
 ---

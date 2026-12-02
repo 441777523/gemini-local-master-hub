@@ -221,34 +221,11 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
   return clickRes;
 }
 
-const CODE_MODE_TOOLS = new Set([
-  "list_dir", "read_file", "write_file", "edit_file", "find_files", "grep_search",
-  "code_outline", "batch_read", "batch_edit", "git_inspect",
-  "run_shell", "manage_process", "dispatch_antigravity", "dispatch_gemini_cli",
-  "get_task_status", "list_tasks", "cancel_task",
-  "list_antigravity_conversations", "read_conversation_transcript",
-  "local_memory"
-]);
-const DESKTOP_MODE_TOOLS = new Set([
-  "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state",
-  "desktop_bring_to_front", "desktop_click", "desktop_drag", "desktop_type_text",
-  "desktop_hotkey", "desktop_scroll", "desktop_clipboard", "desktop_run_steps",
-  "desktop_ocr_find", "desktop_find_image", "vision_inspect",
-  "run_shell", "get_task_status", "cancel_task", "local_memory"
-]);
-
-function createMcpServer(mode = "all") {
-  const normalizedMode = (mode === "code" || mode === "desktop") ? mode : "all";
+function createMcpServer() {
   const server = new McpServer({
     name: "gemini-local-master-hub",
     version: "1.3.0"
   });
-  const _registerTool = server.tool.bind(server);
-  server.tool = (name, ...rest) => {
-    if (normalizedMode === "code" && !CODE_MODE_TOOLS.has(name)) return;
-    if (normalizedMode === "desktop" && !DESKTOP_MODE_TOOLS.has(name)) return;
-    return _registerTool(name, ...rest);
-  };
 
   // 1. Filesystem: list
   server.tool(
@@ -1284,7 +1261,6 @@ const httpServer = http.createServer(async (req, res) => {
       ok: true,
       service: "gemini-local-master-hub",
       version: "1.3.0",
-      modes: ["all", "code", "desktop"],
       allowAllPaths: Boolean(config.allowAllPaths),
       cuaBridge: getCuaStatus()
     }));
@@ -1309,8 +1285,7 @@ const httpServer = http.createServer(async (req, res) => {
       return;
     }
 
-    const mode = url.searchParams.get("mode") || "all";
-    const server = createMcpServer(mode);
+    const server = createMcpServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       transport.close().catch(() => {});
