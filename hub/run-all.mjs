@@ -25,23 +25,45 @@ let cfChild = null;
 let mcpTimer = null;
 let cfTimer = null;
 
+function scheduleMcpRestart(reason) {
+  if (shuttingDown || mcpTimer) return;
+  console.error(`[hub-daemon] MCP server stopped (${reason}). Restarting in ${RESTART_DELAY_MS / 1000}s...`);
+  mcpTimer = setTimeout(() => {
+    mcpTimer = null;
+    startMcpServer();
+  }, RESTART_DELAY_MS);
+}
+
+function scheduleTunnelRestart(reason) {
+  if (shuttingDown || cfTimer) return;
+  console.error(`[hub-daemon] cloudflared stopped (${reason}). Reconnecting in ${RESTART_DELAY_MS / 1000}s...`);
+  cfTimer = setTimeout(() => {
+    cfTimer = null;
+    startTunnel();
+  }, RESTART_DELAY_MS);
+}
+
 function startMcpServer() {
   if (shuttingDown) return;
   console.log("[hub-daemon] Starting Local Master Hub MCP server...");
-  mcpChild = spawn(process.execPath, [path.join(ROOT, "server.mjs")], {
+  const child = spawn(process.execPath, [path.join(ROOT, "server.mjs")], {
     cwd: ROOT,
     stdio: "inherit"
   });
-  mcpChild.on("exit", (code, signal) => {
-    mcpChild = null;
-    if (shuttingDown) return;
-    console.error(`[hub-daemon] MCP server exited (code=${code}, signal=${signal}). Restarting in ${RESTART_DELAY_MS / 1000}s...`);
-    mcpTimer = setTimeout(startMcpServer, RESTART_DELAY_MS);
+  mcpChild = child;
+  child.on("error", (err) => {
+    if (mcpChild === child) mcpChild = null;
+    scheduleMcpRestart(`error=${err.message}`);
+  });
+  child.on("exit", (code, signal) => {
+    if (mcpChild === child) mcpChild = null;
+    scheduleMcpRestart(`code=${code}, signal=${signal}`);
   });
 }
 
 function startTunnel() {
   if (shuttingDown) return;
+  let child;
   if (fs.existsSync(TUNNEL_CFG)) {
     const tunnelName = cfg.tunnelName || "gemini-hub";
     const domain = cfg.publicDomain || "YOUR_DOMAIN";
@@ -52,14 +74,14 @@ function startTunnel() {
     console.log(`[READY] Permanent Gemini Custom MCP URL:\n${fullUrl}`);
     console.log(`================================================\n`);
 
-    cfChild = spawn(
+    child = spawn(
       cfBin,
       ["tunnel", "--config", TUNNEL_CFG, "--protocol", "http2", "--no-autoupdate", "run", tunnelName],
       { cwd: ROOT, stdio: "inherit" }
     );
   } else {
     console.log("[hub-daemon] No tunnel-config.yml found; starting temporary Quick Tunnel (trycloudflare.com)...");
-    cfChild = spawn(
+    child = spawn(
       cfBin,
       ["tunnel", "--url", `http://127.0.0.1:${port}`, "--protocol", "http2", "--no-autoupdate"],
       { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }
@@ -76,15 +98,18 @@ function startTunnel() {
         console.log(`================================================\n`);
       }
     };
-    cfChild.stdout.on("data", onData);
-    cfChild.stderr.on("data", onData);
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
   }
 
-  cfChild.on("exit", (code, signal) => {
-    cfChild = null;
-    if (shuttingDown) return;
-    console.error(`[hub-daemon] cloudflared exited (code=${code}, signal=${signal}). Reconnecting in ${RESTART_DELAY_MS / 1000}s...`);
-    cfTimer = setTimeout(startTunnel, RESTART_DELAY_MS);
+  cfChild = child;
+  child.on("error", (err) => {
+    if (cfChild === child) cfChild = null;
+    scheduleTunnelRestart(`error=${err.message}`);
+  });
+  child.on("exit", (code, signal) => {
+    if (cfChild === child) cfChild = null;
+    scheduleTunnelRestart(`code=${code}, signal=${signal}`);
   });
 }
 
@@ -103,4 +128,7 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 startMcpServer();
-cfTimer = setTimeout(startTunnel, 1500);
+cfTimer = setTimeout(() => {
+  cfTimer = null;
+  startTunnel();
+}, 1500);

@@ -90,12 +90,17 @@ function resolvePathSafe(targetPath) {
 const tasks = new Map();
 const taskProcesses = new Map();
 
+function isValidTaskId(taskId) {
+  return typeof taskId === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(taskId);
+}
+
 function saveTask(task) {
   tasks.set(task.id, task);
   fs.writeFileSync(path.join(TASKS_DIR, `${task.id}.json`), JSON.stringify(task, null, 2), "utf8");
 }
 
 function loadTask(taskId) {
+  if (!isValidTaskId(taskId)) return null;
   if (tasks.has(taskId)) return tasks.get(taskId);
   const file = path.join(TASKS_DIR, `${taskId}.json`);
   if (fs.existsSync(file)) {
@@ -387,7 +392,9 @@ function createMcpServer() {
     },
     async ({ prompt, workspaceDir, tier, model, mode, effort, fullPermissions, conversationId }) => {
       const resolvedDir = resolvePathSafe(workspaceDir);
-      const resolvedModel = model || (tier === "heavy" ? "gemini-4-neon-medium" : "gemini-4-hydrogen-medium");
+      const defaultStandardModel = config.agyStandardModel || "gemini-4-hydrogen-medium";
+      const defaultHeavyModel = config.agyHeavyModel || "gemini-4-neon-medium";
+      const resolvedModel = model || (tier === "heavy" ? defaultHeavyModel : defaultStandardModel);
       audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: resolvedModel, mode, effort, conversationId, prompt: prompt.slice(0, 200) });
       if (!fs.existsSync(AGY_BIN)) {
         return { content: [{ type: "text", text: `agy.exe not found at ${AGY_BIN}. Set agyPath in hub/config.json.` }], isError: true };
