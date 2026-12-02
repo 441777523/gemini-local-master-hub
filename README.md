@@ -48,11 +48,11 @@
 
 ```mermaid
 flowchart TB
-    G["Gemini 网页版 / 桌面端<br/>(手机续聊用App，新会话用手机浏览器)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
+    G["Gemini 网页版 / 桌面端<br/>(手机续聊用App，新会话用手机浏览器)"] -->|Streamable HTTP MCP<br/>?mode=all / code / desktop| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
     CF --> HUB["Local Master Hub (Node.js :28790)"]
 
-    HUB --> M1["1. 文件与精准改码 (6 工具)<br/>list_dir / read_file / write_file<br/>edit_file / find_files / grep_search"]
-    HUB --> M2["2. 系统、Git 与多智能体总控 · 方案 B (10 工具)<br/>run_shell / git_inspect / manage_process<br/>dispatch_antigravity (tier分流) / dispatch_gemini_cli<br/>读历史对话 + 任务轮询 / cancel_task"]
+    HUB --> M1["1. 文件、代码大纲与批量改码 (9 工具)<br/>list_dir / code_outline / read_file / batch_read<br/>write_file / edit_file / batch_edit / find_files / grep_search"]
+    HUB --> M2["2. 系统、记忆、Git 与多智能体总控 · 方案 B (11 工具)<br/>run_shell / git_inspect / manage_process / local_memory<br/>dispatch_antigravity (自由选模型) / dispatch_gemini_cli<br/>读历史对话 + 任务轮询 / cancel_task"]
     HUB --> M3["3. 桌面 GUI 直控 · 方案 A (11 工具)<br/>cua-driver 0.71.1+ 常驻桥接<br/>UIA 控件树 / 点击 / 输入 / 拖拽 / 批量连招"]
     HUB --> M4["4. 本地零延迟视觉定位 (3 工具)<br/>desktop_ocr_find (WinRT OCR)<br/>desktop_find_image (.NET C# NCC)<br/>vision_inspect (Gemini Flash 视觉转文本/坐标)"]
 ```
