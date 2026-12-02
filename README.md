@@ -1,14 +1,21 @@
 # Gemini Local Master Hub
 
-> **让 Gemini 桌面端真正「长出手、长出眼、能指挥整台 Windows 电脑」的本地 MCP 总控中枢。**
+> **让 Gemini 真正「长出手、长出眼、能指挥整台 Windows 电脑」的本地 MCP 总控中枢。**
 
-平时使用 **Gemini 桌面端**，它只能停留在云端聊天——读不到你硬盘里的代码、跑不了 PowerShell 命令、操作不了桌面软件，也没法和本机其他 AI 编程工具协同干活。
+平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到你硬盘里的代码、跑不了 PowerShell 命令、操作不了桌面软件，也没法和本机其他 AI 编程工具协同干活。
 
-**Gemini Local Master Hub** 通过一条**永久固定的公网 HTTPS 隧道（Cloudflare Named Tunnel）**，把你本机的文件、命令行、桌面键鼠驱动、本地视觉识别以及本机 CLI 智能体统一封装为标准 MCP 服务，直接接入 Gemini 桌面端的 `Custom apps`。
+**Gemini Local Master Hub** 通过一条**永久固定的公网 HTTPS 隧道（Cloudflare Named Tunnel）**，把你本机的文件、命令行、桌面键鼠驱动、本地视觉识别以及本机 CLI 智能体统一封装为标准 MCP 服务，直接接入 Gemini 的 `Custom apps`。
+
+### 支持哪些客户端？
+- **Gemini 网页版（Web）**：✅ 支持（`gemini.google.com`）
+- **Gemini 桌面端（Desktop）**：✅ 支持
+- **手机端使用方式**：❌ **不支持 Gemini 手机 App**（移动端 App 暂不支持接入 Custom apps）；如需在手机上远程控制电脑，请使用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）即可直接调用。
+
+---
 
 ### 装完之后，你可以直接让 Gemini 帮你做什么？
 - **像本地 IDE 一样读写改代码**：浏览目录、按行读文件、**精准局部替换代码（自动保留 CRLF/LF 与 UTF-8 BOM）**、自动跳过缓存目录极速搜文件/搜代码、只读检查 `git status/diff/log`。
-- **把 Gemini 变成「总指挥」，异步派活给本机智能体（方案 B）**：遇到大型功能开发或复杂多步流程，一键派单给本机 `Antigravity (agy)` 或官方 `Gemini CLI` 在后台跑，随时查进度、翻历史对话续跑。
+- **把 Gemini 变成「总指挥」，异步派活给本机智能体（方案 B）**：遇到大型功能开发或复杂多步流程，一键派单给本机 `Antigravity (agy)`（支持 `standard` / `heavy` 档位自动分流）或官方 `Gemini CLI` 在后台跑，随时查进度、翻历史对话续跑。
 - **直接操控任意 Windows 桌面软件与窗口（方案 A）**：内置常驻 `cua-driver 0.71.1+` 桥接，支持枚举窗口、读取 UIA 控件树、后台静默点击、鼠标拖拽、键盘输入、组合键、滚轮、剪贴板，以及把多步动作打包一次执行的 `desktop_run_steps`。
 - **三套本地视觉定位，专治纯 Canvas / 游戏界面与「客户端不显示图片」**：
   - **离线文字定位（`desktop_ocr_find`）**：调用 Windows 原生 WinRT OCR，零依赖毫秒级找普通文字并点击；
@@ -23,20 +30,14 @@
 
 ---
 
-## 更新日志（v1.1.0 新增 6 大核心工具 + 1 项提速优化）
+## 更新日志（已同步至 v1.2.0）
 
-### 本次更新了什么？有什么作用？
-
-| 类别 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
+| 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **精准改码** | **`edit_file`** | 之前只有 `write_file` 全量覆写，改上千行代码慢且易写漏。现在支持精确局部替换与 `dryRun` 预览，**自动保留原文件 CRLF/LF 换行符与 UTF-8 BOM**。 |
-| **极速搜项目** | **`find_files`** | `list_dir` 只能看一层，直接递归会被 `node_modules/` / `library/` / `_backup/` 几万个缓存刷爆。纯 Node 递归通配符找文件，默认屏蔽所有常见缓存与备份目录。 |
-| **零依赖搜代码** | **`grep_search`** | 手拼 PowerShell 搜代码慢且易乱码，也不依赖系统 PATH 里是否装了 `rg`。纯 Node 全文/正则检索，自动跳过二进制、缓存与 `_backup/` 目录，直接返回 `文件:行号:内容`。 |
-| **安全看变更** | **`git_inspect`** | 只读封装 `git status --short`、`git diff --stat`、单文件 `diff` 与 `git log`，改完代码随时核对变更范围，**绝不擅自 commit**。 |
-| **进程与端口管理** | **`manage_process`** | 普通 Shell 命令退出时会带走子进程树。现支持查端口占用、用 Windows WMI（`Win32_Process Create`）脱离拉起常驻后台服务（预览服/中继服）、按 PID 精准停止或调用自定义安全清场脚本。 |
-| **本地视觉绕过** | **`vision_inspect`** | 针对部分 MCP 客户端会剥离工具返回的 `image` 图片块、且 Windows 原生 OCR 认不出带描边的艺术字图标的问题：本地直接调用 Gemini Flash Vision API（`gemini-3.5-flash-lite`）看磁盘图片或实时窗口截图，**强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`**，支持 `click: true` 识别后一键点击。 |
-| **响应提速** | **`desktop_get_window_state`** | 默认 `include_screenshot` 改为 `false`（仅拉取轻量 UIA 控件树），避免向不渲染 MCP 图片块的客户端白传数百 KB PNG，公网响应提速 **3~5 倍**。 |
-| **CLI 派活修复** | **`dispatch_gemini_cli`** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
+| **v1.2.0** | **`dispatch_antigravity` 智能分流** | 新增 `tier` 参数（`standard` / `heavy`）：日常改码、局部编辑、脚本与 GUI 自动化默认走轻量档位省额度，跨文件功能开发与复杂修 Bug 切高阶档位，仍支持 `model` 显式覆盖。 |
+| **v1.1.2** | **`dispatch_gemini_cli` 直跑修复** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
+| **v1.1.1** | **`vision_inspect` 坐标换算 & 过滤优化** | 强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`，支持 `click: true` 识别后一键点击；`find_files` / `grep_search` 默认排除 `_backup/` 目录。 |
+| **v1.1.0** | **新增 6 大核心工具 + 响应提速** | 新增 `edit_file`（保留 CRLF/LF 与 BOM）、`find_files`、`grep_search`、`git_inspect`（只读）、`manage_process`（WMI 脱离拉起常驻服务）、`vision_inspect`；并将 `desktop_get_window_state` 默认 `include_screenshot` 改为 `false`，公网响应提速 **3~5 倍**。 |
 
 ---
 
@@ -44,11 +45,11 @@
 
 ```mermaid
 flowchart TB
-    G["Gemini 桌面端 (Custom App 总指挥)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
+    G["Gemini 网页版 / 桌面端<br/>(手机请用浏览器打开网页版)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
     CF --> HUB["Local Master Hub (Node.js :28790)"]
 
     HUB --> M1["1. 文件与精准改码 (6 工具)<br/>list_dir / read_file / write_file<br/>edit_file / find_files / grep_search"]
-    HUB --> M2["2. 系统、Git 与多智能体总控 · 方案 B (9 工具)<br/>run_shell / git_inspect / manage_process<br/>dispatch_antigravity / dispatch_gemini_cli<br/>读历史对话 + 异步任务轮询"]
+    HUB --> M2["2. 系统、Git 与多智能体总控 · 方案 B (9 工具)<br/>run_shell / git_inspect / manage_process<br/>dispatch_antigravity (tier分流) / dispatch_gemini_cli<br/>读历史对话 + 异步任务轮询"]
     HUB --> M3["3. 桌面 GUI 直控 · 方案 A (11 工具)<br/>cua-driver 0.71.1+ 常驻桥接<br/>UIA 控件树 / 点击 / 输入 / 拖拽 / 批量连招"]
     HUB --> M4["4. 本地零延迟视觉定位 (3 工具)<br/>desktop_ocr_find (WinRT OCR)<br/>desktop_find_image (.NET C# NCC)<br/>vision_inspect (Gemini Flash 视觉转文本/坐标)"]
 ```
@@ -68,7 +69,7 @@ flowchart TB
 |  | `git_inspect` | 只看不改地检查 `git status` / `diff` / `log` | 核对改了多少文件、确认没改乱 |
 | **跑命令与派活（9）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
 |  | `manage_process` | 查端口占用、WMI 脱离拉起后台常驻服务或按 PID 停止 | 重启本地服务、清理卡死的后台程序 |
-|  | `dispatch_antigravity` | **主力外包（方案 B）**：异步派活给本机 Antigravity 干重活 | 改大量代码、复杂多步本地 GUI 自动化 |
+|  | `dispatch_antigravity` | **主力外包（方案 B）**：按 `standard`/`heavy` 档位异步派活给本机 Antigravity | 改大量代码、复杂多步本地 GUI 自动化 |
 |  | `dispatch_gemini_cli` | **轻量外包**：异步派活给本机 Gemini CLI（自动带代理与 Key） | 读文档做总结、查代码、写小脚本 |
 |  | `get_task_status` | 查派出去的后台任务干完了没、输出和报错是什么 | 等 Antigravity / CLI / 构建跑完看汇报 |
 |  | `list_tasks` | 查看最近派出去的所有后台任务记录 | 翻历史任务状态和日志 |
@@ -137,9 +138,10 @@ flowchart TB
    ```powershell
    node .\scripts\verify.mjs
    ```
-5. **接入 Gemini 桌面端**：
-   - 打开 **Gemini 桌面端 → 设置 → Apps / Custom apps → 添加自定义应用**
+5. **接入 Gemini**：
+   - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → Apps / Custom apps → 添加自定义应用**
    - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
+   - **手机远程使用提示**：Gemini 移动 App 暂不支持 Custom apps，在手机上请直接用**手机浏览器登录网页版 Gemini** 使用。
 
 ---
 
