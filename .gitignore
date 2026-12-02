@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Local secrets & runtime configs (NEVER commit)
+hub/config.json
+hub/tunnel-config.yml
+hub/current-public-url.txt
+hub/start-hub-daemon.cmd
+hub/start-hub-daemon.vbs
+*.secret
+*.env
+.env*
+
+# Runtime logs, tasks, and temporary screenshots
+hub/audit.log
+hub/*.log
+hub/tasks/
+hub/tmp_captures/
+
+# Downloaded binaries (install via setup script, do not commit)
+hub/bin/
+*.exe
+
+# OS & editor files
+.DS_Store
+Thumbs.db

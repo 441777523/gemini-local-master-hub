@@ -1,0 +1,874 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn, execFile } from "node:child_process";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { configureCuaBridge, callCuaTool, getCuaStatus, closeCuaBridge } from "./cua-bridge.mjs";
+
+const ROOT_DIR = path.resolve(import.meta.dirname);
+const CONFIG_PATH = path.join(ROOT_DIR, "config.json");
+const TASKS_DIR = path.join(ROOT_DIR, "tasks");
+const TMP_CAPTURES_DIR = path.join(ROOT_DIR, "tmp_captures");
+const AUDIT_LOG = path.join(ROOT_DIR, "audit.log");
+const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
+const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
+const BRAIN_DIR = path.join(USER_HOME, ".gemini", "antigravity", "brain");
+
+fs.mkdirSync(TASKS_DIR, { recursive: true });
+fs.mkdirSync(TMP_CAPTURES_DIR, { recursive: true });
+
+function execFileAsync(exe, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(exe, args, { maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...opts }, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+  });
+}
+
+function loadOrCreateConfig() {
+  if (fs.existsSync(CONFIG_PATH)) {
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+  }
+  const cfg = {
+    host: "127.0.0.1",
+    port: 28790,
+    secretPath: `/mcp-${crypto.randomBytes(16).toString("hex")}`,
+    bearerToken: crypto.randomBytes(24).toString("hex"),
+    requireBearerHeader: false,
+    allowAllPaths: false,
+    allowedRoots: [USER_HOME || process.cwd()],
+    defaultWorkspaceDir: USER_HOME || process.cwd(),
+    publicDomain: "",
+    tunnelName: "gemini-hub",
+    agyPath: path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe"),
+    geminiCliPath: "gemini.cmd",
+    cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
+    cocosCreatorPath: "",
+    maxOutputChars: 32000
+  };
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), "utf8");
+  return cfg;
+}
+
+const config = loadOrCreateConfig();
+configureCuaBridge(config.cuaDriverPath);
+const DEFAULT_WORKSPACE = config.defaultWorkspaceDir || (config.allowedRoots?.[0]) || USER_HOME || process.cwd();
+const AGY_BIN = config.agyPath || path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe");
+const GEMINI_CLI_BIN = config.geminiCliPath || "gemini.cmd";
+const ALLOWED_ROOTS = (config.allowedRoots || []).map((p) => path.resolve(p).toLowerCase());
+
+function audit(tool, detail) {
+  const line = `[${new Date().toISOString()}] ${tool}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}\n`;
+  fs.appendFileSync(AUDIT_LOG, line, "utf8");
+}
+
+function resolvePathSafe(targetPath) {
+  if (!targetPath || typeof targetPath !== "string") {
+    throw new Error("Path is required.");
+  }
+  const resolved = path.resolve(targetPath);
+  if (!config.allowAllPaths) {
+    const lower = resolved.toLowerCase();
+    const ok = ALLOWED_ROOTS.some((root) => lower === root || lower.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
+    if (!ok) {
+      throw new Error(`Access denied: "${resolved}" is outside allowedRoots. Add it to hub/config.json or set allowAllPaths: true.`);
+    }
+  }
+  return resolved;
+}
+
+const tasks = new Map();
+
+function saveTask(task) {
+  tasks.set(task.id, task);
+  fs.writeFileSync(path.join(TASKS_DIR, `${task.id}.json`), JSON.stringify(task, null, 2), "utf8");
+}
+
+function loadTask(taskId) {
+  if (tasks.has(taskId)) return tasks.get(taskId);
+  const file = path.join(TASKS_DIR, `${taskId}.json`);
+  if (fs.existsSync(file)) {
+    const t = JSON.parse(fs.readFileSync(file, "utf8"));
+    tasks.set(taskId, t);
+    return t;
+  }
+  return null;
+}
+
+function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false }) {
+  const taskId = `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const task = {
+    id: taskId,
+    status: "running",
+    cwd,
+    label,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    exitCode: null,
+    stdoutTail: "",
+    stderrTail: ""
+  };
+  saveTask(task);
+
+  const child = spawn(exe, args, {
+    cwd,
+    shell,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  const appendTail = (prev, chunk) => {
+    const next = prev + chunk.toString("utf8");
+    const cap = config.maxOutputChars || 32000;
+    return next.length > cap ? next.slice(-cap) : next;
+  };
+
+  child.stdout.on("data", (c) => { task.stdoutTail = appendTail(task.stdoutTail, c); });
+  child.stderr.on("data", (c) => { task.stderrTail = appendTail(task.stderrTail, c); });
+  child.on("error", (err) => {
+    task.status = "failed";
+    task.finishedAt = new Date().toISOString();
+    task.stderrTail = appendTail(task.stderrTail, `\nSpawn error: ${err.message}`);
+    saveTask(task);
+  });
+  child.on("close", (code) => {
+    task.exitCode = code;
+    task.status = code === 0 ? "done" : "failed";
+    task.finishedAt = new Date().toISOString();
+    saveTask(task);
+  });
+
+  return task;
+}
+
+async function captureToTempPng({ pid, window_id }) {
+  const file = path.join(TMP_CAPTURES_DIR, `cap_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`);
+  let res;
+  if (pid && window_id) {
+    res = await callCuaTool("get_window_state", {
+      pid,
+      window_id,
+      include_accessibility_tree: false,
+      include_screenshot: true,
+      max_image_dimension: 0,
+      screenshot_out_file: file
+    });
+  } else {
+    res = await callCuaTool("get_desktop_state", {
+      max_image_dimension: 0,
+      screenshot_out_file: file
+    });
+  }
+  if (res.isError || !fs.existsSync(file)) {
+    const errText = res.content?.map((c) => c.text).filter(Boolean).join(" ") || "Screenshot capture failed";
+    throw new Error(errText);
+  }
+  return file;
+}
+
+async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
+  const isWindow = Boolean(pid && window_id);
+  const baseArgs = isWindow
+    ? { pid, window_id, x, y, scope: "window", delivery_mode: delivery_mode || "background" }
+    : { x, y, scope: "desktop", delivery_mode: delivery_mode || "foreground" };
+
+  let clickRes = await callCuaTool("click", baseArgs);
+  const msg = clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "";
+  if (clickRes.isError && !delivery_mode && /background_unavailable/i.test(msg)) {
+    clickRes = await callCuaTool("click", { ...baseArgs, delivery_mode: "foreground" });
+  }
+  return clickRes;
+}
+
+function createMcpServer() {
+  const server = new McpServer({
+    name: "gemini-local-master-hub",
+    version: "1.0.0"
+  });
+
+  // 1. Filesystem: list
+  server.tool(
+    "list_dir",
+    "List files and subdirectories in an allowed local directory.",
+    {
+      dirPath: z.string().describe("Absolute directory path"),
+      maxEntries: z.number().int().min(1).max(300).optional().default(100)
+    },
+    async ({ dirPath, maxEntries }) => {
+      const resolved = resolvePathSafe(dirPath);
+      audit("list_dir", resolved);
+      if (!fs.existsSync(resolved)) {
+        return { content: [{ type: "text", text: `Directory not found: ${resolved}` }], isError: true };
+      }
+      const entries = fs.readdirSync(resolved, { withFileTypes: true }).slice(0, maxEntries);
+      const lines = entries.map((e) => `${e.isDirectory() ? "[DIR] " : "[FILE]"} ${e.name}`);
+      return { content: [{ type: "text", text: `Directory: ${resolved} (${lines.length} shown)\n\n${lines.join("\n")}` }] };
+    }
+  );
+
+  // 2. Filesystem: read
+  server.tool(
+    "read_file",
+    "Read a local text file with optional line range.",
+    {
+      filePath: z.string().describe("Absolute file path"),
+      startLine: z.number().int().min(1).optional().default(1),
+      endLine: z.number().int().min(1).optional().default(250)
+    },
+    async ({ filePath, startLine, endLine }) => {
+      const resolved = resolvePathSafe(filePath);
+      audit("read_file", { resolved, startLine, endLine });
+      if (!fs.existsSync(resolved)) {
+        return { content: [{ type: "text", text: `File not found: ${resolved}` }], isError: true };
+      }
+      const allLines = fs.readFileSync(resolved, "utf8").split(/\r?\n/);
+      const s = Math.max(1, startLine);
+      const e = Math.min(allLines.length, Math.max(s, endLine));
+      const slice = allLines.slice(s - 1, e).map((l, i) => `${s + i}: ${l}`).join("\n");
+      const cap = config.maxOutputChars || 32000;
+      const out = slice.length > cap ? slice.slice(0, cap) + "\n...[truncated]" : slice;
+      return { content: [{ type: "text", text: `File: ${resolved} (lines ${s}-${e}/${allLines.length})\n\n${out}` }] };
+    }
+  );
+
+  // 3. Filesystem: write
+  server.tool(
+    "write_file",
+    "Create, overwrite, or append to a local text file (creates parent directories automatically).",
+    {
+      filePath: z.string().describe("Absolute file path"),
+      content: z.string().describe("UTF-8 content to write"),
+      append: z.boolean().optional().default(false)
+    },
+    async ({ filePath, content, append }) => {
+      const resolved = resolvePathSafe(filePath);
+      audit("write_file", { resolved, len: content.length, append });
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      if (append) {
+        fs.appendFileSync(resolved, content, "utf8");
+      } else {
+        fs.writeFileSync(resolved, content, "utf8");
+      }
+      return { content: [{ type: "text", text: `${append ? "Appended" : "Wrote"} ${content.length} chars to ${resolved}` }] };
+    }
+  );
+
+  // 4. Local PowerShell execution (sync or async)
+  server.tool(
+    "run_shell",
+    "Execute a PowerShell command on this Windows machine. Set asyncMode=true for long-running builds/scripts.",
+    {
+      command: z.string().describe("PowerShell command to execute"),
+      cwd: z.string().optional().default(DEFAULT_WORKSPACE).describe("Working directory"),
+      asyncMode: z.boolean().optional().default(false),
+      timeoutSec: z.number().int().min(5).max(120).optional().default(45)
+    },
+    async ({ command, cwd, asyncMode, timeoutSec }) => {
+      const resolvedCwd = resolvePathSafe(cwd);
+      audit("run_shell", { cwd: resolvedCwd, asyncMode, command: command.slice(0, 300) });
+
+      if (asyncMode) {
+        const task = spawnAsyncJob({
+          prefix: "sh",
+          exe: "powershell.exe",
+          args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+          cwd: resolvedCwd,
+          label: command.slice(0, 100)
+        });
+        return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running" }, null, 2) }] };
+      }
+
+      return await new Promise((resolve) => {
+        execFile(
+          "powershell.exe",
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+          { cwd: resolvedCwd, timeout: timeoutSec * 1000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+          (err, stdout, stderr) => {
+            const cap = config.maxOutputChars || 32000;
+            const out = (stdout || "").slice(-cap);
+            const errOut = (stderr || "").slice(-8000);
+            resolve({
+              content: [{
+                type: "text",
+                text: `ExitCode: ${err ? (err.code ?? 1) : 0}\n--- STDOUT ---\n${out}\n--- STDERR ---\n${errOut}`
+              }],
+              isError: Boolean(err)
+            });
+          }
+        );
+      });
+    }
+  );
+
+  // 5. List local Antigravity conversations
+  server.tool(
+    "list_antigravity_conversations",
+    "List recent Antigravity conversations stored on this machine (IDs and last modified times).",
+    {
+      limit: z.number().int().min(1).max(50).optional().default(20)
+    },
+    async ({ limit }) => {
+      audit("list_antigravity_conversations", { limit });
+      if (!fs.existsSync(BRAIN_DIR)) {
+        return { content: [{ type: "text", text: `Brain dir not found: ${BRAIN_DIR}` }], isError: true };
+      }
+      const dirs = fs.readdirSync(BRAIN_DIR, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^[0-9a-f-]{36}$/i.test(d.name))
+        .map((d) => {
+          const full = path.join(BRAIN_DIR, d.name);
+          const stat = fs.statSync(full);
+          const hasTranscript = fs.existsSync(path.join(full, ".system_generated", "logs", "transcript.jsonl"));
+          return { id: d.name, updatedAt: stat.mtime.toISOString(), hasTranscript };
+        })
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, limit);
+      return { content: [{ type: "text", text: JSON.stringify(dirs, null, 2) }] };
+    }
+  );
+
+  // 6. Read an Antigravity conversation transcript
+  server.tool(
+    "read_conversation_transcript",
+    "Read the latest messages/steps from a specific Antigravity conversation transcript.",
+    {
+      conversationId: z.string().describe("UUID of the Antigravity conversation"),
+      tailLines: z.number().int().min(1).max(60).optional().default(15)
+    },
+    async ({ conversationId, tailLines }) => {
+      audit("read_conversation_transcript", { conversationId, tailLines });
+      const p = path.join(BRAIN_DIR, conversationId, ".system_generated", "logs", "transcript.jsonl");
+      if (!fs.existsSync(p)) {
+        return { content: [{ type: "text", text: `Transcript not found: ${p}` }], isError: true };
+      }
+      const lines = fs.readFileSync(p, "utf8").trim().split(/\r?\n/).slice(-tailLines);
+      const joined = lines.join("\n");
+      const cap = config.maxOutputChars || 32000;
+      const out = joined.length > cap ? joined.slice(-cap) : joined;
+      return { content: [{ type: "text", text: out }] };
+    }
+  );
+
+  // 7. Dispatch task asynchronously to local Antigravity (Plan B)
+  server.tool(
+    "dispatch_antigravity",
+    "Dispatch a task asynchronously to local Antigravity (agy.exe) to write code, fix bugs, run tests, continue an existing conversation, OR execute complex multi-step GUI/desktop/browser workflows locally with zero public-network screenshot latency.",
+    {
+      prompt: z.string().describe("Clear task instruction for Antigravity"),
+      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target project directory"),
+      mode: z.enum(["plan", "accept-edits", "auto"]).optional().default("auto"),
+      effort: z.enum(["low", "medium", "high"]).optional().default("medium"),
+      fullPermissions: z.boolean().optional().default(true).describe("Pass --dangerously-skip-permissions for autonomous execution"),
+      conversationId: z.string().optional().describe("Optional conversation ID to resume")
+    },
+    async ({ prompt, workspaceDir, mode, effort, fullPermissions, conversationId }) => {
+      const resolvedDir = resolvePathSafe(workspaceDir);
+      audit("dispatch_antigravity", { workspaceDir: resolvedDir, mode, effort, conversationId, prompt: prompt.slice(0, 200) });
+      if (!fs.existsSync(AGY_BIN)) {
+        return { content: [{ type: "text", text: `agy.exe not found at ${AGY_BIN}. Set agyPath in hub/config.json.` }], isError: true };
+      }
+      const args = ["-p", prompt, "--mode", mode, "--effort", effort, "--output-format", "text", "--add-dir", resolvedDir];
+      if (fullPermissions) args.push("--dangerously-skip-permissions");
+      if (conversationId) args.push("--resume", conversationId);
+
+      const task = spawnAsyncJob({
+        prefix: "agy",
+        exe: AGY_BIN,
+        args,
+        cwd: resolvedDir,
+        label: prompt.slice(0, 100)
+      });
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            taskId: task.id,
+            status: "running",
+            workspaceDir: resolvedDir,
+            tip: "Call get_task_status(taskId) after 15-30s to inspect progress/output."
+          }, null, 2)
+        }]
+      };
+    }
+  );
+
+  // 8. Dispatch task asynchronously to official Gemini CLI
+  server.tool(
+    "dispatch_gemini_cli",
+    "Dispatch a task asynchronously to local official Gemini CLI.",
+    {
+      prompt: z.string().describe("Prompt for Gemini CLI"),
+      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE)
+    },
+    async ({ prompt, workspaceDir }) => {
+      const resolvedDir = resolvePathSafe(workspaceDir);
+      audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, prompt: prompt.slice(0, 200) });
+      const task = spawnAsyncJob({
+        prefix: "gcli",
+        exe: GEMINI_CLI_BIN,
+        args: ["--skip-trust", "-p", prompt],
+        cwd: resolvedDir,
+        label: prompt.slice(0, 100),
+        shell: true
+      });
+      return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running" }, null, 2) }] };
+    }
+  );
+
+  // 9. Check async task status & output
+  server.tool(
+    "get_task_status",
+    "Get live status and output of any async task (agy / shell / gemini_cli / build).",
+    {
+      taskId: z.string().describe("Task ID returned by dispatch_* or run_shell(asyncMode=true)")
+    },
+    async ({ taskId }) => {
+      const task = loadTask(taskId);
+      if (!task) return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            id: task.id,
+            status: task.status,
+            cwd: task.cwd,
+            startedAt: task.startedAt,
+            finishedAt: task.finishedAt,
+            exitCode: task.exitCode,
+            output: task.stdoutTail || "(no stdout yet)",
+            errors: task.stderrTail || ""
+          }, null, 2)
+        }]
+      };
+    }
+  );
+
+  // 10. List recent tasks
+  server.tool(
+    "list_tasks",
+    "List recent background tasks dispatched through this hub.",
+    {},
+    async () => {
+      const files = fs.readdirSync(TASKS_DIR).filter((f) => f.endsWith(".json")).sort().slice(-15).reverse();
+      const summary = files.map((f) => {
+        const t = JSON.parse(fs.readFileSync(path.join(TASKS_DIR, f), "utf8"));
+        return { id: t.id, status: t.status, startedAt: t.startedAt, cwd: t.cwd, label: t.label };
+      });
+      return { content: [{ type: "text", text: JSON.stringify(summary, null, 2) }] };
+    }
+  );
+
+  // =========================================================================
+  // Plan A: Curated cua-driver 0.71.1+ Desktop GUI Control Bridge (11 tools)
+  // =========================================================================
+
+  server.tool(
+    "desktop_list_windows",
+    "List top-level Windows desktop windows with pid, window_id (HWND), app_name, title, and bounds.",
+    {
+      app: z.string().optional().describe("Optional case-insensitive app name filter"),
+      pid: z.number().int().optional().describe("Optional process ID filter"),
+      on_screen_only: z.boolean().optional().default(true)
+    },
+    async ({ app, pid, on_screen_only }) => {
+      audit("desktop_list_windows", { app, pid, on_screen_only });
+      return await callCuaTool("list_windows", { app, pid, on_screen_only });
+    }
+  );
+
+  server.tool(
+    "desktop_get_window_state",
+    "Read a window's Windows UIA accessibility tree (returns element_tokens like s00000001:5) and optional screenshot.",
+    {
+      pid: z.number().int().describe("Process ID from desktop_list_windows"),
+      window_id: z.number().int().describe("HWND window_id from desktop_list_windows"),
+      include_screenshot: z.boolean().optional().default(true),
+      include_accessibility_tree: z.boolean().optional().default(true),
+      query: z.string().optional().describe("Optional case-insensitive substring filter (a|b for either)"),
+      max_elements: z.number().int().min(1).max(1000).optional().default(150),
+      max_image_dimension: z.number().int().min(0).max(2560).optional().default(1280),
+      since: z.string().optional().describe("Pass 'latest' or prior snapshot_id for UIA tree diffs")
+    },
+    async (args) => {
+      audit("desktop_get_window_state", { pid: args.pid, window_id: args.window_id, include_screenshot: args.include_screenshot, query: args.query });
+      return await callCuaTool("get_window_state", args);
+    }
+  );
+
+  server.tool(
+    "desktop_get_desktop_state",
+    "Capture the full primary desktop screenshot (vision-only, no UIA tree).",
+    {
+      max_image_dimension: z.number().int().min(0).max(2560).optional().default(1280)
+    },
+    async ({ max_image_dimension }) => {
+      audit("desktop_get_desktop_state", { max_image_dimension });
+      return await callCuaTool("get_desktop_state", { max_image_dimension });
+    }
+  );
+
+  server.tool(
+    "desktop_bring_to_front",
+    "Activate and bring a window to the OS foreground.",
+    {
+      pid: z.number().int(),
+      window_id: z.number().int().optional()
+    },
+    async ({ pid, window_id }) => {
+      audit("desktop_bring_to_front", { pid, window_id });
+      return await callCuaTool("bring_to_front", { pid, window_id });
+    }
+  );
+
+  server.tool(
+    "desktop_click",
+    "Click a UI element by element_token (preferred, works in background) OR by x/y screenshot pixels.",
+    {
+      element_token: z.string().optional(),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      scope: z.enum(["window", "desktop"]).optional(),
+      button: z.enum(["left", "right", "middle"]).optional().default("left"),
+      count: z.number().int().min(1).max(3).optional().default(1),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async (args) => {
+      audit("desktop_click", args);
+      return await callCuaTool("click", args);
+    }
+  );
+
+  server.tool(
+    "desktop_type_text",
+    "Type text into a UIA element (element_token), a window pixel location (pid + x/y), or foreground app (scope='desktop').",
+    {
+      text: z.string(),
+      element_token: z.string().optional(),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      scope: z.enum(["window", "desktop"]).optional(),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async (args) => {
+      audit("desktop_type_text", { ...args, text: args.text.slice(0, 100) });
+      return await callCuaTool("type_text", args);
+    }
+  );
+
+  server.tool(
+    "desktop_hotkey",
+    "Press a single key (e.g. ['return']) or key combination (e.g. ['ctrl','c']).",
+    {
+      keys: z.array(z.string()).min(1),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      element_token: z.string().optional(),
+      scope: z.enum(["window", "desktop"]).optional(),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async ({ keys, ...rest }) => {
+      audit("desktop_hotkey", { keys, ...rest });
+      if (keys.length === 1) {
+        return await callCuaTool("press_key", { key: keys[0], ...rest });
+      }
+      return await callCuaTool("hotkey", { keys, ...rest });
+    }
+  );
+
+  server.tool(
+    "desktop_scroll",
+    "Scroll up/down/left/right in a window or at desktop coordinates.",
+    {
+      direction: z.enum(["up", "down", "left", "right"]),
+      amount: z.number().int().min(1).max(50).optional().default(3),
+      by: z.enum(["line", "page"]).optional().default("line"),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      scope: z.enum(["window", "desktop"]).optional(),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async (args) => {
+      audit("desktop_scroll", args);
+      return await callCuaTool("scroll", args);
+    }
+  );
+
+  server.tool(
+    "desktop_drag",
+    "Press-drag-release mouse gesture from (from_x, from_y) to (to_x, to_y).",
+    {
+      from_x: z.number(),
+      from_y: z.number(),
+      to_x: z.number(),
+      to_y: z.number(),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      scope: z.enum(["window", "desktop"]).optional(),
+      button: z.enum(["left", "right", "middle"]).optional().default("left"),
+      duration_ms: z.number().int().min(0).max(10000).optional().default(500),
+      steps: z.number().int().min(1).max(200).optional().default(20),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async (args) => {
+      audit("desktop_drag", args);
+      return await callCuaTool("drag", args);
+    }
+  );
+
+  server.tool(
+    "desktop_clipboard",
+    "Read or write the Windows system clipboard.",
+    {
+      action: z.enum(["read", "write"]),
+      text: z.string().optional()
+    },
+    async ({ action, text }) => {
+      audit("desktop_clipboard", { action, len: text?.length || 0 });
+      if (action === "read") return await callCuaTool("clipboard_read", {});
+      if (typeof text !== "string") {
+        return { content: [{ type: "text", text: "text is required when action='write'" }], isError: true };
+      }
+      return await callCuaTool("clipboard_write", { text });
+    }
+  );
+
+  server.tool(
+    "desktop_run_steps",
+    "Execute multiple GUI actions in ONE round-trip with optional end-of-batch observation.",
+    {
+      steps: z.array(z.record(z.any())).min(1).max(32),
+      app: z.string().optional(),
+      window: z.string().optional(),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      delay_ms: z.number().int().min(0).max(2000).optional().default(0),
+      delivery_mode: z.enum(["background", "foreground"]).optional(),
+      foreground_fallback: z.boolean().optional().default(true),
+      observe: z.record(z.any()).optional()
+    },
+    async (args) => {
+      audit("desktop_run_steps", { stepCount: args.steps.length, app: args.app, pid: args.pid });
+      return await callCuaTool("run_steps", args, 90000);
+    }
+  );
+
+  // =========================================================================
+  // Zero-dependency Local Vision: WinRT OCR + .NET C# Template Matching (2)
+  // =========================================================================
+
+  server.tool(
+    "desktop_ocr_find",
+    "Run fast local Windows WinRT OCR on a window or full desktop without uploading any screenshot over the network. Returns exact (cx, cy) coordinates of matched text (supports 'a|b' OR queries), and optionally clicks the match immediately.",
+    {
+      query: z.string().optional().default(""),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      click: z.boolean().optional().default(false),
+      matchIndex: z.number().int().min(0).optional().default(0),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async ({ query, pid, window_id, click, matchIndex, delivery_mode }) => {
+      audit("desktop_ocr_find", { query, pid, window_id, click, matchIndex });
+      let tmpPng = null;
+      try {
+        tmpPng = await captureToTempPng({ pid, window_id });
+        const scriptPath = path.join(ROOT_DIR, "winrt-ocr.ps1");
+        const { stdout } = await execFileAsync(
+          "powershell.exe",
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ImagePath", tmpPng, "-Query", query || ""],
+          { timeout: 20000 }
+        );
+        const parsed = JSON.parse(stdout.trim());
+        let clicked = null;
+        if (click && Array.isArray(parsed.matches) && parsed.matches[matchIndex]) {
+          const m = parsed.matches[matchIndex];
+          const clickRes = await clickWithFallback({ pid, window_id, x: m.cx, y: m.cy, delivery_mode });
+          clicked = {
+            target: m,
+            isError: Boolean(clickRes.isError),
+            result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
+          };
+        }
+        return { content: [{ type: "text", text: JSON.stringify({ ...parsed, clicked }, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[desktop_ocr_find error] ${err?.message || err}` }], isError: true };
+      } finally {
+        if (tmpPng) fs.rmSync(tmpPng, { force: true });
+      }
+    }
+  );
+
+  server.tool(
+    "desktop_find_image",
+    "Locate a local template PNG/JPG inside a window or full desktop using zero-dependency .NET C# normalized cross-correlation. Optionally clicks (cx, cy) immediately when click=true.",
+    {
+      templatePath: z.string().describe("Absolute path to the template PNG/JPG image"),
+      pid: z.number().int().optional(),
+      window_id: z.number().int().optional(),
+      threshold: z.number().min(0.1).max(1.0).optional().default(0.8),
+      scales: z.string().optional().default("1.0"),
+      click: z.boolean().optional().default(false),
+      delivery_mode: z.enum(["background", "foreground"]).optional()
+    },
+    async ({ templatePath, pid, window_id, threshold, scales, click, delivery_mode }) => {
+      const resolvedTemplate = resolvePathSafe(templatePath);
+      audit("desktop_find_image", { templatePath: resolvedTemplate, pid, window_id, threshold, scales, click });
+      if (!fs.existsSync(resolvedTemplate)) {
+        return { content: [{ type: "text", text: `Template image not found: ${resolvedTemplate}` }], isError: true };
+      }
+      let tmpPng = null;
+      try {
+        tmpPng = await captureToTempPng({ pid, window_id });
+        const scriptPath = path.join(ROOT_DIR, "template-match.ps1");
+        const { stdout } = await execFileAsync(
+          "powershell.exe",
+          [
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
+            "-ScreenPath", tmpPng, "-TemplatePath", resolvedTemplate,
+            "-Threshold", String(threshold), "-Scales", scales
+          ],
+          { timeout: 25000 }
+        );
+        const parsed = JSON.parse(stdout.trim());
+        let clicked = null;
+        if (click && parsed.found) {
+          const clickRes = await clickWithFallback({ pid, window_id, x: parsed.cx, y: parsed.cy, delivery_mode });
+          clicked = {
+            x: parsed.cx,
+            y: parsed.cy,
+            isError: Boolean(clickRes.isError),
+            result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
+          };
+        }
+        return { content: [{ type: "text", text: JSON.stringify({ ...parsed, clicked }, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[desktop_find_image error] ${err?.message || err}` }], isError: true };
+      } finally {
+        if (tmpPng) fs.rmSync(tmpPng, { force: true });
+      }
+    }
+  );
+
+  // =========================================================================
+  // Optional Engine Extension: Cocos Creator CLI Build (registered only if configured)
+  // =========================================================================
+  if (config.cocosCreatorPath && fs.existsSync(config.cocosCreatorPath)) {
+    server.tool(
+      "cocos_build",
+      "Run a headless Cocos Creator CLI build asynchronously for wechatgame or web-mobile.",
+      {
+        platform: z.enum(["wechatgame", "web-mobile"]).optional().default("wechatgame"),
+        projectDir: z.string().describe("Cocos project root directory"),
+        configPath: z.string().describe("Path to Cocos build config JSON"),
+        postbuildCommand: z.string().optional().describe("Optional PowerShell post-build command")
+      },
+      async ({ platform, projectDir, configPath, postbuildCommand }) => {
+        const resolvedProject = resolvePathSafe(projectDir);
+        const cfgFile = resolvePathSafe(configPath);
+        audit("cocos_build", { platform, resolvedProject, cfgFile });
+        if (!fs.existsSync(cfgFile)) {
+          return { content: [{ type: "text", text: `Build config not found: ${cfgFile}` }], isError: true };
+        }
+        const parts = [
+          `& '${config.cocosCreatorPath.replace(/'/g, "''")}' --project '${resolvedProject.replace(/'/g, "''")}' --build "configPath=${cfgFile.replace(/\\/g, "/")}"`,
+          `$code = $LASTEXITCODE`,
+          `if ($code -ne 0 -and $code -ne 36) { exit $code }`
+        ];
+        if (postbuildCommand) parts.push(postbuildCommand);
+        const task = spawnAsyncJob({
+          prefix: "cocos",
+          exe: "powershell.exe",
+          args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", parts.join("; ")],
+          cwd: resolvedProject,
+          label: `cocos_build ${platform} (${path.basename(resolvedProject)})`
+        });
+        return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running", platform }, null, 2) }] };
+      }
+    );
+  }
+
+  return server;
+}
+
+function isAuthorized(req, pathname) {
+  if (pathname !== config.secretPath) return false;
+  if (config.requireBearerHeader) {
+    const auth = req.headers["authorization"] || "";
+    if (auth !== `Bearer ${config.bearerToken}`) return false;
+  }
+  return true;
+}
+
+const httpServer = http.createServer(async (req, res) => {
+  const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+
+  if (url.pathname === "/health" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      ok: true,
+      service: "gemini-local-master-hub",
+      version: "1.0.0",
+      allowAllPaths: Boolean(config.allowAllPaths),
+      cuaBridge: getCuaStatus()
+    }));
+    return;
+  }
+
+  if (!isAuthorized(req, url.pathname)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Forbidden" }));
+    return;
+  }
+
+  if (req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    let body;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Invalid JSON" }));
+      return;
+    }
+
+    const server = createMcpServer();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => {
+      transport.close().catch(() => {});
+      server.close().catch(() => {});
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+    return;
+  }
+
+  res.writeHead(405, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "Method Not Allowed (stateless Streamable HTTP MCP)" }));
+});
+
+httpServer.listen(config.port || 28790, config.host || "127.0.0.1", () => {
+  console.log(`[gemini-local-master-hub] Listening on http://${config.host || "127.0.0.1"}:${config.port || 28790}${config.secretPath}`);
+  console.log(`[gemini-local-master-hub] Health check: http://${config.host || "127.0.0.1"}:${config.port || 28790}/health`);
+});
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    closeCuaBridge();
+    process.exit(0);
+  });
+}

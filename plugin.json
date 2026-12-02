@@ -1,0 +1,14 @@
+{
+  "name": "gemini-local-master-hub",
+  "displayName": "Gemini Local Master Hub",
+  "version": "1.0.0",
+  "description": "Turn Gemini Desktop into a full local Windows master controller: filesystem & PowerShell, multi-agent async dispatch (Antigravity / Gemini CLI), cua-driver 0.71.1+ GUI control (click, drag, run_steps), and zero-dependency local WinRT OCR & image template matching over a permanent Cloudflare Tunnel.",
+  "logo": "assets/logo.svg",
+  "homepage": "https://github.com/441777523/gemini-local-master-hub",
+  "repository": "https://github.com/441777523/gemini-local-master-hub",
+  "suggestedPrompts": [
+    "Help me install and configure Gemini Local Master Hub on this Windows PC",
+    "Verify my Gemini Local Master Hub public URL, OCR, and desktop control tools",
+    "Set up a permanent Cloudflare Named Tunnel for my Gemini Local Master Hub"
+  ]
+}
