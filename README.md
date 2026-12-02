@@ -32,10 +32,11 @@
 
 ---
 
-## 更新日志（已同步至 v1.3.0）
+## 更新日志（已同步至 v1.3.1）
 
 | 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
+| **v1.3.1** | **稳定性安全加固 + 「始终允许」配置引导** | ① 修复 Windows PowerShell 5.1 生成 `config.json` 带 UTF-8 BOM 导致启动失败的问题（无 BOM 写入 + 全链路读配置剥离 BOM）；② `read_conversation_transcript` 与 `cancel_task` 加固（路径白名单校验 + 防重启后误杀复用 PID）；③ HTTP POST 增加 10MB 限制与 `try/catch` 兜底，`run-all.mjs` 退出时 `taskkill /T` 清理进程树防孤儿残留；④ `README` 与 `SKILL.md` 补充 Gemini 关联应用「始终允许」设置步骤及更新后需重设提醒。 |
 | **v1.3.0** | **省上下文 4 件套 + 共享记忆与保错日志** | ① 新增 **`code_outline`**（纯 Node 代码大纲，先看目录再精准读行，省 80%~90% 上下文）；② 新增 **`batch_read`**（最多 10 文件 1 趟读完）与 **`batch_edit`**（多文件多段原子替换，1 处失败全撤回，保留 CRLF/LF 与 BOM）；③ 新增 **`local_memory`**（与本机 Antigravity 共用 `MEMORY.md`，带只读/限行追加保护，满 100 行自动安全写旁路 `MEMORY.gemini.md`）；④ **`get_task_status`** 零 API 消耗纯本地智能裁剪超长日志（保头尾 + 关键报错原文 + 附完整日志路径 + 结案自动附带 `git status`）。 |
 | **v1.2.0** | **Antigravity 模型自由选择 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` **不写死任何模型**，支持每次派活通过 `model` 参数自由指定任意模型，也可在 `hub/config.json` 中自定义 `agyStandardModel` / `agyHeavyModel` 分流档位（留空则自动跟随本机 `agy.exe` 默认模型）；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护（含异常防崩与防重复拉起）。 |
 | **v1.1.2** | **`dispatch_gemini_cli` 直跑修复** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
@@ -148,9 +149,13 @@ flowchart TB
    ```powershell
    node .\scripts\verify.mjs
    ```
-5. **接入 Gemini**：
-   - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → Apps / Custom apps → 添加自定义应用**
+5. **接入 Gemini 并设置「始终允许」（避免频繁弹窗）**：
+   - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → 关联应用（Apps / Custom apps）→ 添加自定义应用**
    - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
+   - **开启「始终允许」步骤**：
+     1. 保存后，在 **设置 → 关联应用（Apps / Custom apps）** 列表中点进 **`Gemini Local Master Hub`**；
+     2. 在工具权限选项里自定义设为 **「始终允许（Always allow）」**，平时调用就不会反复弹窗要你点确认了。
+     3. **更新提醒**：每次更新本插件（新增/变更工具并刷新列表）后，Gemini 可能会重置权限，**只需要在关联应用里重新点一次「始终允许」即可**。
    - **手机远程使用提示**：在电脑网页版/桌面端已开启的会话，切到**手机 Gemini App** 里可以继续正常触发 MCP；如需在手机上**新开会话**使用 MCP，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起。
 
 ---

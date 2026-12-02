@@ -49,7 +49,10 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    - `tools/list` returns all 30+ tools
    - `desktop_list_windows` returns `> 0` visible windows
    - `desktop_ocr_find` returns detected lines and `(cx, cy)` coordinates
-8. **Connect Gemini**:
-   - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Apps / Custom apps → Add Custom App**
+8. **Connect Gemini & Guide User to Enable "Always Allow"**:
+   - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Apps / Connected Apps (Custom apps) → Add Custom App**
    - Paste `https://<publicDomain><secretPath>` (or the URL printed in `hub/current-public-url.txt`) and save.
+   - **Always-Allow Setup (MUST inform the user after install/upgrade)**:
+     1. Tell the user to open **Gemini → Settings → Connected Apps / Custom apps**, click into **`Gemini Local Master Hub`**, and set its tool permissions to **Always allow** so Gemini won't keep popping up confirmation prompts on every tool call.
+     2. Explicitly remind the user that **whenever the Hub is updated (e.g., tools added/changed and refreshed)**, Gemini may reset the app's permission state — they just need to go back into **Connected Apps** and re-enable **Always allow** once after updating.
    - **Mobile tip**: Conversations started on desktop/web continue to work with MCP inside the mobile Gemini App; to start a brand-new MCP conversation on mobile, open `gemini.google.com` in a mobile browser.

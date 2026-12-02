@@ -1,7 +1,7 @@
 {
   "name": "gemini-local-master-hub",
   "displayName": "Gemini Local Master Hub",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Turn Gemini Web/Desktop into a full local Windows master controller: code outline, batch read & atomic batch edit, surgical editing & search, shared local MEMORY.md bridge, read-only git inspect, detached process management, multi-agent async dispatch with configurable models & task cancellation, cua-driver 0.71.1+ GUI control, zero-dependency WinRT OCR & .NET template matching, and local Gemini Vision inspect over an auto-reconnecting Cloudflare Tunnel.",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/441777523/gemini-local-master-hub",

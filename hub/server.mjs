@@ -224,7 +224,7 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
 function createMcpServer() {
   const server = new McpServer({
     name: "gemini-local-master-hub",
-    version: "1.3.0"
+    version: "1.3.1"
   });
 
   // 1. Filesystem: list
@@ -1270,7 +1270,7 @@ const httpServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: "1.3.0",
+      version: "1.3.1",
       allowAllPaths: Boolean(config.allowAllPaths),
       cuaBridge: getCuaStatus()
     }));
