@@ -99,11 +99,19 @@ flowchart TB
 
 ---
 
-## 安全说明
+## 安全与合规声明
 
+### 隐私与访问安全
 - 默认 `allowAllPaths: false`，仅允许访问 `hub/config.json` 中 `allowedRoots` 指定的目录；如需全盘访问请自行修改。
 - `secretPath` 等同于公网访问凭证，请妥善保管；如客户端支持自定义 Header，可开启 `requireBearerHeader: true` 启用双重校验。
 - 所有敏感配置文件、审计日志、临时截图和二进制均已列入 `.gitignore`。
+
+### Google / Antigravity 账号合规说明（不会因本插件本身封号）
+本仓库严格遵守官方服务条款（包含 2026 年 12 月更新的 Antigravity Additional Terms of Service Clause 6）：
+- **零凭证窃取**：不读取、不提取、不转发任何 Antigravity / Gemini 客户端的 OAuth Token 或登录态。
+- **零逆向反代**：不修改官方客户端，不剥离官方运行时，也不提供任何“裸模型代理（Raw Model Proxy）”。
+- **纯官方标准接口**：仅通过 Gemini 官方 `Custom apps`（MCP 协议）、官方未修改的 `agy.exe -p` CLI 子调用，以及用户本人在 Google AI Studio 申请的正规 `GEMINI_API_KEY` 工作。
+- **使用红线提醒**：本项目仅供**个人单机自用**；请勿将其改造为多人共享账号池或对外公开代理，也请勿将桌面自动化用于违反第三方软件/游戏用户协议的高频外挂行为。
 
 ## License
 
