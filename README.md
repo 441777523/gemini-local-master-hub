@@ -1,8 +1,25 @@
 # Gemini Local Master Hub
 
-> **这个插件 / 项目是干嘛的？**  
-> 它既是标准 **Antigravity 插件**，也是开箱即用的独立 **Windows 本地 MCP 总控中枢**。  
-> 它通过一条永久固定的公网 HTTPS 隧道，把 **Gemini 桌面端（Custom Apps）** 升级为可以直接指挥你整台 Windows 电脑的「超级总控大脑」——不仅能精准改代码、搜项目、看 Git、管后台进程、派活给本机其他 AI 智能体，还能直接操控桌面 GUI、跑零依赖本地 OCR 找字 / 模板找图 / 本地视觉识别。
+> **让 Gemini 桌面端真正「长出手、长出眼、能指挥整台 Windows 电脑」的本地 MCP 总控中枢。**
+
+平时使用 **Gemini 桌面端**，它只能停留在云端聊天——读不到你硬盘里的代码、跑不了 PowerShell 命令、操作不了桌面软件，也没法和本机其他 AI 编程工具协同干活。
+
+**Gemini Local Master Hub** 通过一条**永久固定的公网 HTTPS 隧道（Cloudflare Named Tunnel）**，把你本机的文件、命令行、桌面键鼠驱动、本地视觉识别以及本机 CLI 智能体统一封装为标准 MCP 服务，直接接入 Gemini 桌面端的 `Custom apps`。
+
+### 装完之后，你可以直接让 Gemini 帮你做什么？
+- **像本地 IDE 一样读写改代码**：浏览目录、按行读文件、**精准局部替换代码（自动保留 CRLF/LF 与 UTF-8 BOM）**、自动跳过缓存目录极速搜文件/搜代码、只读检查 `git status/diff/log`。
+- **把 Gemini 变成「总指挥」，异步派活给本机智能体（方案 B）**：遇到大型功能开发或复杂多步流程，一键派单给本机 `Antigravity (agy)` 或官方 `Gemini CLI` 在后台跑，随时查进度、翻历史对话续跑。
+- **直接操控任意 Windows 桌面软件与窗口（方案 A）**：内置常驻 `cua-driver 0.71.1+` 桥接，支持枚举窗口、读取 UIA 控件树、后台静默点击、鼠标拖拽、键盘输入、组合键、滚轮、剪贴板，以及把多步动作打包一次执行的 `desktop_run_steps`。
+- **三套本地视觉定位，专治纯 Canvas / 游戏界面与「客户端不显示图片」**：
+  - **离线文字定位（`desktop_ocr_find`）**：调用 Windows 原生 WinRT OCR，零依赖毫秒级找普通文字并点击；
+  - **离线模板找图（`desktop_find_image`）**：用 Windows 原生 `.NET` C# 实现，无需 Python/OpenCV，精准找固定图标与红点；
+  - **本地视觉大模型识图（`vision_inspect`）**：绕过部分 MCP 客户端剥离图片块的限制，本地调用 Gemini Flash 识别花体字/复杂画面，自动把 `0~1000` 归一化坐标换算为真实窗口像素坐标并支持一键点击。
+- **后台服务与工程构建一把抓**：支持查端口占用、WMI 脱离拉起常驻本地服务，并可按需开启 Cocos 等命令行一键异步构建。
+
+### 为什么选它？
+- **一库两用**：既是标准 **Antigravity 插件**（装完让智能体照内置 `SKILL.md` 全自动部署），也能独立 `git clone` 3 分钟跑起；
+- **零重型环境依赖**：无需装 Python / OpenCV / ripgrep，纯 Node.js + Windows 原生能力即可全功能运行；
+- **安全合规**：零 OAuth 凭证窃取、零逆向反代，全部走官方 MCP 与未修改官方 CLI，默认锁定目录白名单 + 高熵随机密钥路径。
 
 ---
 
