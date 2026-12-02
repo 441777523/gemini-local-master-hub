@@ -7,9 +7,11 @@
 **Gemini Local Master Hub** 通过一条**永久固定的公网 HTTPS 隧道（Cloudflare Named Tunnel）**，把你本机的文件、命令行、桌面键鼠驱动、本地视觉识别以及本机 CLI 智能体统一封装为标准 MCP 服务，直接接入 Gemini 的 `Custom apps`。
 
 ### 支持哪些客户端？
-- **Gemini 网页版（Web）**：✅ 支持（`gemini.google.com`）
-- **Gemini 桌面端（Desktop）**：✅ 支持
-- **手机端使用方式**：❌ **不支持 Gemini 手机 App**（移动端 App 暂不支持接入 Custom apps）；如需在手机上远程控制电脑，请使用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）即可直接调用。
+- **Gemini 网页版（Web）**：✅ 完整支持（`gemini.google.com`）
+- **Gemini 桌面端（Desktop）**：✅ 完整支持
+- **手机端使用方式**：
+  - **续聊已开会话**：在**电脑网页版 / 桌面端开启过的会话**，切到**手机 Gemini App** 里继续聊天，MCP 依然正常生效 ✅
+  - **手机上新开会话**：如需在手机上**新建**一个带 MCP 的对话，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起，才能生效 MCP。
 
 ---
 
@@ -34,7 +36,7 @@
 
 | 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v1.2.0** | **`dispatch_antigravity` 智能分流** | 新增 `tier` 参数（`standard` / `heavy`）：日常改码、局部编辑、脚本与 GUI 自动化默认走轻量档位省额度，跨文件功能开发与复杂修 Bug 切高阶档位，仍支持 `model` 显式覆盖。 |
+| **v1.2.0** | **`dispatch_antigravity` 分流 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` 新增 `tier`（`standard` / `heavy`）智能分流与 `model` 覆盖，日常改码走轻量档位省额度、复杂功能切高阶档位；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护。 |
 | **v1.1.2** | **`dispatch_gemini_cli` 直跑修复** | 自动直跑 `bundle/gemini.js`（绕过 Windows `cmd.exe` 对空格/中文/引号的参数劈裂坑），自动补全 `-y` 非交互参数、可选 `model` 覆盖，并自动注入 `GEMINI_API_KEY` 与 Windows 系统代理。 |
 | **v1.1.1** | **`vision_inspect` 坐标换算 & 过滤优化** | 强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`，支持 `click: true` 识别后一键点击；`find_files` / `grep_search` 默认排除 `_backup/` 目录。 |
 | **v1.1.0** | **新增 6 大核心工具 + 响应提速** | 新增 `edit_file`（保留 CRLF/LF 与 BOM）、`find_files`、`grep_search`、`git_inspect`（只读）、`manage_process`（WMI 脱离拉起常驻服务）、`vision_inspect`；并将 `desktop_get_window_state` 默认 `include_screenshot` 改为 `false`，公网响应提速 **3~5 倍**。 |
@@ -45,18 +47,18 @@
 
 ```mermaid
 flowchart TB
-    G["Gemini 网页版 / 桌面端<br/>(手机请用浏览器打开网页版)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
+    G["Gemini 网页版 / 桌面端<br/>(手机续聊用App，新会话用手机浏览器)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
     CF --> HUB["Local Master Hub (Node.js :28790)"]
 
     HUB --> M1["1. 文件与精准改码 (6 工具)<br/>list_dir / read_file / write_file<br/>edit_file / find_files / grep_search"]
-    HUB --> M2["2. 系统、Git 与多智能体总控 · 方案 B (9 工具)<br/>run_shell / git_inspect / manage_process<br/>dispatch_antigravity (tier分流) / dispatch_gemini_cli<br/>读历史对话 + 异步任务轮询"]
+    HUB --> M2["2. 系统、Git 与多智能体总控 · 方案 B (10 工具)<br/>run_shell / git_inspect / manage_process<br/>dispatch_antigravity (tier分流) / dispatch_gemini_cli<br/>读历史对话 + 任务轮询 / cancel_task"]
     HUB --> M3["3. 桌面 GUI 直控 · 方案 A (11 工具)<br/>cua-driver 0.71.1+ 常驻桥接<br/>UIA 控件树 / 点击 / 输入 / 拖拽 / 批量连招"]
     HUB --> M4["4. 本地零延迟视觉定位 (3 工具)<br/>desktop_ocr_find (WinRT OCR)<br/>desktop_find_image (.NET C# NCC)<br/>vision_inspect (Gemini Flash 视觉转文本/坐标)"]
 ```
 
 ---
 
-## 完整工具功能速查表（29 个通用工具 + 1 个可选引擎工具）
+## 完整工具功能速查表（30 个通用工具 + 1 个可选引擎工具）
 
 | 大类 | 工具名称 | 大白话：能帮你干啥 | 啥时候用 |
 | :--- | :--- | :--- | :--- |
@@ -67,12 +69,13 @@ flowchart TB
 |  | `find_files` | 按文件名通配符递归搜文件（自动跳过缓存与 `_backup/`） | 忘了某个文件藏在哪个子目录里 |
 |  | `grep_search` | 纯 Node 全项目搜关键词或正则（不依赖 `rg`） | 找某个函数、变量在哪定义和调用 |
 |  | `git_inspect` | 只看不改地检查 `git status` / `diff` / `log` | 核对改了多少文件、确认没改乱 |
-| **跑命令与派活（9）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
+| **跑命令与派活（10）** | `run_shell` | 在电脑上直接执行 PowerShell 命令（支持同步/后台异步） | 跑脚本、查环境、批量处理文件 |
 |  | `manage_process` | 查端口占用、WMI 脱离拉起后台常驻服务或按 PID 停止 | 重启本地服务、清理卡死的后台程序 |
 |  | `dispatch_antigravity` | **主力外包（方案 B）**：按 `standard`/`heavy` 档位异步派活给本机 Antigravity | 改大量代码、复杂多步本地 GUI 自动化 |
 |  | `dispatch_gemini_cli` | **轻量外包**：异步派活给本机 Gemini CLI（自动带代理与 Key） | 读文档做总结、查代码、写小脚本 |
 |  | `get_task_status` | 查派出去的后台任务干完了没、输出和报错是什么 | 等 Antigravity / CLI / 构建跑完看汇报 |
 |  | `list_tasks` | 查看最近派出去的所有后台任务记录 | 翻历史任务状态和日志 |
+|  | `cancel_task` | 按 `taskId` 一键中止正在运行的后台任务及其子进程树 | 派出去的任务卡死或方向跑偏，立刻叫停 |
 |  | `list_antigravity_conversations` | 列出本机 Antigravity 的历史对话列表 | 找到之前某次会话的 ID |
 |  | `read_conversation_transcript` | 读取指定 Antigravity 历史对话的最新记录 | 接着上次中断的进度继续干 |
 |  | `cocos_build` *(可选)* | 后台一键打包 Cocos 项目（仅在 `config.json` 配了路径时启用） | 改完游戏代码后重新出测试包 |
@@ -141,7 +144,7 @@ flowchart TB
 5. **接入 Gemini**：
    - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → Apps / Custom apps → 添加自定义应用**
    - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
-   - **手机远程使用提示**：Gemini 移动 App 暂不支持 Custom apps，在手机上请直接用**手机浏览器登录网页版 Gemini** 使用。
+   - **手机远程使用提示**：在电脑网页版/桌面端已开启的会话，切到**手机 Gemini App** 里可以继续正常触发 MCP；如需在手机上**新开会话**使用 MCP，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起。
 
 ---
 

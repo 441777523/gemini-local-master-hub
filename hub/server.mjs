@@ -88,6 +88,7 @@ function resolvePathSafe(targetPath) {
 }
 
 const tasks = new Map();
+const taskProcesses = new Map();
 
 function saveTask(task) {
   tasks.set(task.id, task);
@@ -110,6 +111,7 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
   const task = {
     id: taskId,
     status: "running",
+    pid: null,
     cwd,
     label,
     startedAt: new Date().toISOString(),
@@ -128,6 +130,10 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
     stdio: ["ignore", "pipe", "pipe"]
   });
 
+  task.pid = child.pid || null;
+  taskProcesses.set(taskId, child);
+  saveTask(task);
+
   const appendTail = (prev, chunk) => {
     const next = prev + chunk.toString("utf8");
     const cap = config.maxOutputChars || 32000;
@@ -137,14 +143,20 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
   child.stdout.on("data", (c) => { task.stdoutTail = appendTail(task.stdoutTail, c); });
   child.stderr.on("data", (c) => { task.stderrTail = appendTail(task.stderrTail, c); });
   child.on("error", (err) => {
-    task.status = "failed";
-    task.finishedAt = new Date().toISOString();
+    taskProcesses.delete(taskId);
+    if (task.status !== "cancelled") {
+      task.status = "failed";
+      task.finishedAt = new Date().toISOString();
+    }
     task.stderrTail = appendTail(task.stderrTail, `\nSpawn error: ${err.message}`);
     saveTask(task);
   });
   child.on("close", (code) => {
+    taskProcesses.delete(taskId);
     task.exitCode = code;
-    task.status = code === 0 ? "done" : "failed";
+    if (task.status !== "cancelled") {
+      task.status = code === 0 ? "done" : "failed";
+    }
     task.finishedAt = new Date().toISOString();
     saveTask(task);
   });
@@ -194,7 +206,7 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
 function createMcpServer() {
   const server = new McpServer({
     name: "gemini-local-master-hub",
-    version: "1.1.0"
+    version: "1.2.0"
   });
 
   // 1. Filesystem: list
@@ -362,22 +374,25 @@ function createMcpServer() {
   // 7. Dispatch task asynchronously to local Antigravity (Plan B)
   server.tool(
     "dispatch_antigravity",
-    "Dispatch a task asynchronously to local Antigravity (agy.exe) to write code, fix bugs, run tests, continue an existing conversation, OR execute complex multi-step GUI/desktop/browser workflows locally with zero public-network screenshot latency.",
+    "Dispatch a task asynchronously to local Antigravity (agy.exe). Routing tiers: tier='standard' (default, uses gemini-4-hydrogen-medium for routine coding, local edits, scripts, and game GUI automation) or tier='heavy' (uses gemini-4-neon-medium for multi-file feature development and complex bug fixes). You can also override model explicitly.",
     {
       prompt: z.string().describe("Clear task instruction for Antigravity"),
       workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target project directory"),
+      tier: z.enum(["standard", "heavy"]).optional().default("standard").describe("standard = gemini-4-hydrogen-medium (routine edits/GUI automation); heavy = gemini-4-neon-medium (multi-file features/complex bugs)"),
+      model: z.string().optional().describe("Optional explicit Antigravity model ID override (e.g. gemini-4-hydrogen-medium, gemini-4-neon-medium)"),
       mode: z.enum(["plan", "accept-edits", "auto"]).optional().default("auto"),
       effort: z.enum(["low", "medium", "high"]).optional().default("medium"),
       fullPermissions: z.boolean().optional().default(true).describe("Pass --dangerously-skip-permissions for autonomous execution"),
       conversationId: z.string().optional().describe("Optional conversation ID to resume")
     },
-    async ({ prompt, workspaceDir, mode, effort, fullPermissions, conversationId }) => {
+    async ({ prompt, workspaceDir, tier, model, mode, effort, fullPermissions, conversationId }) => {
       const resolvedDir = resolvePathSafe(workspaceDir);
-      audit("dispatch_antigravity", { workspaceDir: resolvedDir, mode, effort, conversationId, prompt: prompt.slice(0, 200) });
+      const resolvedModel = model || (tier === "heavy" ? "gemini-4-neon-medium" : "gemini-4-hydrogen-medium");
+      audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: resolvedModel, mode, effort, conversationId, prompt: prompt.slice(0, 200) });
       if (!fs.existsSync(AGY_BIN)) {
         return { content: [{ type: "text", text: `agy.exe not found at ${AGY_BIN}. Set agyPath in hub/config.json.` }], isError: true };
       }
-      const args = ["-p", prompt, "--mode", mode, "--effort", effort, "--output-format", "text", "--add-dir", resolvedDir];
+      const args = ["-p", prompt, "--model", resolvedModel, "--mode", mode, "--effort", effort, "--output-format", "text", "--add-dir", resolvedDir];
       if (fullPermissions) args.push("--dangerously-skip-permissions");
       if (conversationId) args.push("--resume", conversationId);
 
@@ -386,7 +401,7 @@ function createMcpServer() {
         exe: AGY_BIN,
         args,
         cwd: resolvedDir,
-        label: prompt.slice(0, 100)
+        label: `[${resolvedModel}] ${prompt.slice(0, 90)}`
       });
       return {
         content: [{
@@ -394,6 +409,9 @@ function createMcpServer() {
           text: JSON.stringify({
             taskId: task.id,
             status: "running",
+            tier,
+            model: resolvedModel,
+            effort,
             workspaceDir: resolvedDir,
             tip: "Call get_task_status(taskId) after 15-30s to inspect progress/output."
           }, null, 2)
@@ -489,6 +507,57 @@ function createMcpServer() {
         return { id: t.id, status: t.status, startedAt: t.startedAt, cwd: t.cwd, label: t.label };
       });
       return { content: [{ type: "text", text: JSON.stringify(summary, null, 2) }] };
+    }
+  );
+
+  // 11. Cancel a running async task
+  server.tool(
+    "cancel_task",
+    "Cancel/terminate a running background task (and its child process tree) by taskId.",
+    {
+      taskId: z.string().describe("Task ID returned by dispatch_* or run_shell(asyncMode=true)")
+    },
+    async ({ taskId }) => {
+      audit("cancel_task", { taskId });
+      const task = loadTask(taskId);
+      if (!task) {
+        return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
+      }
+      if (task.status !== "running") {
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({ ok: true, id: task.id, status: task.status, note: "Task is not running." }, null, 2)
+          }]
+        };
+      }
+
+      const child = taskProcesses.get(taskId);
+      const pid = child?.pid || task.pid;
+      task.status = "cancelled";
+      task.finishedAt = new Date().toISOString();
+      task.stderrTail = (task.stderrTail || "") + "\n[Cancelled by cancel_task]";
+      saveTask(task);
+      taskProcesses.delete(taskId);
+
+      let killed = false;
+      if (pid) {
+        try {
+          await execFileAsync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { timeout: 10000 });
+          killed = true;
+        } catch {
+          try {
+            child?.kill("SIGKILL");
+            killed = true;
+          } catch {}
+        }
+      }
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({ ok: true, id: task.id, pid: pid || null, status: "cancelled", killed }, null, 2)
+        }]
+      };
     }
   );
 
@@ -1061,7 +1130,7 @@ const httpServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: "1.1.0",
+      version: "1.2.0",
       allowAllPaths: Boolean(config.allowAllPaths),
       cuaBridge: getCuaStatus()
     }));

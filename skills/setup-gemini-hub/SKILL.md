@@ -43,9 +43,10 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    ```
    Confirm:
    - `/health` returns `ok: true` and `cuaBridge.binaryExists: true`
-   - `tools/list` returns all 23+ tools
+   - `tools/list` returns all 30+ tools
    - `desktop_list_windows` returns `> 0` visible windows
    - `desktop_ocr_find` returns detected lines and `(cx, cy)` coordinates
-7. **Connect Gemini Desktop**:
-   - Open **Gemini Desktop → Settings → Apps / Custom apps → Add Custom App**
+7. **Connect Gemini**:
+   - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Apps / Custom apps → Add Custom App**
    - Paste `https://<publicDomain><secretPath>` (or the URL printed in `hub/current-public-url.txt`) and save.
+   - **Mobile tip**: Conversations started on desktop/web continue to work with MCP inside the mobile Gemini App; to start a brand-new MCP conversation on mobile, open `gemini.google.com` in a mobile browser.
