@@ -7,7 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { configureCuaBridge, callCuaTool, getCuaStatus, closeCuaBridge } from "./cua-bridge.mjs";
-import { editFileSafe, findFilesSafe, grepSearchSafe, visionInspectGemini } from "./local-tools.mjs";
+import { editFileSafe, findFilesSafe, grepSearchSafe, visionInspectGemini, detectProxyUrl } from "./local-tools.mjs";
 
 const ROOT_DIR = path.resolve(import.meta.dirname);
 const CONFIG_PATH = path.join(ROOT_DIR, "config.json");
@@ -105,7 +105,7 @@ function loadTask(taskId) {
   return null;
 }
 
-function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false }) {
+function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
   const taskId = `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
   const task = {
     id: taskId,
@@ -123,6 +123,7 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false }) {
   const child = spawn(exe, args, {
     cwd,
     shell,
+    env: env ? { ...process.env, ...env } : process.env,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -404,23 +405,47 @@ function createMcpServer() {
   // 8. Dispatch task asynchronously to official Gemini CLI
   server.tool(
     "dispatch_gemini_cli",
-    "Dispatch a task asynchronously to local official Gemini CLI.",
+    "Dispatch a task asynchronously to local official Gemini CLI (directly invokes bundle/gemini.js without shell when available to avoid Windows cmd.exe quoting issues, auto-injects GEMINI_API_KEY and system proxy).",
     {
       prompt: z.string().describe("Prompt for Gemini CLI"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE)
+      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE),
+      model: z.string().optional().describe("Optional Gemini model override (e.g. gemini-3.5-flash-lite)")
     },
-    async ({ prompt, workspaceDir }) => {
+    async ({ prompt, workspaceDir, model }) => {
       const resolvedDir = resolvePathSafe(workspaceDir);
-      audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, prompt: prompt.slice(0, 200) });
+      audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, model, prompt: prompt.slice(0, 200) });
+
+      const apiKey = config.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return {
+          content: [{ type: "text", text: "GEMINI_API_KEY is not configured in hub/config.json or environment variables." }],
+          isError: true
+        };
+      }
+
+      const candidateBundle = path.resolve(path.dirname(GEMINI_CLI_BIN), "..", "@google", "gemini-cli", "bundle", "gemini.js");
+      const useBundle = fs.existsSync(candidateBundle);
+      const cliArgs = ["--skip-trust", "-y"];
+      if (model) cliArgs.push("-m", model);
+      cliArgs.push("-p", prompt);
+
+      const proxy = await detectProxyUrl();
+      const extraEnv = {
+        GEMINI_API_KEY: apiKey,
+        ...(proxy && !process.env.HTTPS_PROXY ? { HTTPS_PROXY: proxy } : {}),
+        ...(proxy && !process.env.HTTP_PROXY ? { HTTP_PROXY: proxy } : {})
+      };
+
       const task = spawnAsyncJob({
         prefix: "gcli",
-        exe: GEMINI_CLI_BIN,
-        args: ["--skip-trust", "-p", prompt],
+        exe: useBundle ? process.execPath : GEMINI_CLI_BIN,
+        args: useBundle ? [candidateBundle, ...cliArgs] : cliArgs,
         cwd: resolvedDir,
         label: prompt.slice(0, 100),
-        shell: true
+        shell: !useBundle,
+        env: extraEnv
       });
-      return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running" }, null, 2) }] };
+      return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running", useBundle }, null, 2) }] };
     }
   );
 

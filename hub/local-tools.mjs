@@ -238,7 +238,7 @@ export function grepSearchSafe({
 }
 
 // Helper: detect Windows system proxy if HTTPS_PROXY isn't explicitly set
-async function detectProxyUrl() {
+export async function detectProxyUrl() {
   if (process.env.HTTPS_PROXY) return process.env.HTTPS_PROXY;
   if (process.env.HTTP_PROXY) return process.env.HTTP_PROXY;
   try {
