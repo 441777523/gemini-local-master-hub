@@ -13,11 +13,11 @@
 | 类别 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
 | **精准改码** | **`edit_file`** | 之前只有 `write_file` 全量覆写，改上千行代码慢且易写漏。现在支持精确局部替换与 `dryRun` 预览，**自动保留原文件 CRLF/LF 换行符与 UTF-8 BOM**。 |
-| **极速搜项目** | **`find_files`** | `list_dir` 只能看一层，直接递归会被 `node_modules/` / `library/` 几万个缓存刷爆。纯 Node 递归通配符找文件，默认屏蔽所有常见缓存目录。 |
-| **零依赖搜代码** | **`grep_search`** | 手拼 PowerShell 搜代码慢且易乱码，也不依赖系统 PATH 里是否装了 `rg`。纯 Node 全文/正则检索，自动跳过二进制与缓存目录，直接返回 `文件:行号:内容`。 |
+| **极速搜项目** | **`find_files`** | `list_dir` 只能看一层，直接递归会被 `node_modules/` / `library/` / `_backup/` 几万个缓存刷爆。纯 Node 递归通配符找文件，默认屏蔽所有常见缓存与备份目录。 |
+| **零依赖搜代码** | **`grep_search`** | 手拼 PowerShell 搜代码慢且易乱码，也不依赖系统 PATH 里是否装了 `rg`。纯 Node 全文/正则检索，自动跳过二进制、缓存与 `_backup/` 目录，直接返回 `文件:行号:内容`。 |
 | **安全看变更** | **`git_inspect`** | 只读封装 `git status --short`、`git diff --stat`、单文件 `diff` 与 `git log`，改完代码随时核对变更范围，**绝不擅自 commit**。 |
 | **进程与端口管理** | **`manage_process`** | 普通 Shell 命令退出时会带走子进程树。现支持查端口占用、用 Windows WMI（`Win32_Process Create`）脱离拉起常驻后台服务（预览服/中继服）、按 PID 精准停止或调用自定义安全清场脚本。 |
-| **本地视觉绕过** | **`vision_inspect`** | 针对部分 MCP 客户端会剥离工具返回的 `image` 图片块、且 Windows 原生 OCR 认不出带描边的艺术字图标的问题：本地直接调用 Gemini Flash Vision API（`gemini-3.5-flash-lite`）看磁盘图片或实时窗口截图，**以纯文本返回画面分析与精确 `(x, y)` 像素坐标**，支持 `click: true` 识别后一键点击。 |
+| **本地视觉绕过** | **`vision_inspect`** | 针对部分 MCP 客户端会剥离工具返回的 `image` 图片块、且 Windows 原生 OCR 认不出带描边的艺术字图标的问题：本地直接调用 Gemini Flash Vision API（`gemini-3.5-flash-lite`）看磁盘图片或实时窗口截图，**强制模型输出 `0~1000` 归一化坐标并自动换算为真实窗口像素坐标 `pixelCoords`**，支持 `click: true` 识别后一键点击。 |
 | **响应提速** | **`desktop_get_window_state`** | 默认 `include_screenshot` 改为 `false`（仅拉取轻量 UIA 控件树），避免向不渲染 MCP 图片块的客户端白传数百 KB PNG，公网响应提速 **3~5 倍**。 |
 
 ---

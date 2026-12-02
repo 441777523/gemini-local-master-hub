@@ -792,7 +792,7 @@ function createMcpServer() {
 
   server.tool(
     "find_files",
-    "Recursively search for files by wildcard pattern using pure Node.js. Automatically excludes library/, temp/, node_modules/, build/, dist/, and .git/.",
+    "Recursively search for files by wildcard pattern using pure Node.js. Automatically excludes library/, temp/, node_modules/, build/, dist/, _backup/, and .git/.",
     {
       rootDir: z.string().describe("Absolute root directory to search"),
       pattern: z.string().optional().default("*"),
@@ -914,7 +914,7 @@ function createMcpServer() {
 
   server.tool(
     "vision_inspect",
-    "Inspect a local image file (imagePath) OR a live window/desktop screenshot locally using Gemini Flash Vision API (requires GEMINI_API_KEY), returning pure-text analysis and exact (x, y) pixel coordinates. Bypasses MCP clients that strip image blocks and recognizes stylized fonts/icons that WinRT OCR misses. Set click=true to auto-click returned {\"x\":..., \"y\":...} coordinates.",
+    "Inspect a local image file (imagePath) OR a live window/desktop screenshot locally using Gemini Flash Vision API (requires GEMINI_API_KEY), returning pure-text analysis and real pixel coordinates (pixelCoords, converted from 0~1000 normalized model coordinates). Bypasses MCP clients that strip image blocks and recognizes stylized fonts/icons that WinRT OCR misses. Set click=true to auto-click the converted pixelCoords.",
     {
       prompt: z.string(),
       imagePath: z.string().optional(),
@@ -938,22 +938,38 @@ function createMcpServer() {
           maxDimension,
           apiKey: config.geminiApiKey || process.env.GEMINI_API_KEY
         });
-        let clicked = null;
-        if (click && !imagePath) {
-          const m = res.answer.match(/\{\s*"x"\s*:\s*(\d+(?:\.\d+)?)\s*,\s*"y"\s*:\s*(\d+(?:\.\d+)?)\s*\}/);
-          if (m) {
-            const cx = Math.round(Number(m[1]));
-            const cy = Math.round(Number(m[2]));
-            const clickRes = await clickWithFallback({ pid, window_id, x: cx, y: cy, delivery_mode });
-            clicked = {
-              x: cx,
-              y: cy,
-              isError: Boolean(clickRes.isError),
-              result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
-            };
+        const coordRegex = /\{\s*"x"\s*:\s*(-?\d+(?:\.\d+)?)\s*,\s*"y"\s*:\s*(-?\d+(?:\.\d+)?)\s*\}/g;
+        const allMatches = [...res.answer.matchAll(coordRegex)];
+        let pixelCoords = null;
+        let allPixelCoords;
+        if (allMatches.length > 0 && res.originalSize?.width && res.originalSize?.height) {
+          const w = Math.max(1, Number(res.originalSize.width));
+          const h = Math.max(1, Number(res.originalSize.height));
+          const toPixel = (nx, ny) => ({
+            x: Math.max(0, Math.min(w - 1, Math.round((Number(nx) * w) / 1000))),
+            y: Math.max(0, Math.min(h - 1, Math.round((Number(ny) * h) / 1000)))
+          });
+          const converted = allMatches.map((m) => ({
+            normalized: { x: Number(m[1]), y: Number(m[2]) },
+            ...toPixel(m[1], m[2])
+          }));
+          pixelCoords = { x: converted[0].x, y: converted[0].y };
+          if (converted.length > 1) {
+            allPixelCoords = converted;
           }
         }
-        return { content: [{ type: "text", text: JSON.stringify({ ...res, clicked }, null, 2) }] };
+        let clicked = null;
+        if (click && !imagePath && pixelCoords) {
+          const clickRes = await clickWithFallback({ pid, window_id, x: pixelCoords.x, y: pixelCoords.y, delivery_mode });
+          clicked = {
+            x: pixelCoords.x,
+            y: pixelCoords.y,
+            isError: Boolean(clickRes.isError),
+            result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
+          };
+        }
+        const out = { ...res, pixelCoords, ...(allPixelCoords ? { allPixelCoords } : {}), clicked };
+        return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[vision_inspect error] ${err?.message || err}` }], isError: true };
       } finally {

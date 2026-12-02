@@ -14,7 +14,8 @@ const DEFAULT_EXCLUDES = new Set([
   "__pycache__",
   ".venv",
   "venv",
-  "tmp_captures"
+  "tmp_captures",
+  "_backup"
 ]);
 
 function execFileAsync(exe, args, opts = {}) {
@@ -298,7 +299,7 @@ export async function visionInspectGemini({
     const b64 = fs.readFileSync(prepared.jpegPath).toString("base64");
     const systemHint = [
       `Image original resolution: ${prepared.origW}x${prepared.origH} pixels.`,
-      `If the user asks for UI element coordinates (x, y) to click, return exact pixel coordinates in the ORIGINAL ${prepared.origW}x${prepared.origH} coordinate space (top-left origin 0,0) and include a compact JSON block like {"x": 123, "y": 456} when locating a click target.`
+      `IMPORTANT: Whenever the user asks for UI element coordinates (x, y) or a click target, you MUST ALWAYS return normalized coordinates in the 0 to 1000 range (top-left origin 0,0; bottom-right 1000,1000) — NEVER raw pixel coordinates — and include a compact JSON object in the exact format {"x": 0..1000, "y": 0..1000} (for example {"x": 500, "y": 850}) where x is horizontal (0=left, 1000=right) and y is vertical (0=top, 1000=bottom).`
     ].join(" ");
 
     const payload = {
