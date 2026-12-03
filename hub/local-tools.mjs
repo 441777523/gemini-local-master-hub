@@ -401,7 +401,7 @@ export async function visionInspectGemini({
       primaryErr = new Error("GEMINI_API_KEY not set");
     }
 
-    // Fallback to local JoyClaw vision relay (127.0.0.1:8949: Kimi-K2.5 / DeepSeek-V4-Flash)
+    // Optional OpenAI-compatible vision fallback (enabled only when VISION_FALLBACK_URL is set)
     if (!answerText && process.env.VISION_FALLBACK_URL) {
       const fallbackUrl = process.env.VISION_FALLBACK_URL;
       const fallbackModels = ["Kimi-K2.5", "DeepSeek-V4-Flash"];
