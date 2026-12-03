@@ -32,18 +32,19 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
   - `batch_read` (up to 10 files) and atomic `batch_edit` (validates all hunks in memory before writing, preserving CRLF/LF & UTF-8 BOM);
   - Zero-API-cost local log compaction in `get_task_status` (preserves head, error lines, tail, and `git status`);
   - `dispatch_antigravity` **never hardcodes models** — choose any model per task or configure `agyStandardModel` / `agyHeavyModel` in `hub/config.json`.
-- **Resilient & Safe**: Auto-reconnecting Cloudflare Tunnel daemon (`run-all.mjs`, 5s backoff + full process tree cleanup on exit), zero OAuth scraping, zero reverse-proxying, directory allowlist (`allowedRoots`) by default, and high-entropy random `secretPath`.
+- **Resilient & Safe**: Auto-reconnecting Cloudflare Tunnel daemon (`run-all.mjs`, `5s → 60s` exponential backoff + full process tree cleanup on exit), zero OAuth scraping, zero reverse-proxying, directory allowlist (`allowedRoots`) by default, timing-safe high-entropy `secretPath` with per-IP 403 rate limiting, and minimal public `/health`.
 
 ---
 
-## Toolset Overview (34 General Tools + 1 Optional Engine Tool)
+## Toolset Overview (45 General Tools + 1 Optional Engine Tool = 46 Tools)
 
 | Category | Tools | Highlights |
 | :--- | :--- | :--- |
-| **Code & Filesystem (10)** | `list_dir`, `code_outline`, `read_file`, `batch_read`, `write_file`, `edit_file`, `batch_edit`, `find_files`, `grep_search`, `git_inspect` | Pure Node.js, skips `node_modules`/`_backup`/cache dirs, preserves CRLF/LF & UTF-8 BOM, atomic multi-file edits |
-| **System, Memory & Agents (11)** | `run_shell`, `manage_process`, `local_memory`, `dispatch_antigravity`, `dispatch_gemini_cli`, `get_task_status`, `list_tasks`, `cancel_task`, `list_antigravity_conversations`, `read_conversation_transcript`, `cocos_build` *(optional)* | WMI detached services, shared `MEMORY.md` with 100-line sidecar protection, configurable Antigravity models, process-tree task cancellation |
-| **Desktop GUI Control (11)** | `desktop_list_windows`, `desktop_get_window_state`, `desktop_get_desktop_state`, `desktop_bring_to_front`, `desktop_click`, `desktop_drag`, `desktop_type_text`, `desktop_hotkey`, `desktop_scroll`, `desktop_clipboard`, `desktop_run_steps` | Persistent `cua-driver 0.71.1+` bridge running on the real interactive desktop (`WinSta0\Default`) |
-| **Local Vision (3)** | `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Offline Windows WinRT OCR, zero-Python `.NET` C# NCC template matching, local Gemini Flash vision-to-pixel coordinates |
+| **Code, Batch & Filesystem (16)** | `project_bootstrap`, `list_dir`, `code_outline`, `batch_outline`, `read_file`, `batch_read`, `write_file`, `edit_file`, `batch_edit`, `find_files`, `grep_search`, `batch_search`, `fs_manage`, `git_inspect`, `git_action`, `project_diagnostics` | Pure Node.js, skips cache dirs, preserves CRLF/LF & UTF-8 BOM, atomic multi-file edits with post-edit verify, trash-backed delete, whitelisted Git ops |
+| **Dual-Stack Browser (2)** | `browser_cua`, `browser_devtools` | Human-like browser automation via `cua-driver 0.71.1+` + deep Chrome DevTools inspection (`chrome-devtools-mcp`: DOM snapshots, JS eval, console & network logs) |
+| **System, Memory & Agents (13)** | `run_shell`, `run_checks`, `manage_process`, `local_memory`, `dispatch_antigravity`, `dispatch_gemini_cli`, `wait_task`, `get_task_status`, `list_tasks`, `cancel_task`, `list_antigravity_conversations`, `read_conversation_transcript`, `cocos_build` *(optional)* | UTF-8 PowerShell, parallel checks, WMI detached services, shared `MEMORY.md` with sidecar overflow, blocking `wait_task` with incremental offsets & stdin, configurable Antigravity models |
+| **Desktop GUI Control (12)** | `desktop_list_windows`, `desktop_get_window_state`, `desktop_get_desktop_state`, `desktop_bring_to_front`, `desktop_click`, `desktop_drag`, `desktop_type_text`, `desktop_hotkey`, `desktop_scroll`, `desktop_clipboard`, `desktop_run_steps`, `desktop_window_control` | Persistent `cua-driver 0.71.1+` bridge on the real interactive desktop (`WinSta0\Default`), window frame/menu/value control & recording |
+| **Local Vision (3)** | `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Offline Windows WinRT OCR, zero-Python `.NET` C# NCC template matching, local Gemini Flash vision-to-pixel coordinates with regional `crop` |
 
 ---
 

@@ -49,13 +49,13 @@
    - `run_shell` 同步/异步模式自动强制 UTF-8 编码，彻底告别 Windows PowerShell 中文乱码；
    - `manage_process` 查端口占用并用 WMI 脱离拉起常驻本地服务；支持按需开启 Cocos Creator 等引擎构建扩展。
 7. **自动更新提醒 & 长期常驻自维护**
-   - 内置 **GitHub Release 自动检测**（启动及每 24 小时静默检查），有新版本时在终端、`/health` 与 `project_bootstrap` 中主动提醒用户升级（可配 `disableUpdateCheck: true` 关闭）；
-   - 启动自动执行 `pruneHubStorage`，按上限裁剪 `audit.log`、历史 `tasks/` 与 14 天前 `trash/` 备份。
+   - 内置 **GitHub Release 自动检测**（启动及每 24 小时静默检查），有新版本时在终端与 `project_bootstrap` 中主动提醒用户升级（可配 `disableUpdateCheck: true` 关闭）；
+   - 启动自动执行 `pruneHubStorage`，按上限裁剪 `audit.log`、历史 `tasks/` 与 14 天前 `trash/` 备份；守护进程 `run-all.mjs` 内置 `5s → 60s` 指数退避重启机制。
 
 ### 为什么选它？
 - **一库两用**：既是标准 **Antigravity 插件**（装完让智能体照内置 `SKILL.md` 全自动部署），也能独立 `git clone` 3 分钟跑起；
 - **零重型环境依赖**：无需装 Python / OpenCV / ripgrep，纯 Node.js + Windows 原生能力即可全功能运行；
-- **安全合规**：零 OAuth 凭证窃取、零逆向反代，全部走官方 MCP 与未修改官方 CLI，默认锁定目录白名单 + 高熵随机密钥路径 + Git 参数白名单 + 删除进回收站备份。
+- **安全合规**：零 OAuth 凭证窃取、零逆向反代，全部走官方 MCP 与未修改官方 CLI，默认锁定目录白名单 + 高熵随机密钥路径（常量时间比对 + 按源 IP 403 限流）+ 精简公网 `/health` + Git 参数白名单 + 删除进回收站备份。
 
 ---
 
