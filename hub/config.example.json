@@ -16,9 +16,11 @@
   "agyHeavyModel": "",
   "geminiCliPath": "",
   "cuaDriverPath": "",
+  "chromeDevtoolsScript": "",
   "cocosCreatorPath": "",
   "safeCleanupScript": "",
   "memoryFilePath": "",
   "geminiApiKey": "",
+  "disableUpdateCheck": false,
   "maxOutputChars": 32000
 }
