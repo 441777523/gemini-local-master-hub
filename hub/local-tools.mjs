@@ -146,7 +146,7 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
   return { rootDir, pattern, count: results.length, truncated, scannedDirs, files: results };
 }
 
-// 3. Pure Node zero-dependency grep_search
+// 3. Pure Node zero-dependency grep_search (supports contextLines & filesOnly)
 export function grepSearchSafe({
   rootDir,
   query,
@@ -154,11 +154,14 @@ export function grepSearchSafe({
   caseSensitive = false,
   fileGlob = "*",
   maxResults = 80,
-  excludeDirs = []
+  excludeDirs = [],
+  contextLines = 0,
+  filesOnly = false
 }) {
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
   }
+  const ctx = Math.max(0, Math.min(5, Number(contextLines) || 0));
   const excludes = new Set([...DEFAULT_EXCLUDES, ...excludeDirs.map((d) => d.toLowerCase())]);
   const fileRe = globToRegex(fileGlob);
   const searchRe = isRegex
@@ -221,8 +224,36 @@ export function grepSearchSafe({
       filesSearched++;
       const lines = buf.toString("utf8").split(/\r?\n/);
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+      const hitIndices = [];
       for (let i = 0; i < lines.length; i++) {
-        if (searchRe.test(lines[i])) {
+        if (searchRe.test(lines[i])) hitIndices.push(i);
+      }
+      if (hitIndices.length === 0) continue;
+      if (filesOnly) {
+        matches.push(rel);
+        if (matches.length >= maxResults) {
+          truncated = true;
+          return;
+        }
+        continue;
+      }
+      const hitSet = ctx > 0 ? new Set(hitIndices) : null;
+      const emittedLines = ctx > 0 ? new Set() : null;
+      for (const i of hitIndices) {
+        if (ctx > 0) {
+          const lo = Math.max(0, i - ctx);
+          const hi = Math.min(lines.length - 1, i + ctx);
+          for (let j = lo; j <= hi; j++) {
+            if (emittedLines.has(j)) continue;
+            emittedLines.add(j);
+            const mark = hitSet.has(j) ? ":" : "-";
+            matches.push(`${rel}${mark}${j + 1}${mark} ${lines[j].trim().slice(0, 220)}`);
+            if (matches.length >= maxResults) {
+              truncated = true;
+              return;
+            }
+          }
+        } else {
           matches.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 220)}`);
           if (matches.length >= maxResults) {
             truncated = true;
@@ -255,12 +286,22 @@ export async function detectProxyUrl() {
   }
 }
 
-// Helper: get image dimensions and optionally downscale to maxDim via .NET System.Drawing
-async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280) {
+// Helper: get image dimensions, optionally crop region, and downscale to maxDim via .NET System.Drawing
+async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = null) {
   const outPath = path.join(tmpDir, `vis_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.jpg`);
+  const hasCrop = Boolean(crop && Number.isFinite(crop.width) && Number.isFinite(crop.height) && crop.width > 0 && crop.height > 0);
+  const cx = hasCrop ? Math.max(0, Math.round(Number(crop.x) || 0)) : 0;
+  const cy = hasCrop ? Math.max(0, Math.round(Number(crop.y) || 0)) : 0;
+  const cw = hasCrop ? Math.max(1, Math.round(Number(crop.width))) : 0;
+  const ch = hasCrop ? Math.max(1, Math.round(Number(crop.height))) : 0;
+
   const ps = [
     "Add-Type -AssemblyName System.Drawing",
-    `$src = [System.Drawing.Bitmap]::new('${inputPath.replace(/'/g, "''")}')`,
+    `$raw = [System.Drawing.Bitmap]::new('${inputPath.replace(/'/g, "''")}')`,
+    "$fw = $raw.Width; $fh = $raw.Height",
+    hasCrop
+      ? `$rx = [Math]::Min($fw - 1, ${cx}); $ry = [Math]::Min($fh - 1, ${cy}); $rw = [Math]::Max(1, [Math]::Min(${cw}, $fw - $rx)); $rh = [Math]::Max(1, [Math]::Min(${ch}, $fh - $ry)); $src = $raw.Clone([System.Drawing.Rectangle]::new($rx, $ry, $rw, $rh), $raw.PixelFormat); $raw.Dispose()`
+      : "$rx = 0; $ry = 0; $rw = $fw; $rh = $fh; $src = $raw",
     "$ow = $src.Width; $oh = $src.Height",
     `$maxD = ${Math.max(256, maxDim)}`,
     "$scale = 1.0",
@@ -270,12 +311,19 @@ async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280) {
     "$dst = [System.Drawing.Bitmap]::new($src, [System.Drawing.Size]::new($nw, $nh))",
     `$dst.Save('${outPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`,
     "$dst.Dispose(); $src.Dispose()",
-    `Write-Output "$ow,$oh,$nw,$nh"`
+    `Write-Output "$ow,$oh,$nw,$nh,$rx,$ry,$fw,$fh"`
   ].join("; ");
 
   const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 15000 });
-  const [origW, origH, sentW, sentH] = stdout.trim().split(",").map(Number);
-  return { jpegPath: outPath, origW, origH, sentW, sentH };
+  const [origW, origH, sentW, sentH, cropX, cropY, fullW, fullH] = stdout.trim().split(",").map(Number);
+  return {
+    jpegPath: outPath,
+    origW,
+    origH,
+    sentW,
+    sentH,
+    cropApplied: hasCrop ? { x: cropX, y: cropY, width: origW, height: origH, fullWidth: fullW, fullHeight: fullH } : null
+  };
 }
 
 // 4. Local Vision Inspect via free-tier Gemini Flash API (bypasses client image stripping)
@@ -285,17 +333,15 @@ export async function visionInspectGemini({
   tmpDir,
   model = "gemini-3.5-flash-lite",
   maxDimension = 1280,
+  crop = null,
   apiKey
 }) {
-  const key = apiKey || process.env.GEMINI_API_KEY;
-  if (!key) {
-    throw new Error("GEMINI_API_KEY is not set in environment or config.json.");
-  }
+  const key = apiKey || process.env.GEMINI_API_KEY || "";
 
   let prepared = null;
   let bodyFile = null;
   try {
-    prepared = await prepareImageForVision(imagePath, tmpDir, maxDimension);
+    prepared = await prepareImageForVision(imagePath, tmpDir, maxDimension, crop);
     const b64 = fs.readFileSync(prepared.jpegPath).toString("base64");
     const systemHint = [
       `Image original resolution: ${prepared.origW}x${prepared.origH} pixels.`,
@@ -318,34 +364,96 @@ export async function visionInspectGemini({
     fs.writeFileSync(bodyFile, JSON.stringify(payload), "utf8");
 
     const proxy = await detectProxyUrl();
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-    const curlArgs = [
-      "-sS",
-      "-X", "POST",
-      "-H", "Content-Type: application/json",
-      "--data-binary", `@${bodyFile}`,
-      "--max-time", "45"
-    ];
-    if (proxy) {
-      curlArgs.push("--proxy", proxy);
-    }
-    curlArgs.push(url);
+    let answerText = "";
+    let usedModel = model;
+    let fallbackUsed = false;
+    let primaryErr = null;
 
-    const { stdout } = await execFileAsync("curl.exe", curlArgs, { timeout: 50000 });
-    const resp = JSON.parse(stdout);
-    if (resp.error) {
-      throw new Error(`Gemini API error ${resp.error.code || ""}: ${resp.error.message || JSON.stringify(resp.error)}`);
-    }
-    const answerText = (resp.candidates?.[0]?.content?.parts || [])
-      .map((p) => p.text || "")
-      .filter(Boolean)
-      .join("\n")
-      .trim();
+    if (key) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+        const curlArgs = [
+          "-sS",
+          "-X", "POST",
+          "-H", "Content-Type: application/json",
+          "--data-binary", `@${bodyFile}`,
+          "--max-time", "45"
+        ];
+        if (proxy) {
+          curlArgs.push("--proxy", proxy);
+        }
+        curlArgs.push(url);
 
+        const { stdout } = await execFileAsync("curl.exe", curlArgs, { timeout: 50000 });
+        const resp = JSON.parse(stdout);
+        if (resp.error) {
+          throw new Error(`Gemini API error ${resp.error.code || ""}: ${resp.error.message || JSON.stringify(resp.error)}`);
+        }
+        answerText = (resp.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || "")
+          .filter(Boolean)
+          .join("\n")
+          .trim();
+      } catch (err) {
+        primaryErr = err;
+      }
+    } else {
+      primaryErr = new Error("GEMINI_API_KEY not set");
+    }
+
+    // Fallback to local JoyClaw vision relay (127.0.0.1:8949: Kimi-K2.5 / DeepSeek-V4-Flash)
+    if (!answerText && process.env.VISION_FALLBACK_URL) {
+      const fallbackUrl = process.env.VISION_FALLBACK_URL;
+      const fallbackModels = ["Kimi-K2.5", "DeepSeek-V4-Flash"];
+      let lastFbErr = null;
+      for (const fbModel of fallbackModels) {
+        try {
+          const fbRes = await fetch(fallbackUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: fbModel,
+              stream: false,
+              max_tokens: 1024,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: `${systemHint}\n\nUser request: ${prompt}` },
+                    { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } }
+                  ]
+                }
+              ]
+            }),
+            signal: AbortSignal.timeout(35000)
+          });
+          if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
+          const fbJson = await fbRes.json();
+          const txt = String(fbJson?.choices?.[0]?.message?.content || "").trim();
+          if (txt) {
+            answerText = txt;
+            usedModel = fbModel;
+            fallbackUsed = true;
+            break;
+          }
+        } catch (fbErr) {
+          lastFbErr = fbErr;
+        }
+      }
+      if (!answerText) {
+        throw new Error(`Primary vision failed (${primaryErr?.message || "empty primary response"}); fallback failed (${lastFbErr?.message || "empty"})`);
+      }
+    }
+
+    if (!answerText) {
+      throw new Error(primaryErr?.message || "Vision model returned empty response");
+    }
     return {
-      model,
+      model: usedModel,
+      ...(fallbackUsed ? { fallbackUsed: true, primaryError: primaryErr?.message } : {}),
       originalSize: { width: prepared.origW, height: prepared.origH },
       sentSize: { width: prepared.sentW, height: prepared.sentH },
+      ...(prepared.cropApplied ? { cropApplied: prepared.cropApplied } : {}),
       answer: answerText || "(empty model response)"
     };
   } finally {
@@ -656,3 +764,417 @@ export function localMemorySafe({ action = "read", query = "", entry = "", memor
 
   throw new Error(`Unsupported action: ${action}`);
 }
+
+// =========================================================================
+// v2.6.0 Batch Outline, Safe File Management & Project Diagnostics
+// =========================================================================
+
+export function batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile = 60, maxTotalChars = 16000 } = {}) {
+  const results = [];
+  let usedChars = 0;
+  let truncatedCount = 0;
+
+  for (const rawPath of filePaths) {
+    if (usedChars >= maxTotalChars) {
+      truncatedCount++;
+      results.push({ filePath: rawPath, ok: false, skipped: "total char budget reached" });
+      continue;
+    }
+    try {
+      const resolved = resolvePathSafe(rawPath);
+      const remaining = Math.max(400, maxTotalChars - usedChars);
+      const res = codeOutlineSafe(resolved, { maxItems: maxItemsPerFile, maxChars: Math.min(4000, remaining) });
+      usedChars += (res.outline || "").length;
+      results.push({ ok: true, ...res });
+    } catch (err) {
+      results.push({ filePath: rawPath, ok: false, error: err?.message || String(err) });
+    }
+  }
+  return { count: results.length, usedChars, maxTotalChars, truncatedCount, results };
+}
+
+export function fsManageSafe({
+  action,
+  sourcePath,
+  destPath,
+  overwrite = false,
+  backupOnDelete = true,
+  trashDir,
+  resolvePathSafe
+}) {
+  const src = resolvePathSafe(sourcePath);
+
+  if (action === "mkdir") {
+    fs.mkdirSync(src, { recursive: true });
+    return { ok: true, action, path: src };
+  }
+
+  if (!fs.existsSync(src)) {
+    throw new Error(`Source not found: ${src}`);
+  }
+
+  if (action === "delete") {
+    if (backupOnDelete && trashDir) {
+      const normSrc = path.resolve(src).toLowerCase();
+      const normTrash = path.resolve(trashDir).toLowerCase();
+      if (normTrash === normSrc || normTrash.startsWith(normSrc + path.sep)) {
+        throw new Error(`Refusing to backup-delete a directory containing trashDir (${trashDir}).`);
+      }
+      fs.mkdirSync(trashDir, { recursive: true });
+      const baseName = path.basename(src);
+      const trashTarget = path.join(trashDir, `${Date.now()}_${baseName}`);
+      try {
+        fs.renameSync(src, trashTarget);
+      } catch (err) {
+        if (err?.code === "EXDEV") {
+          fs.cpSync(src, trashTarget, { recursive: true });
+          fs.rmSync(src, { recursive: true, force: true });
+        } else {
+          throw err;
+        }
+      }
+      return { ok: true, action, deleted: src, trashBackup: trashTarget };
+    }
+    fs.rmSync(src, { recursive: true, force: true });
+    return { ok: true, action, deleted: src, permanent: true };
+  }
+
+  if (!destPath) {
+    throw new Error(`destPath is required for action='${action}'`);
+  }
+  const dst = resolvePathSafe(destPath);
+  const isWin = process.platform === "win32";
+  const samePathExact = src === dst;
+  const samePathFolded = isWin ? src.toLowerCase() === dst.toLowerCase() : samePathExact;
+
+  if (samePathExact) {
+    return { ok: true, action, source: src, destination: dst, noop: true };
+  }
+  if (!samePathFolded && fs.existsSync(dst) && !overwrite) {
+    throw new Error(`Destination already exists (set overwrite=true to replace): ${dst}`);
+  }
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+
+  if (action === "copy") {
+    if (samePathFolded) {
+      throw new Error(`Cannot copy a file onto itself: ${src}`);
+    }
+    fs.cpSync(src, dst, { recursive: true, force: overwrite });
+    return { ok: true, action, source: src, destination: dst };
+  }
+
+  if (action === "move") {
+    if (!samePathFolded && fs.existsSync(dst) && overwrite) {
+      fs.rmSync(dst, { recursive: true, force: true });
+    }
+    try {
+      fs.renameSync(src, dst);
+    } catch (err) {
+      if (err?.code === "EXDEV") {
+        fs.cpSync(src, dst, { recursive: true, force: true });
+        fs.rmSync(src, { recursive: true, force: true });
+      } else {
+        throw err;
+      }
+    }
+    return { ok: true, action, source: src, destination: dst };
+  }
+
+  throw new Error(`Unsupported fs_manage action: ${action}`);
+}
+
+export async function runProjectDiagnostics({ projectDir, kind = "auto", timeoutMs = 45000 }) {
+  if (!fs.existsSync(projectDir)) {
+    throw new Error(`Project directory not found: ${projectDir}`);
+  }
+
+  const hasTsConfig = fs.existsSync(path.join(projectDir, "tsconfig.json"));
+  const hasPkgJson = fs.existsSync(path.join(projectDir, "package.json"));
+  let resolvedKind = kind;
+  if (kind === "auto") {
+    if (hasTsConfig) resolvedKind = "tsc";
+    else if (hasPkgJson) resolvedKind = "node_syntax";
+    else resolvedKind = "node_syntax";
+  }
+
+  if (resolvedKind === "tsc") {
+    try {
+      const { stdout, stderr } = await execFileAsync(
+        "cmd.exe",
+        ["/c", "npx", "--no-install", "tsc", "--noEmit", "--pretty", "false"],
+        { cwd: projectDir, timeout: timeoutMs }
+      );
+      return { ok: true, kind: "tsc", projectDir, errorCount: 0, output: (stdout || stderr || "0 errors").trim().slice(0, 6000) };
+    } catch (err) {
+      const combined = `${err.stdout || ""}\n${err.stderr || ""}`.trim();
+      const errLines = combined.split(/\r?\n/).filter((l) => /error TS\d+:/i.test(l));
+      return {
+        ok: false,
+        kind: "tsc",
+        projectDir,
+        errorCount: errLines.length || 1,
+        diagnostics: errLines.slice(0, 60),
+        rawTail: combined.slice(-4000)
+      };
+    }
+  }
+
+  if (resolvedKind === "eslint") {
+    try {
+      const { stdout, stderr } = await execFileAsync(
+        "cmd.exe",
+        ["/c", "npx", "--no-install", "eslint", ".", "--format", "compact"],
+        { cwd: projectDir, timeout: timeoutMs }
+      );
+      return { ok: true, kind: "eslint", projectDir, errorCount: 0, output: (stdout || stderr || "0 issues").trim().slice(0, 6000) };
+    } catch (err) {
+      const combined = `${err.stdout || ""}\n${err.stderr || ""}`.trim();
+      const lines = combined.split(/\r?\n/).filter(Boolean);
+      return {
+        ok: false,
+        kind: "eslint",
+        projectDir,
+        errorCount: lines.filter((l) => /Error -/i.test(l)).length || 1,
+        diagnostics: lines.slice(0, 60)
+      };
+    }
+  }
+
+  if (resolvedKind === "node_syntax") {
+    const found = findFilesSafe({ rootDir: projectDir, pattern: "*.*js", maxResults: 120 });
+    const jsFiles = found.files.filter((f) => /\.(m?js|cjs)$/i.test(f)).slice(0, 80);
+    const errors = [];
+    for (const rel of jsFiles) {
+      const abs = path.join(projectDir, rel);
+      try {
+        await execFileAsync(process.execPath, ["--check", abs], { cwd: projectDir, timeout: 10000 });
+      } catch (err) {
+        errors.push({ file: rel, error: (err.stderr || err.message || "").trim().slice(0, 400) });
+      }
+    }
+    return {
+      ok: errors.length === 0,
+      kind: "node_syntax",
+      projectDir,
+      filesChecked: jsFiles.length,
+      errorCount: errors.length,
+      diagnostics: errors.slice(0, 40)
+    };
+  }
+
+  throw new Error(`Unsupported diagnostics kind: ${kind}`);
+}
+
+// =========================================================================
+// v2.7.0 Batch Search, Parallel Checks, Project Bootstrap & Storage Hygiene
+// =========================================================================
+
+export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars = 16000 } = {}) {
+  const results = [];
+  let usedChars = 0;
+
+  for (const q of queries) {
+    if (usedChars >= maxTotalChars) {
+      results.push({ kind: q.kind, ok: false, skipped: "total char budget reached" });
+      continue;
+    }
+    try {
+      const rootDir = resolvePathSafe(q.rootDir);
+      let data;
+      if (q.kind === "grep") {
+        if (!q.query) throw new Error("query is required for kind='grep'");
+        data = grepSearchSafe({
+          rootDir,
+          query: q.query,
+          isRegex: Boolean(q.isRegex),
+          caseSensitive: Boolean(q.caseSensitive),
+          fileGlob: q.fileGlob || "*",
+          maxResults: q.maxResults || 40,
+          contextLines: q.contextLines || 0,
+          filesOnly: Boolean(q.filesOnly)
+        });
+      } else if (q.kind === "find") {
+        data = findFilesSafe({
+          rootDir,
+          pattern: q.pattern || "*",
+          maxResults: q.maxResults || 60
+        });
+      } else if (q.kind === "git") {
+        const mode = q.mode || "status";
+        let args = ["-C", rootDir];
+        if (mode === "status") args.push("status", "--short", "-b");
+        else if (mode === "diff_stat") args.push("diff", "--stat");
+        else if (mode === "log") args.push("log", `-n${Math.min(20, q.maxResults || 10)}`, "--oneline");
+        else throw new Error(`Unsupported git mode in batch_search: ${mode}`);
+        const { stdout } = await execFileAsync("git", args, { cwd: rootDir, timeout: 10000 });
+        data = { rootDir, mode, output: (stdout || "").trim() };
+      } else {
+        throw new Error(`Unsupported batch_search kind: ${q.kind}`);
+      }
+
+      const serialized = JSON.stringify(data);
+      const remaining = Math.max(500, maxTotalChars - usedChars);
+      if (serialized.length > remaining) {
+        usedChars = maxTotalChars;
+        results.push({ kind: q.kind, ok: true, truncated: true, preview: serialized.slice(0, remaining) });
+      } else {
+        usedChars += serialized.length;
+        results.push({ kind: q.kind, ok: true, ...data });
+      }
+    } catch (err) {
+      results.push({ kind: q.kind, ok: false, error: err?.message || String(err) });
+    }
+  }
+  return { count: results.length, usedChars, maxTotalChars, results };
+}
+
+export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45 } = {}) {
+  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false); ";
+  const settled = await Promise.all(
+    checks.map(async (chk, idx) => {
+      const name = chk.name || `check_${idx + 1}`;
+      const cwd = resolvePathSafe(chk.cwd || process.cwd());
+      const t0 = Date.now();
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          "powershell.exe",
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", utf8Prefix + chk.command],
+          { cwd, timeout: (chk.timeoutSec || timeoutSec) * 1000, maxBuffer: 2 * 1024 * 1024 }
+        );
+        const combined = `${stdout || ""}\n${stderr || ""}`.trim();
+        const compact = compactLogSafe(combined, { maxChars: 2000, headLines: 12, tailLines: 20 });
+        return { name, ok: true, exitCode: 0, durationMs: Date.now() - t0, output: compact.text };
+      } catch (err) {
+        const combined = `${err.stdout || ""}\n${err.stderr || ""}\n${err.message || ""}`.trim();
+        const compact = compactLogSafe(combined, { maxChars: 2500, headLines: 12, tailLines: 25 });
+        return { name, ok: false, exitCode: err.code ?? 1, durationMs: Date.now() - t0, output: compact.text };
+      }
+    })
+  );
+  const passedCount = settled.filter((r) => r.ok).length;
+  return {
+    allPassed: passedCount === settled.length,
+    passedCount,
+    failedCount: settled.length - passedCount,
+    results: settled
+  };
+}
+
+export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath, maxChars = 14000 } = {}) {
+  if (!fs.existsSync(projectDir)) {
+    throw new Error(`Project directory not found: ${projectDir}`);
+  }
+  const projectName = path.basename(projectDir);
+  const entries = fs.readdirSync(projectDir, { withFileTypes: true })
+    .slice(0, 50)
+    .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+
+  let git = null;
+  if (fs.existsSync(path.join(projectDir, ".git"))) {
+    try {
+      const [st, lg] = await Promise.all([
+        execFileAsync("git", ["-C", projectDir, "status", "--short", "-b"], { timeout: 5000 }),
+        execFileAsync("git", ["-C", projectDir, "log", "-n5", "--oneline"], { timeout: 5000 })
+      ]);
+      git = {
+        status: (st.stdout || "").trim().split(/\r?\n/).slice(0, 25),
+        recentCommits: (lg.stdout || "").trim().split(/\r?\n/).filter(Boolean)
+      };
+    } catch {}
+  }
+
+  let pkg = null;
+  const pkgPath = path.join(projectDir, "package.json");
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const j = JSON.parse(fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, ""));
+      pkg = { name: j.name, version: j.version, type: j.type, scripts: j.scripts || {} };
+    } catch {}
+  }
+
+  const readExcerpt = (filename, maxLines = 50) => {
+    const p = path.join(projectDir, filename);
+    if (!fs.existsSync(p)) return null;
+    try {
+      const lines = fs.readFileSync(p, "utf8").split(/\r?\n/);
+      return lines.slice(0, maxLines).join("\n").slice(0, 2500);
+    } catch {
+      return null;
+    }
+  };
+
+  const docs = {};
+  for (const docName of ["AGENTS.md", "README.md", "CLAUDE.md"]) {
+    const ex = readExcerpt(docName, 45);
+    if (ex) docs[docName] = ex;
+  }
+
+  let memoryHits = [];
+  try {
+    const mem = localMemorySafe({ action: "search", query: projectName, memoryPath, sidecarPath });
+    memoryHits = (mem.matches || []).slice(0, 15);
+  } catch {}
+
+  const out = { projectDir, projectName, topLevel: entries, git, packageJson: pkg, docs, memoryHits };
+  const raw = JSON.stringify(out);
+  if (raw.length > maxChars) {
+    out.docs = Object.fromEntries(Object.entries(docs).map(([k, v]) => [k, v.slice(0, 800)]));
+  }
+  return out;
+}
+
+export function pruneHubStorage({ auditLog, tasksDir, trashDir, maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
+  const report = { auditTrimmed: false, tasksRemoved: 0, trashRemoved: 0 };
+  try {
+    if (auditLog && fs.existsSync(auditLog)) {
+      const st = fs.statSync(auditLog);
+      if (st.size > maxAuditBytes) {
+        const keepBytes = Math.floor(maxAuditBytes * 0.4);
+        const buf = fs.readFileSync(auditLog);
+        let slice = buf.subarray(buf.length - keepBytes);
+        const nlIdx = slice.indexOf(0x0a);
+        if (nlIdx >= 0 && nlIdx + 1 < slice.length) {
+          slice = slice.subarray(nlIdx + 1);
+        }
+        fs.writeFileSync(auditLog, slice);
+        report.auditTrimmed = true;
+      }
+    }
+  } catch {}
+
+  try {
+    if (tasksDir && fs.existsSync(tasksDir)) {
+      const files = fs.readdirSync(tasksDir)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => ({ name: f, full: path.join(tasksDir, f), mtime: fs.statSync(path.join(tasksDir, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const f of files.slice(maxTasks)) {
+        try {
+          const t = JSON.parse(fs.readFileSync(f.full, "utf8"));
+          if (t.status === "running") continue;
+          fs.rmSync(f.full, { force: true });
+          report.tasksRemoved++;
+        } catch {}
+      }
+    }
+  } catch {}
+
+  try {
+    if (trashDir && fs.existsSync(trashDir)) {
+      const cutoff = Date.now() - maxTrashAgeDays * 86400 * 1000;
+      for (const name of fs.readdirSync(trashDir)) {
+        const full = path.join(trashDir, name);
+        try {
+          if (fs.statSync(full).mtimeMs < cutoff) {
+            fs.rmSync(full, { recursive: true, force: true });
+            report.trashRemoved++;
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+
+  return report;
+}
+
+

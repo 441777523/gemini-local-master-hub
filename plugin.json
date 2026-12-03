@@ -1,14 +1,14 @@
 {
   "name": "gemini-local-master-hub",
   "displayName": "Gemini Local Master Hub",
-  "version": "1.3.1",
-  "description": "Turn Gemini Web/Desktop into a full local Windows master controller: code outline, batch read & atomic batch edit, surgical editing & search, shared local MEMORY.md bridge, read-only git inspect, detached process management, multi-agent async dispatch with configurable models & task cancellation, cua-driver 0.71.1+ GUI control, zero-dependency WinRT OCR & .NET template matching, and local Gemini Vision inspect over an auto-reconnecting Cloudflare Tunnel.",
+  "version": "1.4.0",
+  "description": "Turn Gemini Web/Desktop into a full local Windows master controller (46 tools): dual-stack browser automation (cua-driver + chrome-devtools-mcp), batch search/read/edit/outline, parallel checks, project bootstrap, UTF-8 PowerShell, safe fs_manage & git_action, project diagnostics, incremental async tasks with stdin & auto orphan cleanup, cua-driver 0.71.1+ GUI control, zero-dependency WinRT OCR, .NET template matching, regional-crop Vision inspect, and automatic GitHub release update notifications over Cloudflare Tunnel.",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/441777523/gemini-local-master-hub",
   "repository": "https://github.com/441777523/gemini-local-master-hub",
   "suggestedPrompts": [
     "Help me install and configure Gemini Local Master Hub on this Windows PC",
-    "Verify my Gemini Local Master Hub public URL, OCR, and desktop control tools",
-    "Set up a permanent Cloudflare Named Tunnel for my Gemini Local Master Hub"
+    "Verify my Gemini Local Master Hub public URL, browser DevTools, OCR, and desktop control tools",
+    "Check if a newer version of Gemini Local Master Hub is available and update it"
   ]
 }

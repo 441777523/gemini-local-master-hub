@@ -7,7 +7,7 @@
 
 [中文文档](./README.md) | **English** | [llms.txt](./llms.txt)
 
-> **Turn Gemini Web, Gemini Desktop, and mobile browsers into a full local Windows master controller via standard Streamable HTTP MCP and Cloudflare Tunnel.**
+> **Turn Gemini Web, Gemini Desktop, and mobile browsers into a full local Windows master controller (46 tools) via standard Streamable HTTP MCP and Cloudflare Tunnel — now with dual-stack browser control, batch search/checks/outline, project bootstrap, UTF-8 PowerShell, and automatic GitHub Release update notifications (`v1.4.0`).**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run PowerShell commands, inspect Git changes, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 

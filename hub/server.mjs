@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { configureCuaBridge, callCuaTool, getCuaStatus, closeCuaBridge } from "./cua-bridge.mjs";
+import { configureDevtoolsBridge, callDevtoolsTool, getDevtoolsStatus, closeDevtoolsBridge } from "./devtools-bridge.mjs";
 import {
   editFileSafe,
   findFilesSafe,
@@ -17,13 +18,23 @@ import {
   batchReadSafe,
   batchEditSafe,
   compactLogSafe,
-  localMemorySafe
+  localMemorySafe,
+  batchOutlineSafe,
+  fsManageSafe,
+  runProjectDiagnostics,
+  batchSearchSafe,
+  runChecksSafe,
+  projectBootstrapSafe,
+  pruneHubStorage
 } from "./local-tools.mjs";
 
+const HUB_VERSION = "1.4.0";
+const GITHUB_REPO = "441777523/gemini-local-master-hub";
 const ROOT_DIR = path.resolve(import.meta.dirname);
 const CONFIG_PATH = path.join(ROOT_DIR, "config.json");
 const TASKS_DIR = path.join(ROOT_DIR, "tasks");
 const TMP_CAPTURES_DIR = path.join(ROOT_DIR, "tmp_captures");
+const TRASH_DIR = path.join(ROOT_DIR, "trash");
 const AUDIT_LOG = path.join(ROOT_DIR, "audit.log");
 const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
@@ -75,6 +86,7 @@ function loadOrCreateConfig() {
 
 const config = loadOrCreateConfig();
 configureCuaBridge(config.cuaDriverPath);
+configureDevtoolsBridge(config.chromeDevtoolsScript);
 const DEFAULT_WORKSPACE = config.defaultWorkspaceDir || (config.allowedRoots?.[0]) || USER_HOME || process.cwd();
 const AGY_BIN = config.agyPath || path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe");
 const GEMINI_CLI_BIN = config.geminiCliPath || "gemini.cmd";
@@ -124,6 +136,94 @@ function loadTask(taskId) {
   return null;
 }
 
+// ---- Automatic GitHub Release Update Checker (non-blocking, every 24h) ----
+let updateState = {
+  current: HUB_VERSION,
+  latest: null,
+  updateAvailable: false,
+  releaseUrl: `https://github.com/${GITHUB_REPO}/releases/latest`,
+  checkedAt: null
+};
+
+function compareSemver(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+async function checkForUpdates() {
+  if (config.disableUpdateCheck) return updateState;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": `gemini-local-master-hub/${HUB_VERSION}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) return updateState;
+    const j = await res.json();
+    const latest = String(j.tag_name || "").replace(/^v/i, "").trim();
+    if (latest) {
+      const avail = compareSemver(latest, HUB_VERSION) > 0;
+      updateState = {
+        current: HUB_VERSION,
+        latest,
+        updateAvailable: avail,
+        releaseUrl: j.html_url || updateState.releaseUrl,
+        checkedAt: new Date().toISOString()
+      };
+      if (avail) {
+        console.log(`\n[update] New version v${latest} available (current v${HUB_VERSION})! Run 'git pull' or download: ${updateState.releaseUrl}\n`);
+      }
+    }
+  } catch {
+    // Silent on offline or rate-limited environments
+  }
+  return updateState;
+}
+
+function isPidAlive(pid) {
+  if (!pid || typeof pid !== "number" || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function reconcileOrphanedTasks() {
+  let fixed = 0;
+  try {
+    for (const f of fs.readdirSync(TASKS_DIR)) {
+      if (!f.endsWith(".json")) continue;
+      const full = path.join(TASKS_DIR, f);
+      try {
+        const t = JSON.parse(fs.readFileSync(full, "utf8"));
+        if (t && t.status === "running" && !taskProcesses.has(t.id) && !isPidAlive(t.pid)) {
+          t.status = "orphaned";
+          t.finishedAt = t.finishedAt || new Date().toISOString();
+          fs.writeFileSync(full, JSON.stringify(t, null, 2), "utf8");
+          fixed++;
+        }
+      } catch {}
+    }
+  } catch {}
+  return fixed;
+}
+
+function sliceIncremental(tail, totalChars, offset) {
+  const str = tail || "";
+  const total = typeof totalChars === "number" ? totalChars : str.length;
+  const tailStart = Math.max(0, total - str.length);
+  const reqOffset = Math.max(0, Number(offset) || 0);
+  if (reqOffset <= 0) return { text: str, nextOffset: total, droppedBeforeTail: false };
+  if (reqOffset >= total) return { text: "", nextOffset: total, droppedBeforeTail: false };
+  if (reqOffset < tailStart) return { text: str, nextOffset: total, droppedBeforeTail: true };
+  return { text: str.slice(reqOffset - tailStart), nextOffset: total, droppedBeforeTail: false };
+}
+
 function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
   const taskId = `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
   const task = {
@@ -136,37 +236,53 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
     finishedAt: null,
     exitCode: null,
     stdoutTail: "",
-    stderrTail: ""
+    stderrTail: "",
+    stdoutTotalChars: 0,
+    stderrTotalChars: 0
   };
   saveTask(task);
 
+  const allowStdin = prefix === "sh";
   const child = spawn(exe, args, {
     cwd,
     shell,
     env: env ? { ...process.env, ...env } : process.env,
     windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: [allowStdin ? "pipe" : "ignore", "pipe", "pipe"]
   });
+  if (child.stdin) {
+    child.stdin.on("error", () => {});
+  }
 
   task.pid = child.pid || null;
   taskProcesses.set(taskId, child);
   saveTask(task);
 
-  const appendTail = (prev, chunk) => {
-    const next = prev + chunk.toString("utf8");
+  const appendTail = (prev, chunkStr) => {
+    const next = prev + chunkStr;
     const cap = config.maxOutputChars || 32000;
     return next.length > cap ? next.slice(-cap) : next;
   };
 
-  child.stdout.on("data", (c) => { task.stdoutTail = appendTail(task.stdoutTail, c); });
-  child.stderr.on("data", (c) => { task.stderrTail = appendTail(task.stderrTail, c); });
+  child.stdout.on("data", (c) => {
+    const s = c.toString("utf8");
+    task.stdoutTotalChars += s.length;
+    task.stdoutTail = appendTail(task.stdoutTail, s);
+  });
+  child.stderr.on("data", (c) => {
+    const s = c.toString("utf8");
+    task.stderrTotalChars += s.length;
+    task.stderrTail = appendTail(task.stderrTail, s);
+  });
   child.on("error", (err) => {
     taskProcesses.delete(taskId);
     if (task.status !== "cancelled") {
       task.status = "failed";
       task.finishedAt = new Date().toISOString();
     }
-    task.stderrTail = appendTail(task.stderrTail, `\nSpawn error: ${err.message}`);
+    const errMsg = `\nSpawn error: ${err.message}`;
+    task.stderrTotalChars += errMsg.length;
+    task.stderrTail = appendTail(task.stderrTail, errMsg);
     saveTask(task);
   });
   child.on("close", (code) => {
@@ -181,6 +297,11 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
 
   return task;
 }
+
+reconcileOrphanedTasks();
+pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR });
+checkForUpdates().catch(() => {});
+setInterval(() => checkForUpdates().catch(() => {}), 24 * 60 * 60 * 1000).unref();
 
 async function captureToTempPng({ pid, window_id }) {
   const file = path.join(TMP_CAPTURES_DIR, `cap_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`);
@@ -224,7 +345,7 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
 function createMcpServer() {
   const server = new McpServer({
     name: "gemini-local-master-hub",
-    version: "1.3.1"
+    version: HUB_VERSION
   });
 
   // 1. Filesystem: list
@@ -307,12 +428,14 @@ function createMcpServer() {
     async ({ command, cwd, asyncMode, timeoutSec }) => {
       const resolvedCwd = resolvePathSafe(cwd);
       audit("run_shell", { cwd: resolvedCwd, asyncMode, command: command.slice(0, 300) });
+      const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false); ";
+      const wrappedCommand = utf8Prefix + command;
 
       if (asyncMode) {
         const task = spawnAsyncJob({
           prefix: "sh",
           exe: "powershell.exe",
-          args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+          args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", wrappedCommand],
           cwd: resolvedCwd,
           label: command.slice(0, 100)
         });
@@ -322,7 +445,7 @@ function createMcpServer() {
       return await new Promise((resolve) => {
         execFile(
           "powershell.exe",
-          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", wrappedCommand],
           { cwd: resolvedCwd, timeout: timeoutSec * 1000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
           (err, stdout, stderr) => {
             const cap = config.maxOutputChars || 32000;
@@ -1250,6 +1373,323 @@ function createMcpServer() {
     }
   );
 
+  // =========================================================================
+  // v1.4.0 Parity & Efficiency Pack (11 new tools + auto update notifications)
+  // =========================================================================
+
+  server.tool(
+    "browser_cua",
+    "Control local browsers via cua-driver (prepare, get_state, navigate, click, type, select, dialog, download).",
+    {
+      action: z.enum(["prepare", "get_state", "navigate", "click", "type", "select", "dialog", "download"]),
+      args: z.record(z.any()).optional().default({})
+    },
+    async ({ action, args }) => {
+      const toolMap = {
+        prepare: "browser_prepare",
+        get_state: "get_browser_state",
+        navigate: "browser_navigate",
+        click: "browser_click",
+        type: "browser_type",
+        select: "browser_select",
+        dialog: "browser_dialog",
+        download: "browser_download"
+      };
+      audit("browser_cua", { action });
+      return await callCuaTool(toolMap[action], args || {}, 60000);
+    }
+  );
+
+  server.tool(
+    "browser_devtools",
+    "Deep Chrome DevTools inspection & automation via chrome-devtools-mcp (DOM snapshots, JS eval, Console logs, Network requests).",
+    {
+      action: z.enum([
+        "list_pages", "new_page", "select_page", "close_page", "navigate_page",
+        "take_snapshot", "take_screenshot", "click", "fill", "fill_form", "type_text",
+        "press_key", "evaluate_script", "list_console_messages", "get_console_message",
+        "list_network_requests", "get_network_request", "wait_for", "handle_dialog",
+        "emulate", "resize_page", "get_css_styles"
+      ]),
+      args: z.record(z.any()).optional().default({})
+    },
+    async ({ action, args }) => {
+      audit("browser_devtools", { action });
+      return await callDevtoolsTool(action, args || {}, 60000);
+    }
+  );
+
+  server.tool(
+    "wait_task",
+    "Wait up to maxWaitSec (default 45s) for an async task to finish. Supports optional sendInput (stdin for shell tasks) and incremental stdoutOffset/stderrOffset.",
+    {
+      taskId: z.string(),
+      maxWaitSec: z.number().int().min(1).max(55).optional().default(45),
+      pollMs: z.number().int().min(200).max(5000).optional().default(1000),
+      raw: z.boolean().optional().default(false),
+      stdoutOffset: z.number().int().min(0).optional().default(0),
+      stderrOffset: z.number().int().min(0).optional().default(0),
+      sendInput: z.string().optional()
+    },
+    async ({ taskId, maxWaitSec, pollMs, raw, stdoutOffset, stderrOffset, sendInput }) => {
+      audit("wait_task", { taskId, maxWaitSec, hasInput: Boolean(sendInput) });
+      const started = Date.now();
+      const deadline = started + maxWaitSec * 1000;
+      let task = loadTask(taskId);
+      if (!task) return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
+      let inputSent = false;
+      if (typeof sendInput === "string" && sendInput.length > 0) {
+        const child = taskProcesses.get(taskId);
+        if (child && child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+          try { child.stdin.write(sendInput); inputSent = true; } catch {}
+        }
+      }
+      while (task && task.status === "running" && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(50, deadline - Date.now()))));
+        task = loadTask(taskId);
+      }
+      const outSlice = sliceIncremental(task.stdoutTail, task.stdoutTotalChars, stdoutOffset);
+      const errSlice = sliceIncremental(task.stderrTail, task.stderrTotalChars, stderrOffset);
+      const outRaw = outSlice.text || (stdoutOffset > 0 ? "" : "(no stdout yet)");
+      const errRaw = errSlice.text || "";
+      const outCompact = raw || stdoutOffset > 0 ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: 6000 });
+      const errCompact = raw || stderrOffset > 0 ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: 3000 });
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            id: task.id,
+            status: task.status,
+            waitedSec: Math.round((Date.now() - started) / 1000),
+            ...(typeof sendInput === "string" ? { inputSent } : {}),
+            exitCode: task.exitCode,
+            nextStdoutOffset: outSlice.nextOffset,
+            nextStderrOffset: errSlice.nextOffset,
+            output: outCompact.text,
+            errors: errCompact.text
+          }, null, 2)
+        }]
+      };
+    }
+  );
+
+  server.tool(
+    "fs_manage",
+    "Safely move, copy, delete (backed up to hub/trash by default), or mkdir files and directories.",
+    {
+      action: z.enum(["move", "copy", "delete", "mkdir"]),
+      sourcePath: z.string(),
+      destPath: z.string().optional(),
+      overwrite: z.boolean().optional().default(false),
+      backupOnDelete: z.boolean().optional().default(true)
+    },
+    async ({ action, sourcePath, destPath, overwrite, backupOnDelete }) => {
+      audit("fs_manage", { action, sourcePath, destPath });
+      try {
+        const res = fsManageSafe({ action, sourcePath, destPath, overwrite, backupOnDelete, trashDir: TRASH_DIR, resolvePathSafe });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[fs_manage error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "git_action",
+    "Run structured Git write operations (add, commit, push, pull, stash, checkout, branch) with strict argument safety.",
+    {
+      repoDir: z.string(),
+      action: z.enum(["add", "commit", "push", "pull", "stash", "checkout", "branch"]),
+      paths: z.array(z.string()).optional(),
+      message: z.string().optional(),
+      remote: z.string().optional().default("origin"),
+      branchName: z.string().optional(),
+      extraArgs: z.array(z.string()).optional().default([])
+    },
+    async ({ repoDir, action, paths, message, remote, branchName, extraArgs }) => {
+      const resolved = resolvePathSafe(repoDir);
+      audit("git_action", { resolved, action, branchName });
+      const SAFE_EXTRA_FLAGS = new Set([
+        "-u", "--set-upstream", "-b", "--force-with-lease", "--no-verify",
+        "--amend", "--allow-empty", "--tags", "--rebase", "--autostash",
+        "-d", "-D", "-a", "pop", "list", "apply", "drop"
+      ]);
+      for (const flag of extraArgs || []) {
+        if (!SAFE_EXTRA_FLAGS.has(flag)) return { content: [{ type: "text", text: `Disallowed git extraArg: ${flag}` }], isError: true };
+      }
+      if (remote && remote.startsWith("-")) return { content: [{ type: "text", text: `Invalid remote: ${remote}` }], isError: true };
+      if (branchName && branchName.startsWith("-")) return { content: [{ type: "text", text: `Invalid branchName: ${branchName}` }], isError: true };
+      const gitArgs = ["-C", resolved];
+      if (action === "add") {
+        if (paths && paths.length) {
+          const normRepo = resolved.toLowerCase();
+          for (const p of paths) {
+            if (p.startsWith("-")) return { content: [{ type: "text", text: `Invalid path: ${p}` }], isError: true };
+            const absP = path.resolve(resolved, p).toLowerCase();
+            if (absP !== normRepo && !absP.startsWith(normRepo + path.sep)) return { content: [{ type: "text", text: `Path escapes repoDir: ${p}` }], isError: true };
+          }
+          gitArgs.push("add", "--", ...paths);
+        } else {
+          gitArgs.push("add", "-A");
+        }
+      } else if (action === "commit") {
+        if (!message) return { content: [{ type: "text", text: "message is required for commit" }], isError: true };
+        gitArgs.push("commit", "-m", message, ...extraArgs);
+      } else if (action === "push") {
+        gitArgs.push("push", ...extraArgs, "--", remote, ...(branchName ? [branchName] : []));
+      } else if (action === "pull") {
+        gitArgs.push("pull", ...extraArgs, "--", remote, ...(branchName ? [branchName] : []));
+      } else if (action === "stash") {
+        gitArgs.push("stash", ...(message ? ["push", "-m", message] : []), ...extraArgs);
+      } else if (action === "checkout") {
+        if (!branchName) return { content: [{ type: "text", text: "branchName is required for checkout" }], isError: true };
+        gitArgs.push("checkout", ...extraArgs, branchName);
+      } else if (action === "branch") {
+        gitArgs.push("branch", ...extraArgs, ...(branchName ? [branchName] : []));
+      }
+      try {
+        const { stdout, stderr } = await execFileAsync("git", gitArgs, { cwd: resolved, timeout: 45000 });
+        return { content: [{ type: "text", text: JSON.stringify({ ok: true, action, stdout: (stdout || "").trim(), stderr: (stderr || "").trim() }, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: JSON.stringify({ ok: false, action, error: err?.message, stderr: (err.stderr || "").trim() }, null, 2) }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "project_diagnostics",
+    "Run static diagnostics (auto-detects tsconfig.json -> tsc --noEmit, eslint, or node --check).",
+    {
+      projectDir: z.string(),
+      kind: z.enum(["auto", "tsc", "eslint", "node_syntax"]).optional().default("auto"),
+      timeoutSec: z.number().int().min(5).max(55).optional().default(45)
+    },
+    async ({ projectDir, kind, timeoutSec }) => {
+      const resolved = resolvePathSafe(projectDir);
+      audit("project_diagnostics", { resolved, kind });
+      try {
+        const res = await runProjectDiagnostics({ projectDir: resolved, kind, timeoutMs: timeoutSec * 1000 });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[project_diagnostics error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "desktop_window_control",
+    "Extended cua-driver desktop/visual control: set_window_frame, launch_app, kill_app, invoke_menu, set_value, parse_visual_regions, start_recording, stop_recording, replay_trajectory.",
+    {
+      action: z.enum([
+        "set_window_frame", "launch_app", "kill_app", "invoke_menu", "set_value",
+        "parse_visual_regions", "start_recording", "stop_recording", "replay_trajectory"
+      ]),
+      args: z.record(z.any()).optional().default({})
+    },
+    async ({ action, args }) => {
+      audit("desktop_window_control", { action });
+      return await callCuaTool(action, args || {}, 60000);
+    }
+  );
+
+  server.tool(
+    "batch_outline",
+    "Extract structural code outlines across up to 40 files in one MCP round-trip.",
+    {
+      filePaths: z.array(z.string()).min(1).max(40),
+      maxItemsPerFile: z.number().int().min(5).max(200).optional().default(60),
+      maxTotalChars: z.number().int().min(1000).max(24000).optional().default(16000)
+    },
+    async ({ filePaths, maxItemsPerFile, maxTotalChars }) => {
+      audit("batch_outline", { count: filePaths.length });
+      try {
+        const res = batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile, maxTotalChars });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[batch_outline error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "batch_search",
+    "Run up to 10 read-only queries (grep, find, git status/diff_stat/log) in a single MCP round-trip.",
+    {
+      queries: z.array(z.object({
+        kind: z.enum(["grep", "find", "git"]),
+        rootDir: z.string(),
+        query: z.string().optional(),
+        pattern: z.string().optional(),
+        fileGlob: z.string().optional(),
+        isRegex: z.boolean().optional(),
+        caseSensitive: z.boolean().optional(),
+        contextLines: z.number().int().min(0).max(5).optional(),
+        filesOnly: z.boolean().optional(),
+        mode: z.enum(["status", "diff_stat", "log"]).optional(),
+        maxResults: z.number().int().min(1).max(100).optional()
+      })).min(1).max(10),
+      maxTotalChars: z.number().int().min(1000).max(24000).optional().default(16000)
+    },
+    async ({ queries, maxTotalChars }) => {
+      audit("batch_search", { count: queries.length });
+      try {
+        const res = await batchSearchSafe(queries, resolvePathSafe, { maxTotalChars });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[batch_search error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "run_checks",
+    "Run up to 6 verification commands concurrently (UTF-8 PowerShell) and return a compact pass/fail summary.",
+    {
+      checks: z.array(z.object({
+        name: z.string().optional(),
+        command: z.string(),
+        cwd: z.string().optional().default(DEFAULT_WORKSPACE),
+        timeoutSec: z.number().int().min(5).max(55).optional()
+      })).min(1).max(6),
+      timeoutSec: z.number().int().min(5).max(55).optional().default(45)
+    },
+    async ({ checks, timeoutSec }) => {
+      audit("run_checks", { count: checks.length });
+      try {
+        const res = await runChecksSafe(checks, resolvePathSafe, { timeoutSec });
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[run_checks error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  server.tool(
+    "project_bootstrap",
+    "One-shot project context snapshot: top-level files, git status/recent commits, package.json scripts, docs excerpts, MEMORY.md hits, and hub update notice.",
+    {
+      projectDir: z.string(),
+      maxChars: z.number().int().min(2000).max(24000).optional().default(14000)
+    },
+    async ({ projectDir, maxChars }) => {
+      const resolved = resolvePathSafe(projectDir);
+      audit("project_bootstrap", { resolved });
+      try {
+        const homeDir = process.env.USERPROFILE || process.env.HOME || "";
+        const defaultMemDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-memory", "memory");
+        const memoryPath = config.memoryFilePath || path.join(defaultMemDir, "MEMORY.md");
+        const sidecarPath = path.join(path.dirname(memoryPath), "MEMORY.gemini.md");
+        const res = await projectBootstrapSafe(resolved, { memoryPath, sidecarPath, maxChars });
+        if (updateState.updateAvailable) {
+          res.updateNotice = `New Gemini Local Master Hub v${updateState.latest} is available (current v${HUB_VERSION}). Update via 'git pull' or ${updateState.releaseUrl}`;
+        }
+        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      } catch (err) {
+        return { content: [{ type: "text", text: `[project_bootstrap error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
   return server;
 }
 
@@ -1270,9 +1710,11 @@ const httpServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: "1.3.1",
+      version: HUB_VERSION,
       allowAllPaths: Boolean(config.allowAllPaths),
-      cuaBridge: getCuaStatus()
+      cuaBridge: getCuaStatus(),
+      devtoolsBridge: getDevtoolsStatus(),
+      update: updateState
     }));
     return;
   }

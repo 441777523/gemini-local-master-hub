@@ -39,10 +39,11 @@
 
 ---
 
-## 更新日志（已同步至 v1.3.1）
+## 更新日志（已同步至 v1.4.0）
 
 | 版本 | 新增 / 优化项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
+| **v1.4.0**（最新） | **46 工具完全体 + 双栈浏览器 + 批量效率包 + 自动更新提醒**：<br>1. 新增 `devtools-bridge.mjs` 与 **`browser_cua`** / **`browser_devtools`**（直连 `cua-driver` 拟人浏览器 + `chrome-devtools-mcp` DOM/JS/Console/Network 调试）；<br>2. 新增 **`batch_search`**、**`run_checks`**、**`project_bootstrap`**、**`batch_outline`**、**`wait_task`**（支持增量偏移与 `sendInput`）、**`fs_manage`**（删除默认进 `trash/` 备份）、**`git_action`**（严格参数白名单）、**`project_diagnostics`**、**`desktop_window_control`**；<br>3. 升级 `run_shell` 强制 UTF-8 彻底根治中文乱码；`vision_inspect` 支持 `crop` 区域裁剪并自动回算全图坐标；启动自动清理孤儿任务与日志裁剪；<br>4. **内置 GitHub Release 自动更新提醒**：启动及每 24h 自动检查最新 Release，有新版本时在终端、`/health` 与 `project_bootstrap` 中自动提示（可配置 `disableUpdateCheck: true` 关闭）。 | 把 Gemini 网页端/桌面端的本机操控、工程排查、浏览器调试与长任务续航全面拉齐至接近本地 IDE Agent 体验，公网隧道往返轮次直接砍半。 |
 | **v1.3.1** | **稳定性安全加固 + 「始终允许」配置引导** | ① 修复 Windows PowerShell 5.1 生成 `config.json` 带 UTF-8 BOM 导致启动失败的问题（无 BOM 写入 + 全链路读配置剥离 BOM）；② `read_conversation_transcript` 与 `cancel_task` 加固（路径白名单校验 + 防重启后误杀复用 PID）；③ HTTP POST 增加 10MB 限制与 `try/catch` 兜底，`run-all.mjs` 退出时 `taskkill /T` 清理进程树防孤儿残留；④ `README` 与 `SKILL.md` 补充 Gemini 关联应用「始终允许」设置步骤及更新后需重设提醒。 |
 | **v1.3.0** | **省上下文 4 件套 + 共享记忆与保错日志** | ① 新增 **`code_outline`**（纯 Node 代码大纲，先看目录再精准读行，省 80%~90% 上下文）；② 新增 **`batch_read`**（最多 10 文件 1 趟读完）与 **`batch_edit`**（多文件多段原子替换，1 处失败全撤回，保留 CRLF/LF 与 BOM）；③ 新增 **`local_memory`**（与本机 Antigravity 共用 `MEMORY.md`，带只读/限行追加保护，满 100 行自动安全写旁路 `MEMORY.gemini.md`）；④ **`get_task_status`** 零 API 消耗纯本地智能裁剪超长日志（保头尾 + 关键报错原文 + 附完整日志路径 + 结案自动附带 `git status`）。 |
 | **v1.2.0** | **Antigravity 模型自由选择 + `cancel_task` + 断网自动重连** | ① `dispatch_antigravity` **不写死任何模型**，支持每次派活通过 `model` 参数自由指定任意模型，也可在 `hub/config.json` 中自定义 `agyStandardModel` / `agyHeavyModel` 分流档位（留空则自动跟随本机 `agy.exe` 默认模型）；② 新增 `cancel_task` 一键中止卡死或跑偏的后台任务进程树；③ `run-all.mjs` 升级为断网/掉线 5 秒自动重连守护（含异常防崩与防重复拉起）。 |
