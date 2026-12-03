@@ -82,7 +82,12 @@ async function ensureConnected() {
       console.error("[devtools-bridge] transport error:", err?.message || err);
     };
 
-    await nextClient.connect(nextTransport);
+    try {
+      await nextClient.connect(nextTransport);
+    } catch (connectErr) {
+      nextTransport.close().catch(() => {});
+      throw connectErr;
+    }
     client = nextClient;
     transport = nextTransport;
     connectedVersion = nextClient.getServerVersion?.()?.version || "unknown";

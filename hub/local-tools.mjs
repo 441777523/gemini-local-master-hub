@@ -280,7 +280,26 @@ export async function detectProxyUrl() {
     ], { timeout: 5000 });
     const val = stdout.trim();
     if (!val) return "";
-    return val.startsWith("http") ? val : `http://${val}`;
+    if (/^(https?|socks[45]h?):\/\//i.test(val)) return val;
+    if (val.includes("=")) {
+      const entries = Object.fromEntries(
+        val
+          .split(";")
+          .map((seg) => seg.trim())
+          .filter(Boolean)
+          .map((seg) => {
+            const idx = seg.indexOf("=");
+            return idx > 0 ? [seg.slice(0, idx).trim().toLowerCase(), seg.slice(idx + 1).trim()] : null;
+          })
+          .filter(Boolean)
+      );
+      if (entries.https) return /^https?:\/\//i.test(entries.https) ? entries.https : `http://${entries.https}`;
+      if (entries.http) return /^https?:\/\//i.test(entries.http) ? entries.http : `http://${entries.http}`;
+      if (entries.socks) return /^socks/i.test(entries.socks) ? entries.socks : `socks5h://${entries.socks}`;
+      const firstVal = Object.values(entries)[0];
+      return firstVal ? `http://${firstVal}` : "";
+    }
+    return `http://${val}`;
   } catch {
     return "";
   }
@@ -288,6 +307,7 @@ export async function detectProxyUrl() {
 
 // Helper: get image dimensions, optionally crop region, and downscale to maxDim via .NET System.Drawing
 async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = null) {
+  fs.mkdirSync(tmpDir, { recursive: true });
   const outPath = path.join(tmpDir, `vis_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.jpg`);
   const hasCrop = Boolean(crop && Number.isFinite(crop.width) && Number.isFinite(crop.height) && crop.width > 0 && crop.height > 0);
   const cx = hasCrop ? Math.max(0, Math.round(Number(crop.x) || 0)) : 0;
@@ -334,7 +354,9 @@ export async function visionInspectGemini({
   model = "gemini-3.5-flash-lite",
   maxDimension = 1280,
   crop = null,
-  apiKey
+  apiKey,
+  fallbackUrl = "",
+  fallbackModels
 }) {
   const key = apiKey || process.env.GEMINI_API_KEY || "";
 
@@ -360,6 +382,7 @@ export async function visionInspectGemini({
       generationConfig: { temperature: 0.1 }
     };
 
+    fs.mkdirSync(tmpDir, { recursive: true });
     bodyFile = path.join(tmpDir, `vis_req_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.json`);
     fs.writeFileSync(bodyFile, JSON.stringify(payload), "utf8");
 
@@ -401,34 +424,55 @@ export async function visionInspectGemini({
       primaryErr = new Error("GEMINI_API_KEY not set");
     }
 
-    // Optional OpenAI-compatible vision fallback (enabled only when VISION_FALLBACK_URL is set)
-    if (!answerText && process.env.VISION_FALLBACK_URL) {
-      const fallbackUrl = process.env.VISION_FALLBACK_URL;
-      const fallbackModels = ["Kimi-K2.5", "DeepSeek-V4-Flash"];
+    // Optional fallback OpenAI-compatible vision endpoint (configured via config.json or VISION_FALLBACK_URL)
+    const resolvedFallbackUrl = (fallbackUrl || process.env.VISION_FALLBACK_URL || "").trim();
+    if (!answerText && resolvedFallbackUrl) {
+      const fbModels = Array.isArray(fallbackModels) && fallbackModels.length
+        ? fallbackModels
+        : (process.env.VISION_FALLBACK_MODELS ? process.env.VISION_FALLBACK_MODELS.split(",").map((s) => s.trim()).filter(Boolean) : ["Kimi-K2.5", "DeepSeek-V4-Flash"]);
       let lastFbErr = null;
-      for (const fbModel of fallbackModels) {
+      const isLocalFb = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(resolvedFallbackUrl);
+      for (const fbModel of fbModels) {
+        let fbBodyFile = null;
         try {
-          const fbRes = await fetch(fallbackUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              model: fbModel,
-              stream: false,
-              max_tokens: 1024,
-              messages: [
-                {
-                  role: "user",
-                  content: [
-                    { type: "text", text: `${systemHint}\n\nUser request: ${prompt}` },
-                    { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } }
-                  ]
-                }
-              ]
-            }),
-            signal: AbortSignal.timeout(35000)
+          const fbPayload = JSON.stringify({
+            model: fbModel,
+            stream: false,
+            max_tokens: 1024,
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: `${systemHint}\n\nUser request: ${prompt}` },
+                  { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } }
+                ]
+              }
+            ]
           });
-          if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
-          const fbJson = await fbRes.json();
+          let fbJson;
+          if (!isLocalFb && proxy) {
+            fbBodyFile = path.join(tmpDir, `vis_fb_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.json`);
+            fs.writeFileSync(fbBodyFile, fbPayload, "utf8");
+            const { stdout: fbStdout } = await execFileAsync("curl.exe", [
+              "-sS",
+              "-X", "POST",
+              "-H", "Content-Type: application/json",
+              "--data-binary", `@${fbBodyFile}`,
+              "--max-time", "35",
+              "--proxy", proxy,
+              resolvedFallbackUrl
+            ], { timeout: 40000 });
+            fbJson = JSON.parse(fbStdout);
+          } else {
+            const fbRes = await fetch(resolvedFallbackUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: fbPayload,
+              signal: AbortSignal.timeout(35000)
+            });
+            if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
+            fbJson = await fbRes.json();
+          }
           const txt = String(fbJson?.choices?.[0]?.message?.content || "").trim();
           if (txt) {
             answerText = txt;
@@ -438,16 +482,19 @@ export async function visionInspectGemini({
           }
         } catch (fbErr) {
           lastFbErr = fbErr;
+        } finally {
+          if (fbBodyFile) {
+            try { fs.unlinkSync(fbBodyFile); } catch {}
+          }
         }
       }
       if (!answerText) {
         throw new Error(`Primary vision failed (${primaryErr?.message || "empty primary response"}); fallback failed (${lastFbErr?.message || "empty"})`);
       }
+    } else if (!answerText) {
+      throw new Error(`Primary vision failed (${primaryErr?.message || "empty primary response"}); no visionFallbackUrl configured.`);
     }
 
-    if (!answerText) {
-      throw new Error(primaryErr?.message || "Vision model returned empty response");
-    }
     return {
       model: usedModel,
       ...(fallbackUsed ? { fallbackUsed: true, primaryError: primaryErr?.message } : {}),
@@ -684,7 +731,11 @@ export function compactLogSafe(rawText, { maxChars = 6000, headLines = 30, tailL
   let text = out.join("\n");
   if (text.length > maxChars) {
     const half = Math.floor(maxChars / 2) - 40;
-    text = text.slice(0, half) + `\n... [trimmed ${text.length - maxChars} chars; set raw=true to inspect full log] ...\n` + text.slice(-half);
+    if (half <= 0) {
+      text = text.slice(0, Math.max(0, maxChars));
+    } else {
+      text = text.slice(0, half) + `\n... [trimmed ${text.length - maxChars} chars; set raw=true to inspect full log] ...\n` + text.slice(-half);
+    }
   }
 
   return {
@@ -745,12 +796,18 @@ export function localMemorySafe({ action = "read", query = "", entry = "", memor
 
     const mainText = readIfExists(memoryPath);
     const mainLineCount = mainText ? mainText.split(/\r?\n/).length : 0;
-    const useSidecar = !memoryPath || (mainLineCount + entryLines.length + 2 > maxMainLines);
+    const useSidecar = Boolean(sidecarPath) && (!memoryPath || (mainLineCount + entryLines.length + 2 > maxMainLines));
     const targetPath = useSidecar ? sidecarPath : memoryPath;
+    if (!targetPath) {
+      throw new Error("Neither memoryPath nor sidecarPath is configured.");
+    }
 
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     if (!fs.existsSync(targetPath)) {
-      fs.writeFileSync(targetPath, `# MEMORY (Gemini Shared Sidecar)\n\n> Overflow / Gemini-authored notes (main MEMORY.md stays within ${maxMainLines} lines).\n`, "utf8");
+      const header = useSidecar
+        ? `# MEMORY (Gemini Shared Sidecar)\n\n> Overflow / Gemini-authored notes (main MEMORY.md stays within ${maxMainLines} lines).\n`
+        : `# MEMORY\n`;
+      fs.writeFileSync(targetPath, header, "utf8");
     }
     fs.appendFileSync(targetPath, formatted, "utf8");
     return {
@@ -817,12 +874,13 @@ export function fsManageSafe({
     if (backupOnDelete && trashDir) {
       const normSrc = path.resolve(src).toLowerCase();
       const normTrash = path.resolve(trashDir).toLowerCase();
-      if (normTrash === normSrc || normTrash.startsWith(normSrc + path.sep)) {
+      const normSrcWithSep = normSrc.endsWith(path.sep) ? normSrc : normSrc + path.sep;
+      if (normTrash === normSrc || normTrash.startsWith(normSrcWithSep)) {
         throw new Error(`Refusing to backup-delete a directory containing trashDir (${trashDir}).`);
       }
       fs.mkdirSync(trashDir, { recursive: true });
       const baseName = path.basename(src);
-      const trashTarget = path.join(trashDir, `${Date.now()}_${baseName}`);
+      const trashTarget = path.join(trashDir, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${baseName}`);
       try {
         fs.renameSync(src, trashTarget);
       } catch (err) {
@@ -849,6 +907,12 @@ export function fsManageSafe({
 
   if (samePathExact) {
     return { ok: true, action, source: src, destination: dst, noop: true };
+  }
+  const normSrcForNest = isWin ? path.resolve(src).toLowerCase() : path.resolve(src);
+  const normDstForNest = isWin ? path.resolve(dst).toLowerCase() : path.resolve(dst);
+  const normSrcPrefix = normSrcForNest.endsWith(path.sep) ? normSrcForNest : normSrcForNest + path.sep;
+  if (normDstForNest.startsWith(normSrcPrefix)) {
+    throw new Error(`Cannot ${action} a directory into its own subdirectory: ${src} -> ${dst}`);
   }
   if (!samePathFolded && fs.existsSync(dst) && !overwrite) {
     throw new Error(`Destination already exists (set overwrite=true to replace): ${dst}`);
@@ -944,10 +1008,16 @@ export async function runProjectDiagnostics({ projectDir, kind = "auto", timeout
     const found = findFilesSafe({ rootDir: projectDir, pattern: "*.*js", maxResults: 120 });
     const jsFiles = found.files.filter((f) => /\.(m?js|cjs)$/i.test(f)).slice(0, 80);
     const errors = [];
+    const deadline = Date.now() + Math.max(5000, timeoutMs);
     for (const rel of jsFiles) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 500) {
+        errors.push({ file: rel, error: `Diagnostics timeout exceeded (${timeoutMs}ms)` });
+        break;
+      }
       const abs = path.join(projectDir, rel);
       try {
-        await execFileAsync(process.execPath, ["--check", abs], { cwd: projectDir, timeout: 10000 });
+        await execFileAsync(process.execPath, ["--check", abs], { cwd: projectDir, timeout: Math.min(10000, remaining) });
       } catch (err) {
         errors.push({ file: rel, error: (err.stderr || err.message || "").trim().slice(0, 400) });
       }
@@ -1033,7 +1103,7 @@ export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45 }
   const settled = await Promise.all(
     checks.map(async (chk, idx) => {
       const name = chk.name || `check_${idx + 1}`;
-      const cwd = resolvePathSafe(chk.cwd || process.cwd());
+      const cwd = resolvePathSafe(chk.cwd || "E:\\");
       const t0 = Date.now();
       try {
         const { stdout, stderr } = await execFileAsync(
@@ -1146,7 +1216,15 @@ export function pruneHubStorage({ auditLog, tasksDir, trashDir, maxAuditBytes = 
     if (tasksDir && fs.existsSync(tasksDir)) {
       const files = fs.readdirSync(tasksDir)
         .filter((f) => f.endsWith(".json"))
-        .map((f) => ({ name: f, full: path.join(tasksDir, f), mtime: fs.statSync(path.join(tasksDir, f)).mtimeMs }))
+        .map((f) => {
+          const full = path.join(tasksDir, f);
+          try {
+            return { name: f, full, mtime: fs.statSync(full).mtimeMs };
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean)
         .sort((a, b) => b.mtime - a.mtime);
       for (const f of files.slice(maxTasks)) {
         try {

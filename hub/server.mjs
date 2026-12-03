@@ -1379,10 +1379,10 @@ function createMcpServer() {
 
   server.tool(
     "browser_cua",
-    "Control local browsers via cua-driver (prepare, get_state, navigate, click, type, select, dialog, download).",
+    "Control local browsers via cua-driver (prepare, get_state, navigate, click, type, select, dialog, download). Call desktop_list_windows first to get pid and window_id, then call action='prepare' with {pid, window_id, strategy:{kind:'existing_profile'}} before action='get_state'. For get_state, pass either {pid, window_id, include_screenshot:false} (attached mode) or {target_id, tab_id, include_screenshot:false} (snapshot mode).",
     {
-      action: z.enum(["prepare", "get_state", "navigate", "click", "type", "select", "dialog", "download"]),
-      args: z.record(z.any()).optional().default({})
+      action: z.enum(["prepare", "get_state", "navigate", "click", "type", "select", "dialog", "download"]).describe("cua-driver browser action"),
+      args: z.record(z.any()).optional().default({}).describe("Action arguments passed directly to cua-driver. Required: {pid, window_id, strategy:{kind:'existing_profile'}} for prepare; either {pid, window_id, include_screenshot:false} or {target_id, tab_id, include_screenshot:false} for get_state; {target_id, tab_id, url} for navigate.")
     },
     async ({ action, args }) => {
       const toolMap = {
@@ -1693,11 +1693,65 @@ function createMcpServer() {
   return server;
 }
 
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length) {
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const AUTH_FAIL_WINDOW_MS = 60_000;
+const AUTH_FAIL_MAX = 30;
+const AUTH_FAIL_MAX_KEYS = 500;
+const authFailMap = new Map();
+
+function getClientIp(req) {
+  const cfIp = req.headers["cf-connecting-ip"];
+  if (typeof cfIp === "string" && cfIp.trim()) return cfIp.trim();
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) return xff.split(",")[0].trim();
+  return req.socket?.remoteAddress || "unknown";
+}
+
+function isAuthRateLimited(ip) {
+  const rec = authFailMap.get(ip);
+  if (!rec) return false;
+  if (Date.now() - rec.windowStart > AUTH_FAIL_WINDOW_MS) {
+    authFailMap.delete(ip);
+    return false;
+  }
+  return rec.count > AUTH_FAIL_MAX;
+}
+
+function recordAuthFailure(ip) {
+  const now = Date.now();
+  if (authFailMap.size >= AUTH_FAIL_MAX_KEYS && !authFailMap.has(ip)) {
+    for (const [k, rec] of authFailMap) {
+      if (now - rec.windowStart > AUTH_FAIL_WINDOW_MS) authFailMap.delete(k);
+    }
+    if (authFailMap.size >= AUTH_FAIL_MAX_KEYS) {
+      const oldestKey = authFailMap.keys().next().value;
+      if (oldestKey !== undefined) authFailMap.delete(oldestKey);
+    }
+  }
+  let rec = authFailMap.get(ip);
+  if (!rec || now - rec.windowStart > AUTH_FAIL_WINDOW_MS) {
+    rec = { count: 1, windowStart: now };
+  } else {
+    rec.count += 1;
+  }
+  authFailMap.set(ip, rec);
+  return rec.count > AUTH_FAIL_MAX;
+}
+
 function isAuthorized(req, pathname) {
-  if (pathname !== config.secretPath) return false;
+  if (!timingSafeEqualStr(pathname, config.secretPath)) return false;
   if (config.requireBearerHeader) {
     const auth = req.headers["authorization"] || "";
-    if (auth !== `Bearer ${config.bearerToken}`) return false;
+    if (!timingSafeEqualStr(auth, `Bearer ${config.bearerToken}`)) return false;
   }
   return true;
 }
@@ -1710,18 +1764,25 @@ const httpServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: HUB_VERSION,
-      allowAllPaths: Boolean(config.allowAllPaths),
-      cuaBridge: getCuaStatus(),
-      devtoolsBridge: getDevtoolsStatus(),
-      update: updateState
+      version: HUB_VERSION
     }));
     return;
   }
 
+  const clientIp = getClientIp(req);
+  if (isAuthRateLimited(clientIp)) {
+    res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "60" });
+    res.end(JSON.stringify({ error: "Too Many Requests" }));
+    return;
+  }
+
   if (!isAuthorized(req, url.pathname)) {
-    res.writeHead(403, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Forbidden" }));
+    const limited = recordAuthFailure(clientIp);
+    res.writeHead(
+      limited ? 429 : 403,
+      limited ? { "Content-Type": "application/json", "Retry-After": "60" } : { "Content-Type": "application/json" }
+    );
+    res.end(JSON.stringify({ error: limited ? "Too Many Requests" : "Forbidden" }));
     return;
   }
 
@@ -1779,14 +1840,43 @@ const httpServer = http.createServer(async (req, res) => {
   res.end(JSON.stringify({ error: "Method Not Allowed (stateless Streamable HTTP MCP)" }));
 });
 
+function maskSecretPath(p) {
+  if (!p || p.length <= 10) return "/***";
+  return `${p.slice(0, 9)}****`;
+}
+
+httpServer.on("error", (err) => {
+  console.error(`[gemini-local-master-hub] HTTP server error (${err?.code || "UNKNOWN"}): ${err?.message || err}`);
+  try { audit("http_server_error", { code: err?.code, message: err?.message }); } catch {}
+  process.exit(1);
+});
+
+let fatalExiting = false;
+process.on("uncaughtException", (err) => {
+  console.error("[gemini-local-master-hub] Uncaught exception:", err?.stack || err);
+  try { audit("uncaught_exception", err?.message || String(err)); } catch {}
+  if (fatalExiting) return;
+  fatalExiting = true;
+  try { closeCuaBridge(); } catch {}
+  try { closeDevtoolsBridge(); } catch {}
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? (reason.stack || reason.message) : String(reason);
+  console.error("[gemini-local-master-hub] Unhandled rejection:", msg);
+  try { audit("unhandled_rejection", msg.slice(0, 500)); } catch {}
+});
+
 httpServer.listen(config.port || 28790, config.host || "127.0.0.1", () => {
-  console.log(`[gemini-local-master-hub] Listening on http://${config.host || "127.0.0.1"}:${config.port || 28790}${config.secretPath}`);
+  console.log(`[gemini-local-master-hub] Listening on http://${config.host || "127.0.0.1"}:${config.port || 28790}${maskSecretPath(config.secretPath)}`);
   console.log(`[gemini-local-master-hub] Health check: http://${config.host || "127.0.0.1"}:${config.port || 28790}/health`);
 });
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     closeCuaBridge();
+    closeDevtoolsBridge();
     process.exit(0);
   });
 }

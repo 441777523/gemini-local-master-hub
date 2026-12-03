@@ -6,7 +6,9 @@ const ROOT = import.meta.dirname;
 const CONFIG_FILE = path.join(ROOT, "config.json");
 const TUNNEL_CFG = path.join(ROOT, "tunnel-config.yml");
 const URL_FILE = path.join(ROOT, "current-public-url.txt");
-const RESTART_DELAY_MS = 5000;
+const BASE_RESTART_DELAY_MS = 5000;
+const MAX_RESTART_DELAY_MS = 60000;
+const STABLE_RESET_MS = 60000;
 
 if (!fs.existsSync(CONFIG_FILE)) {
   console.error(`[hub-daemon] Missing ${CONFIG_FILE}. Run scripts/setup.ps1 first.`);
@@ -24,23 +26,39 @@ let mcpChild = null;
 let cfChild = null;
 let mcpTimer = null;
 let cfTimer = null;
+let mcpBackoffMs = BASE_RESTART_DELAY_MS;
+let cfBackoffMs = BASE_RESTART_DELAY_MS;
+let mcpStableTimer = null;
+let cfStableTimer = null;
 
 function scheduleMcpRestart(reason) {
   if (shuttingDown || mcpTimer) return;
-  console.error(`[hub-daemon] MCP server stopped (${reason}). Restarting in ${RESTART_DELAY_MS / 1000}s...`);
+  if (mcpStableTimer) {
+    clearTimeout(mcpStableTimer);
+    mcpStableTimer = null;
+  }
+  const delay = mcpBackoffMs;
+  mcpBackoffMs = Math.min(MAX_RESTART_DELAY_MS, mcpBackoffMs * 2);
+  console.error(`[hub-daemon] MCP server stopped (${reason}). Restarting in ${delay / 1000}s...`);
   mcpTimer = setTimeout(() => {
     mcpTimer = null;
     startMcpServer();
-  }, RESTART_DELAY_MS);
+  }, delay);
 }
 
 function scheduleTunnelRestart(reason) {
   if (shuttingDown || cfTimer) return;
-  console.error(`[hub-daemon] cloudflared stopped (${reason}). Reconnecting in ${RESTART_DELAY_MS / 1000}s...`);
+  if (cfStableTimer) {
+    clearTimeout(cfStableTimer);
+    cfStableTimer = null;
+  }
+  const delay = cfBackoffMs;
+  cfBackoffMs = Math.min(MAX_RESTART_DELAY_MS, cfBackoffMs * 2);
+  console.error(`[hub-daemon] cloudflared stopped (${reason}). Reconnecting in ${delay / 1000}s...`);
   cfTimer = setTimeout(() => {
     cfTimer = null;
     startTunnel();
-  }, RESTART_DELAY_MS);
+  }, delay);
 }
 
 function startMcpServer() {
@@ -51,6 +69,11 @@ function startMcpServer() {
     stdio: "inherit"
   });
   mcpChild = child;
+  if (mcpStableTimer) clearTimeout(mcpStableTimer);
+  mcpStableTimer = setTimeout(() => {
+    mcpStableTimer = null;
+    mcpBackoffMs = BASE_RESTART_DELAY_MS;
+  }, STABLE_RESET_MS);
   child.on("error", (err) => {
     if (mcpChild === child) mcpChild = null;
     scheduleMcpRestart(`error=${err.message}`);
@@ -103,6 +126,11 @@ function startTunnel() {
   }
 
   cfChild = child;
+  if (cfStableTimer) clearTimeout(cfStableTimer);
+  cfStableTimer = setTimeout(() => {
+    cfStableTimer = null;
+    cfBackoffMs = BASE_RESTART_DELAY_MS;
+  }, STABLE_RESET_MS);
   child.on("error", (err) => {
     if (cfChild === child) cfChild = null;
     scheduleTunnelRestart(`error=${err.message}`);
@@ -128,6 +156,8 @@ function shutdown(sig) {
   console.log(`[hub-daemon] Received ${sig}, shutting down...`);
   if (mcpTimer) clearTimeout(mcpTimer);
   if (cfTimer) clearTimeout(cfTimer);
+  if (mcpStableTimer) clearTimeout(mcpStableTimer);
+  if (cfStableTimer) clearTimeout(cfStableTimer);
   killTree(cfChild);
   killTree(mcpChild);
   process.exit(0);
