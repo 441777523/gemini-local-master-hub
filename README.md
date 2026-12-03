@@ -7,11 +7,13 @@
 
 **中文** | [English](./README_EN.md) | [llms.txt](./llms.txt)
 
-> **让 Gemini 真正「长出手、长出眼、能指挥整台 Windows 电脑」的本地 MCP 总控中枢。**
+> **把 Gemini 网页版 / 桌面端直接变成「本机 Antigravity（反重力）级全能开发代理 + Windows 电脑中控大脑」——46 个本地工具，既能自己亲手写代码、控浏览器、控桌面，也能当中控指挥本机其他 AI 代理协同干活。**
 
-平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到你硬盘里的代码、跑不了 PowerShell 命令、操作不了桌面软件，也没法和本机其他 AI 编程工具协同干活。
+平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到你硬盘里的代码、跑不了 PowerShell、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
 
-**Gemini Local Master Hub** 通过一条**永久固定的公网 HTTPS 隧道（Cloudflare Named Tunnel）**，把你本机的文件、命令行、桌面键鼠驱动、本地视觉识别以及本机 CLI 智能体统一封装为标准 MCP 服务，直接接入 Gemini 的 `Custom apps`。
+**Gemini Local Master Hub（v1.4.0）** 通过一条**永久固定的公网 HTTPS 隧道（Cloudflare Named Tunnel）**，把全套本机开发工具链、双栈浏览器、Windows 桌面键鼠驱动、本地视觉识别、共享记忆库以及本机 CLI 智能体统一封装为标准 MCP 服务（共 **46 个工具**），直接接入 Gemini 的 `Custom apps`：
+- **单兵作战 = 本机反重力**：直接拥有与 Antigravity 对齐的本地编程、批量检索、并发测试、双栈浏览器调试、桌面自动化与视觉定位能力；
+- **多端协同 = 中控大脑**：遇到超大型多文件工程或长耗时任务，一键异步派活给本机 `Antigravity (agy)` 或 `Gemini CLI` 在后台跑，自己实时盯进度、读增量日志、共享 `MEMORY.md` 记忆并做验收。
 
 ### 支持哪些客户端？
 - **Gemini 网页版（Web）**：✅ 完整支持（`gemini.google.com`）
@@ -22,20 +24,38 @@
 
 ---
 
-### 装完之后，你可以直接让 Gemini 帮你做什么？
-- **像本地 IDE 一样读写改代码**：浏览目录、按行读文件、**精准局部替换代码（自动保留 CRLF/LF 与 UTF-8 BOM）**、自动跳过缓存目录极速搜文件/搜代码、只读检查 `git status/diff/log`。
-- **把 Gemini 变成「总指挥」，异步派活给本机智能体（方案 B）**：遇到大型功能开发或复杂多步流程，一键派单给本机 `Antigravity (agy)`（**不写死任何模型**，支持每次派活自由指定任意模型，或在 `config.json` 中自定义 `standard` / `heavy` 分流档位，留空则自动跟随本机默认模型）或官方 `Gemini CLI` 在后台跑，随时查进度、取消任务、翻历史对话续跑。
-- **直接操控任意 Windows 桌面软件与窗口（方案 A）**：内置常驻 `cua-driver 0.71.1+` 桥接，支持枚举窗口、读取 UIA 控件树、后台静默点击、鼠标拖拽、键盘输入、组合键、滚轮、剪贴板，以及把多步动作打包一次执行的 `desktop_run_steps`。
-- **三套本地视觉定位，专治纯 Canvas / 游戏界面与「客户端不显示图片」**：
-  - **离线文字定位（`desktop_ocr_find`）**：调用 Windows 原生 WinRT OCR，零依赖毫秒级找普通文字并点击；
-  - **离线模板找图（`desktop_find_image`）**：用 Windows 原生 `.NET` C# 实现，无需 Python/OpenCV，精准找固定图标与红点；
-  - **本地视觉大模型识图（`vision_inspect`）**：绕过部分 MCP 客户端剥离图片块的限制，本地调用 Gemini Flash 识别花体字/复杂画面，自动把 `0~1000` 归一化坐标换算为真实窗口像素坐标并支持一键点击。
-- **后台服务与工程构建一把抓**：支持查端口占用、WMI 脱离拉起常驻本地服务，并可按需开启 Cocos 等命令行一键异步构建。
+### 装完之后，Gemini 直接拥有哪些核心能力？（46 工具全景）
+
+1. **反重力级本地编程与批量工程工具**
+   - **一键上手项目（`project_bootstrap`）**：1 次调用拿齐顶层目录、Git 状态与近期提交、`package.json` 脚本、`AGENTS.md`/`README.md` 摘要以及关联 `MEMORY.md` 记忆；
+   - **批量省流组合拳**：`batch_search`（1 次打包最多 10 条 `grep`/`find`/`git` 查询，支持上下文行与纯文件模式）、`batch_read`（批量读区间）、`batch_outline`（1 次扫最多 40 个文件大纲）、`batch_edit`（多文件原子替换，保 CRLF/LF 与 UTF-8 BOM，**改完自动执行 `verify` 校验**）；
+   - **工程体检与并发校验**：`project_diagnostics`（自动跑 `tsc --noEmit` / `eslint` / `node --check`）与 `run_checks`（并发跑多条校验命令并输出紧凑摘要）；
+   - **安全文件与 Git 读写**：`fs_manage`（安全移动/复制/创建/删除，**删除默认备份至 `trash/`**）、`git_inspect`（只读）与 `git_action`（严格参数白名单的安全 `add/commit/push/pull/stash/checkout/branch`）。
+2. **中控大脑：异步派活、多智能体协同与共享记忆**
+   - **异步派活**：把大型重构、复杂 Bug 修复或长耗时脚本一键派给本机 **`Antigravity (agy)`**（不写死任何模型，支持自由指定或 `standard`/`heavy` 分流）或官方 **`Gemini CLI`** 后台执行；
+   - **任务全生命周期管控**：`wait_task`（最长 55 秒阻塞等待，**支持增量 `offset` 读日志不重复吃上下文**，支持向运行中的 shell 任务发 `sendInput`）、`get_task_status`、`list_tasks`、`cancel_task`，Hub 重启自动校准孤儿任务；
+   - **跨端共享记忆与对话考古**：直连本机 `MEMORY.md`（`local_memory`，自动防超行溢出到 `MEMORY.gemini.md`），并可随时查阅本机 Antigravity 历史会话（`list_antigravity_conversations` / `read_conversation_transcript`）。
+3. **双栈浏览器深度接管（拟人操作 + DevTools 调试）**
+   - **`browser_cua`（桥接 `cua-driver 0.71.1+`）**：拟人打开/导航/点击/输入/下拉选择/弹窗处理/下载，适配真实日常浏览操作；
+   - **`browser_devtools`（桥接 `chrome-devtools-mcp`）**：深度接管 Chrome DevTools——支持 `take_snapshot`（DOM 快照）、`evaluate_script`（执行 JS）、`list_console_messages`（抓控制台报错）、`list_network_requests`（抓网络请求与响应）、填表、截图与设备/网络模拟。
+4. **Windows 全桌面软件与窗口操控**
+   - 常驻桥接 `cua-driver 0.71.1+`，支持枚举窗口、读取 UIA 控件树、后台静默点击/拖拽/输入/组合键/滚轮/剪贴板与多步连招（`desktop_run_steps`）；
+   - **`desktop_window_control`**：支持精确调整窗口位置尺寸（`set_window_frame`）、启停应用（`launch_app`/`kill_app`）、点原生菜单栏（`invoke_menu`）、直接写入控件值（`set_value`）、视觉区域解析（`parse_visual_regions`）以及操作录制回放。
+5. **三套本地视觉定位 + 区域裁剪（专治纯 Canvas / 游戏界面）**
+   - **离线文字定位（`desktop_ocr_find`）**：调用 Windows 原生 WinRT OCR，零依赖毫秒级找文字并点击；
+   - **离线模板找图（`desktop_find_image`）**：纯 `.NET` C# 实现，无需 Python/OpenCV，精准定位图标与红点；
+   - **本地视觉识图（`vision_inspect`）**：绕过客户端剥离图片块的限制，**支持 `crop` 局部裁剪精细识别**，自动把 `0~1000` 坐标回算为全图真实像素并一键点击（支持可选配置 `VISION_FALLBACK_URL` 备用通道）。
+6. **零乱码 UTF-8 PowerShell & 常驻后台服务**
+   - `run_shell` 同步/异步模式自动强制 UTF-8 编码，彻底告别 Windows PowerShell 中文乱码；
+   - `manage_process` 查端口占用并用 WMI 脱离拉起常驻本地服务；支持按需开启 Cocos Creator 等引擎构建扩展。
+7. **自动更新提醒 & 长期常驻自维护**
+   - 内置 **GitHub Release 自动检测**（启动及每 24 小时静默检查），有新版本时在终端、`/health` 与 `project_bootstrap` 中主动提醒用户升级（可配 `disableUpdateCheck: true` 关闭）；
+   - 启动自动执行 `pruneHubStorage`，按上限裁剪 `audit.log`、历史 `tasks/` 与 14 天前 `trash/` 备份。
 
 ### 为什么选它？
 - **一库两用**：既是标准 **Antigravity 插件**（装完让智能体照内置 `SKILL.md` 全自动部署），也能独立 `git clone` 3 分钟跑起；
 - **零重型环境依赖**：无需装 Python / OpenCV / ripgrep，纯 Node.js + Windows 原生能力即可全功能运行；
-- **安全合规**：零 OAuth 凭证窃取、零逆向反代，全部走官方 MCP 与未修改官方 CLI，默认锁定目录白名单 + 高熵随机密钥路径。
+- **安全合规**：零 OAuth 凭证窃取、零逆向反代，全部走官方 MCP 与未修改官方 CLI，默认锁定目录白名单 + 高熵随机密钥路径 + Git 参数白名单 + 删除进回收站备份。
 
 ---
 
