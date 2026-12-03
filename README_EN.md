@@ -1,5 +1,10 @@
 # Gemini Local Master Hub
 
+[![GitHub Stars](https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github)](https://github.com/441777523/gemini-local-master-hub/stargazers)
+[![GitHub Downloads](https://img.shields.io/github/downloads/441777523/gemini-local-master-hub/total?style=flat-square&label=Downloads&color=blue)](https://github.com/441777523/gemini-local-master-hub/releases)
+[![Views](https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square)](https://github.com/441777523/gemini-local-master-hub)
+[![Release](https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square)](https://github.com/441777523/gemini-local-master-hub/releases)
+
 [中文文档](./README.md) | **English** | [llms.txt](./llms.txt)
 
 > **Turn Gemini Web, Gemini Desktop, and mobile browsers into a full local Windows master controller via standard Streamable HTTP MCP and Cloudflare Tunnel.**
