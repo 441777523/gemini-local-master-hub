@@ -1,25 +1,57 @@
+#!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const ROOT = import.meta.dirname;
-const CONFIG_FILE = path.join(ROOT, "config.json");
-const TUNNEL_CFG = path.join(ROOT, "tunnel-config.yml");
-const URL_FILE = path.join(ROOT, "current-public-url.txt");
+const ROOT = path.resolve(import.meta.dirname);
+const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
+const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
+const IS_NPM_PKG = ROOT.split(path.sep).includes("node_modules");
+const DATA_DIR = path.resolve(
+  process.env.GEMINI_HUB_DATA_DIR ||
+  (IS_NPM_PKG && USER_HOME ? path.join(USER_HOME, ".gemini-local-master-hub") : ROOT)
+);
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const CONFIG_FILE = path.join(DATA_DIR, "config.json");
+const TUNNEL_CFG = path.join(DATA_DIR, "tunnel-config.yml");
+const URL_FILE = path.join(DATA_DIR, "current-public-url.txt");
 const BASE_RESTART_DELAY_MS = 5000;
 const MAX_RESTART_DELAY_MS = 60000;
 const STABLE_RESET_MS = 60000;
 
 if (!fs.existsSync(CONFIG_FILE)) {
-  console.error(`[hub-daemon] Missing ${CONFIG_FILE}. Run scripts/setup.ps1 first.`);
-  process.exit(1);
+  const defaultCfg = {
+    host: "127.0.0.1",
+    port: 28790,
+    secretPath: `/mcp-${crypto.randomBytes(16).toString("hex")}`,
+    bearerToken: crypto.randomBytes(24).toString("hex"),
+    requireBearerHeader: false,
+    allowAllPaths: false,
+    allowedRoots: [USER_HOME || process.cwd()],
+    defaultWorkspaceDir: USER_HOME || process.cwd(),
+    publicDomain: "",
+    tunnelName: "gemini-hub",
+    agyPath: path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe"),
+    agyStandardModel: "",
+    agyHeavyModel: "",
+    geminiCliPath: "gemini.cmd",
+    cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
+    cocosCreatorPath: "",
+    maxOutputChars: 32000
+  };
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaultCfg, null, 2), "utf8");
+  console.log(`[hub-daemon] Created default config at ${CONFIG_FILE}`);
 }
 
 const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, ""));
 const port = cfg.port || 28790;
-const cfBin = fs.existsSync(path.join(ROOT, "bin", "cloudflared.exe"))
-  ? path.join(ROOT, "bin", "cloudflared.exe")
-  : "cloudflared";
+const cfCandidates = [
+  path.join(DATA_DIR, "bin", "cloudflared.exe"),
+  path.join(ROOT, "bin", "cloudflared.exe")
+];
+const cfBin = cfCandidates.find((p) => fs.existsSync(p)) || "cloudflared";
 
 let shuttingDown = false;
 let mcpChild = null;

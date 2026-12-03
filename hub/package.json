@@ -4,6 +4,47 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Local Streamable HTTP MCP hub for Gemini Web/Desktop (46 tools): dual-stack browser control, batch search/edit/outline, UTF-8 PowerShell, git & fs ops, cua-driver 0.71.1+ GUI control, WinRT OCR, Vision inspect, and auto update checks.",
+  "bin": {
+    "gemini-local-master-hub": "./run-all.mjs",
+    "gemini-local-master-hub-server": "./server.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "run-all.mjs",
+    "local-tools.mjs",
+    "cua-bridge.mjs",
+    "devtools-bridge.mjs",
+    "winrt-ocr.ps1",
+    "template-match.ps1",
+    "config.example.json",
+    "tunnel-config.example.yml"
+  ],
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "gemini",
+    "gemini-desktop",
+    "antigravity",
+    "windows",
+    "cua",
+    "cloudflare-tunnel"
+  ],
+  "homepage": "https://github.com/441777523/gemini-local-master-hub",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/441777523/gemini-local-master-hub.git",
+    "directory": "hub"
+  },
+  "bugs": {
+    "url": "https://github.com/441777523/gemini-local-master-hub/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "os": [
+    "win32"
+  ],
   "scripts": {
     "start": "node server.mjs",
     "daemon": "node run-all.mjs"

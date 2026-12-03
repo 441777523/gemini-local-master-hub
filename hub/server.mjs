@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -31,15 +32,21 @@ import {
 const HUB_VERSION = "1.4.0";
 const GITHUB_REPO = "441777523/gemini-local-master-hub";
 const ROOT_DIR = path.resolve(import.meta.dirname);
-const CONFIG_PATH = path.join(ROOT_DIR, "config.json");
-const TASKS_DIR = path.join(ROOT_DIR, "tasks");
-const TMP_CAPTURES_DIR = path.join(ROOT_DIR, "tmp_captures");
-const TRASH_DIR = path.join(ROOT_DIR, "trash");
-const AUDIT_LOG = path.join(ROOT_DIR, "audit.log");
 const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
+const IS_NPM_PKG = ROOT_DIR.split(path.sep).includes("node_modules");
+const DATA_DIR = path.resolve(
+  process.env.GEMINI_HUB_DATA_DIR ||
+  (IS_NPM_PKG && USER_HOME ? path.join(USER_HOME, ".gemini-local-master-hub") : ROOT_DIR)
+);
+const CONFIG_PATH = path.join(DATA_DIR, "config.json");
+const TASKS_DIR = path.join(DATA_DIR, "tasks");
+const TMP_CAPTURES_DIR = path.join(DATA_DIR, "tmp_captures");
+const TRASH_DIR = path.join(DATA_DIR, "trash");
+const AUDIT_LOG = path.join(DATA_DIR, "audit.log");
 const BRAIN_DIR = path.join(USER_HOME, ".gemini", "antigravity", "brain");
 
+fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(TASKS_DIR, { recursive: true });
 fs.mkdirSync(TMP_CAPTURES_DIR, { recursive: true });
 
