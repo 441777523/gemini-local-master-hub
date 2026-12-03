@@ -74,4 +74,4 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 ## Compliance & License
 Strictly adheres to official Google / Antigravity Terms of Service: zero OAuth token extraction, zero client modification, zero raw model proxying — built exclusively on official MCP Custom Apps and unmodified official CLIs for personal single-machine use.
 
-Licensed under [MIT](./LICENSE).
+Licensed under [GNU AGPL-3.0](./LICENSE). Free for personal and open-source use; any modified distribution or network/commercial service built on this software must disclose its source code under AGPL-3.0. For closed-source commercial licensing, please contact the author.

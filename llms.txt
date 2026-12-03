@@ -1,10 +1,10 @@
 # Gemini Local Master Hub
 
-> An open-source (MIT) Windows local Streamable HTTP MCP (Model Context Protocol) server and Antigravity plugin (46 tools) that turns Gemini Web, Gemini Desktop, and mobile browsers into a local Antigravity-grade coding agent and Windows master controller over an auto-reconnecting Cloudflare Tunnel.
+> An open-source (AGPL-3.0) Windows local Streamable HTTP MCP (Model Context Protocol) server and Antigravity plugin (46 tools) that turns Gemini Web, Gemini Desktop, and mobile browsers into a local Antigravity-grade coding agent and Windows master controller over an auto-reconnecting Cloudflare Tunnel.
 
 ## Repository & Links
 - GitHub: https://github.com/441777523/gemini-local-master-hub
-- License: MIT
+- License: AGPL-3.0-only
 - Version: 1.4.0
 - Platform: Windows 10 / Windows 11 (Node.js 20+, zero Python/OpenCV/ripgrep dependencies)
 

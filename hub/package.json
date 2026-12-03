@@ -1,6 +1,7 @@
 {
   "name": "gemini-local-master-hub",
   "version": "1.4.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Local Streamable HTTP MCP hub for Gemini Web/Desktop (46 tools): dual-stack browser control, batch search/edit/outline, UTF-8 PowerShell, git & fs ops, cua-driver 0.71.1+ GUI control, WinRT OCR, Vision inspect, and auto update checks.",
   "scripts": {
