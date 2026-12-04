@@ -22,17 +22,36 @@ function Await-WinRT($WinRtTask, $ResultType) {
 }
 
 $fullPath = [System.IO.Path]::GetFullPath($ImagePath)
-$file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($fullPath)) ([Windows.Storage.StorageFile])
-$stream = Await-WinRT ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-$decoder = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bitmap = Await-WinRT ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$stream = $null
+$bitmap = $null
+$imgWidth = 0
+$imgHeight = 0
+$ocrResult = $null
 
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if (-not $engine) {
-  $lang = [Windows.Globalization.Language]::new("en-US")
-  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+try {
+  $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($fullPath)) ([Windows.Storage.StorageFile])
+  $stream = Await-WinRT ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  $decoder = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $imgWidth = $decoder.PixelWidth
+  $imgHeight = $decoder.PixelHeight
+  $bitmap = Await-WinRT ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  if (-not $engine) {
+    foreach ($tag in @("zh-Hans-CN", "en-US")) {
+      $lang = [Windows.Globalization.Language]::new($tag)
+      $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+      if ($engine) { break }
+    }
+  }
+  if (-not $engine) {
+    throw "No Windows WinRT OCR language pack available on this machine."
+  }
+  $ocrResult = Await-WinRT ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+} finally {
+  if ($bitmap) { try { $bitmap.Dispose() } catch {} }
+  if ($stream) { try { $stream.Dispose() } catch {} }
 }
-$ocrResult = Await-WinRT ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 
 $linesOut = @()
 $matchesOut = @()
@@ -60,6 +79,7 @@ foreach ($line in $ocrResult.Lines) {
   $yVal = [Math]::Round($minY)
   $cx = [Math]::Round($minX + ($maxX - $minX) / 2.0)
   $cy = [Math]::Round($minY + ($maxY - $minY) / 2.0)
+  # Remove artificial CJK spaces inserted by WinRT OCR for clean matching
   $compactText = ($line.Text -replace '(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '')
   $item = [ordered]@{
     text = $compactText
@@ -87,15 +107,18 @@ foreach ($line in $ocrResult.Lines) {
   }
 }
 
-$stream.Dispose()
-$bitmap.Dispose()
+$maxLines = if ($terms.Count -gt 0 -and $matchesOut.Count -gt 0) { 40 } else { 80 }
+$selectedLines = @()
+for ($i = 0; $i -lt $linesOut.Count -and $i -lt $maxLines; $i++) {
+  $selectedLines += $linesOut[$i]
+}
 
 $payload = [ordered]@{
-  width = $decoder.PixelWidth
-  height = $decoder.PixelHeight
+  width = $imgWidth
+  height = $imgHeight
   lineCount = $linesOut.Count
   query = $Query
   matches = $matchesOut
-  lines = if ($terms.Count -gt 0 -and $matchesOut.Count -gt 0) { $linesOut | Select-Object -First 40 } else { $linesOut | Select-Object -First 80 }
+  lines = $selectedLines
 }
 $payload | ConvertTo-Json -Depth 5 -Compress

@@ -45,8 +45,8 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    node .\scripts\verify.mjs
    ```
    Confirm:
-   - `/health` returns `ok: true` and `cuaBridge.binaryExists: true`
-   - `tools/list` returns all 30+ tools
+   - `/health` returns `ok: true` and `version`
+   - `tools/list` returns all 47 tools (including `run_script`)
    - `desktop_list_windows` returns `> 0` visible windows
    - `desktop_ocr_find` returns detected lines and `(cx, cy)` coordinates
 8. **Connect Gemini & Guide User to Enable "Always Allow"**:

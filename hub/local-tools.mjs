@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 const DEFAULT_EXCLUDES = new Set([
   ".git",
@@ -30,6 +31,95 @@ function execFileAsync(exe, args, opts = {}) {
       }
     });
   });
+}
+
+function killTreeSyncOrAsync(pid, child) {
+  if (pid && process.platform === "win32") {
+    return new Promise((resolve) => {
+      execFile("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 8000 }, () => {
+        try { child?.kill("SIGKILL"); } catch {}
+        resolve();
+      });
+    });
+  }
+  try { child?.kill("SIGKILL"); } catch {}
+  return Promise.resolve();
+}
+
+function execManagedProcess(exe, args, { cwd, env, timeoutMs = 45000, maxOutputBytes = 4 * 1024 * 1024 } = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timedOut = false;
+    let stdout = "";
+    let stderr = "";
+    let timer = null;
+
+    const child = spawn(exe, args, {
+      cwd,
+      env: env || process.env,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+
+    const done = (err, code) => {
+      if (settled) return;
+      settled = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (timedOut) {
+        const e = new Error(`Command timed out after ${Math.round(timeoutMs / 1000)}s`);
+        e.code = 124;
+        e.timedOut = true;
+        e.stdout = stdout;
+        e.stderr = `${stderr}\n[Timed out after ${Math.round(timeoutMs / 1000)}s; process tree terminated]`.trim();
+        reject(e);
+        return;
+      }
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+        return;
+      }
+      if (code !== 0) {
+        const e = new Error(`Process exited with code ${code}`);
+        e.code = code;
+        e.stdout = stdout;
+        e.stderr = stderr;
+        reject(e);
+        return;
+      }
+      resolve({ stdout, stderr });
+    };
+
+    if (timeoutMs > 0) {
+      timer = setTimeout(async () => {
+        if (settled) return;
+        timedOut = true;
+        await killTreeSyncOrAsync(child.pid, child);
+        try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {}
+        done(null, 124);
+      }, timeoutMs);
+      if (typeof timer.unref === "function") timer.unref();
+    }
+
+    child.stdout.on("data", (c) => {
+      stdout += c.toString("utf8");
+      if (stdout.length > maxOutputBytes) stdout = stdout.slice(-maxOutputBytes);
+    });
+    child.stderr.on("data", (c) => {
+      stderr += c.toString("utf8");
+      if (stderr.length > maxOutputBytes) stderr = stderr.slice(-maxOutputBytes);
+    });
+    child.on("error", (err) => done(err, 1));
+    child.on("close", (code) => done(null, code ?? 0));
+  });
+}
+
+function formatLocalDate(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 // 1. Safe surgical edit_file (preserves UTF-8 BOM and CRLF/LF)
@@ -101,7 +191,7 @@ function globToRegex(pattern) {
 }
 
 // 2. Pure Node recursive find_files
-export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, excludeDirs = [] }) {
+export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, excludeDirs = [], maxDirsScanned = 15000, maxScanMs = 15000 }) {
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
   }
@@ -110,10 +200,23 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
   const results = [];
   let scannedDirs = 0;
   let truncated = false;
+  let limitReason = null;
+  const deadline = Date.now() + maxScanMs;
 
   function walk(dir) {
     if (results.length >= maxResults) {
       truncated = true;
+      limitReason = limitReason || "maxResults";
+      return;
+    }
+    if (scannedDirs >= maxDirsScanned) {
+      truncated = true;
+      limitReason = limitReason || "maxDirsScanned";
+      return;
+    }
+    if (scannedDirs > 0 && scannedDirs % 200 === 0 && Date.now() > deadline) {
+      truncated = true;
+      limitReason = limitReason || "maxScanMs";
       return;
     }
     scannedDirs++;
@@ -126,6 +229,7 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
     for (const e of entries) {
       if (results.length >= maxResults) {
         truncated = true;
+        limitReason = limitReason || "maxResults";
         return;
       }
       const full = path.join(dir, e.name);
@@ -134,19 +238,19 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
           walk(full);
         }
       } else if (e.isFile()) {
-        const rel = path.relative(rootDir, full);
-        if (re.test(e.name) || re.test(rel.replace(/\\/g, "/"))) {
-          results.push(rel.replace(/\\/g, "/"));
+        const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+        if (re.test(e.name) || re.test(rel)) {
+          results.push(rel);
         }
       }
     }
   }
 
   walk(rootDir);
-  return { rootDir, pattern, count: results.length, truncated, scannedDirs, files: results };
+  return { rootDir, pattern, count: results.length, truncated, ...(limitReason ? { limitReason } : {}), scannedDirs, files: results };
 }
 
-// 3. Pure Node zero-dependency grep_search (supports contextLines & filesOnly)
+// 3. Pure Node zero-dependency grep_search (supports contextLines, path-aware fileGlob & filesOnly)
 export function grepSearchSafe({
   rootDir,
   query,
@@ -156,10 +260,15 @@ export function grepSearchSafe({
   maxResults = 80,
   excludeDirs = [],
   contextLines = 0,
-  filesOnly = false
+  filesOnly = false,
+  maxFilesScanned = 8000,
+  maxScanMs = 15000
 }) {
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
+  }
+  if (typeof query !== "string" || query.length === 0) {
+    throw new Error("query must be a non-empty string.");
   }
   const ctx = Math.max(0, Math.min(5, Number(contextLines) || 0));
   const excludes = new Set([...DEFAULT_EXCLUDES, ...excludeDirs.map((d) => d.toLowerCase())]);
@@ -171,11 +280,24 @@ export function grepSearchSafe({
   const matches = [];
   let filesSearched = 0;
   let truncated = false;
+  let limitReason = null;
   const MAX_FILE_BYTES = 2 * 1024 * 1024;
+  const deadline = Date.now() + maxScanMs;
 
   function walk(dir) {
     if (matches.length >= maxResults) {
       truncated = true;
+      limitReason = limitReason || "maxResults";
+      return;
+    }
+    if (filesSearched >= maxFilesScanned) {
+      truncated = true;
+      limitReason = limitReason || "maxFilesScanned";
+      return;
+    }
+    if (Date.now() > deadline) {
+      truncated = true;
+      limitReason = limitReason || "maxScanMs";
       return;
     }
     let entries;
@@ -187,6 +309,12 @@ export function grepSearchSafe({
     for (const e of entries) {
       if (matches.length >= maxResults) {
         truncated = true;
+        limitReason = limitReason || "maxResults";
+        return;
+      }
+      if (filesSearched >= maxFilesScanned) {
+        truncated = true;
+        limitReason = limitReason || "maxFilesScanned";
         return;
       }
       const full = path.join(dir, e.name);
@@ -194,7 +322,9 @@ export function grepSearchSafe({
         if (!excludes.has(e.name.toLowerCase())) walk(full);
         continue;
       }
-      if (!e.isFile() || !fileRe.test(e.name)) continue;
+      if (!e.isFile()) continue;
+      const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+      if (!fileRe.test(e.name) && !fileRe.test(rel)) continue;
 
       let stat;
       try {
@@ -223,7 +353,6 @@ export function grepSearchSafe({
 
       filesSearched++;
       const lines = buf.toString("utf8").split(/\r?\n/);
-      const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       const hitIndices = [];
       for (let i = 0; i < lines.length; i++) {
         if (searchRe.test(lines[i])) hitIndices.push(i);
@@ -265,7 +394,7 @@ export function grepSearchSafe({
   }
 
   walk(rootDir);
-  return { rootDir, query, matchCount: matches.length, filesSearched, truncated, matches };
+  return { rootDir, query, matchCount: matches.length, filesSearched, truncated, ...(limitReason ? { limitReason } : {}), matches };
 }
 
 // Helper: detect Windows system proxy if HTTPS_PROXY isn't explicitly set
@@ -316,34 +445,46 @@ async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = nu
   const ch = hasCrop ? Math.max(1, Math.round(Number(crop.height))) : 0;
 
   const ps = [
+    "$ErrorActionPreference = 'Stop'",
     "Add-Type -AssemblyName System.Drawing",
-    `$raw = [System.Drawing.Bitmap]::new('${inputPath.replace(/'/g, "''")}')`,
-    "$fw = $raw.Width; $fh = $raw.Height",
+    "$raw = $null; $src = $null; $dst = $null",
+    "try {",
+    `  $raw = [System.Drawing.Bitmap]::new('${inputPath.replace(/'/g, "''")}')`,
+    "  $fw = $raw.Width; $fh = $raw.Height",
     hasCrop
-      ? `$rx = [Math]::Min($fw - 1, ${cx}); $ry = [Math]::Min($fh - 1, ${cy}); $rw = [Math]::Max(1, [Math]::Min(${cw}, $fw - $rx)); $rh = [Math]::Max(1, [Math]::Min(${ch}, $fh - $ry)); $src = $raw.Clone([System.Drawing.Rectangle]::new($rx, $ry, $rw, $rh), $raw.PixelFormat); $raw.Dispose()`
-      : "$rx = 0; $ry = 0; $rw = $fw; $rh = $fh; $src = $raw",
-    "$ow = $src.Width; $oh = $src.Height",
-    `$maxD = ${Math.max(256, maxDim)}`,
-    "$scale = 1.0",
-    "if ($ow -gt $maxD -or $oh -gt $maxD) { $scale = [Math]::Min($maxD / $ow, $maxD / $oh) }",
-    "$nw = [Math]::Max(1, [int][Math]::Round($ow * $scale))",
-    "$nh = [Math]::Max(1, [int][Math]::Round($oh * $scale))",
-    "$dst = [System.Drawing.Bitmap]::new($src, [System.Drawing.Size]::new($nw, $nh))",
-    `$dst.Save('${outPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`,
-    "$dst.Dispose(); $src.Dispose()",
-    `Write-Output "$ow,$oh,$nw,$nh,$rx,$ry,$fw,$fh"`
-  ].join("; ");
+      ? `  $rx = [Math]::Min($fw - 1, ${cx}); $ry = [Math]::Min($fh - 1, ${cy}); $rw = [Math]::Max(1, [Math]::Min(${cw}, $fw - $rx)); $rh = [Math]::Max(1, [Math]::Min(${ch}, $fh - $ry)); $src = $raw.Clone([System.Drawing.Rectangle]::new($rx, $ry, $rw, $rh), $raw.PixelFormat)`
+      : "  $rx = 0; $ry = 0; $rw = $fw; $rh = $fh; $src = $raw",
+    "  $ow = $src.Width; $oh = $src.Height",
+    `  $maxD = ${Math.max(256, maxDim)}`,
+    "  $scale = 1.0",
+    "  if ($ow -gt $maxD -or $oh -gt $maxD) { $scale = [Math]::Min($maxD / $ow, $maxD / $oh) }",
+    "  $nw = [Math]::Max(1, [int][Math]::Round($ow * $scale))",
+    "  $nh = [Math]::Max(1, [int][Math]::Round($oh * $scale))",
+    "  $dst = [System.Drawing.Bitmap]::new($src, [System.Drawing.Size]::new($nw, $nh))",
+    `  $dst.Save('${outPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`,
+    '  Write-Output "$ow,$oh,$nw,$nh,$rx,$ry,$fw,$fh"',
+    "} finally {",
+    "  if ($dst) { $dst.Dispose() }",
+    "  if ($src -and -not [object]::ReferenceEquals($src, $raw)) { $src.Dispose() }",
+    "  if ($raw) { $raw.Dispose() }",
+    "}"
+  ].join("\r\n");
 
-  const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], { timeout: 15000 });
-  const [origW, origH, sentW, sentH, cropX, cropY, fullW, fullH] = stdout.trim().split(",").map(Number);
-  return {
-    jpegPath: outPath,
-    origW,
-    origH,
-    sentW,
-    sentH,
-    cropApplied: hasCrop ? { x: cropX, y: cropY, width: origW, height: origH, fullWidth: fullW, fullHeight: fullH } : null
-  };
+  const inv = buildPowershellInvocation(ps, { tmpDir, prefix: "vis_prep" });
+  try {
+    const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
+    const [origW, origH, sentW, sentH, cropX, cropY, fullW, fullH] = stdout.trim().split(",").map(Number);
+    return {
+      jpegPath: outPath,
+      origW,
+      origH,
+      sentW,
+      sentH,
+      cropApplied: hasCrop ? { x: cropX, y: cropY, width: origW, height: origH, fullWidth: fullW, fullHeight: fullH } : null
+    };
+  } finally {
+    inv.cleanup();
+  }
 }
 
 // 4. Local Vision Inspect via free-tier Gemini Flash API (bypasses client image stripping)
@@ -362,6 +503,7 @@ export async function visionInspectGemini({
 
   let prepared = null;
   let bodyFile = null;
+  let curlCfgFile = null;
   try {
     prepared = await prepareImageForVision(imagePath, tmpDir, maxDimension, crop);
     const b64 = fs.readFileSync(prepared.jpegPath).toString("base64");
@@ -394,11 +536,16 @@ export async function visionInspectGemini({
 
     if (key) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        // Pass API key via curl config file header instead of CLI URL query string so it never leaks in process lists or error output
+        curlCfgFile = path.join(tmpDir, `vis_cfg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.cfg`);
+        const safeKeyHeader = String(key).replace(/[\r\n"\\]/g, "");
+        fs.writeFileSync(curlCfgFile, `header = "x-goog-api-key: ${safeKeyHeader}"\n`, { encoding: "utf8", mode: 0o600 });
         const curlArgs = [
           "-sS",
           "-X", "POST",
           "-H", "Content-Type: application/json",
+          "-K", curlCfgFile,
           "--data-binary", `@${bodyFile}`,
           "--max-time", "45"
         ];
@@ -417,8 +564,16 @@ export async function visionInspectGemini({
           .filter(Boolean)
           .join("\n")
           .trim();
+        if (!answerText) {
+          const blockReason = resp.promptFeedback?.blockReason;
+          const finishReason = resp.candidates?.[0]?.finishReason;
+          primaryErr = new Error(
+            `Empty primary vision response${blockReason ? ` (blockReason=${blockReason})` : ""}${finishReason ? ` (finishReason=${finishReason})` : ""}`
+          );
+        }
       } catch (err) {
-        primaryErr = err;
+        const sanitizedMsg = String(err?.message || err).replace(/([?&]key=)[^&\s"']+/gi, "$1***");
+        primaryErr = new Error(sanitizedMsg);
       }
     } else {
       primaryErr = new Error("GEMINI_API_KEY not set");
@@ -506,12 +661,13 @@ export async function visionInspectGemini({
   } finally {
     if (prepared?.jpegPath) fs.rmSync(prepared.jpegPath, { force: true });
     if (bodyFile) fs.rmSync(bodyFile, { force: true });
+    if (curlCfgFile) fs.rmSync(curlCfgFile, { force: true });
   }
 }
 
 // 5. Zero-dependency code outline extractor (saves 80-90% context on large files)
 export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } = {}) {
-  const raw = fs.readFileSync(filePath, "utf8");
+  const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   const lines = raw.split(/\r?\n/);
   const ext = path.extname(filePath).toLowerCase();
   const items = [];
@@ -577,10 +733,9 @@ export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } =
   };
 }
 
-// 6. Batch read multiple files / line ranges in a single MCP round-trip
-export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 14000 } = {}) {
-  const results = [];
-  let remaining = maxTotalChars;
+// 6. Batch read multiple files / line ranges in a single MCP round-trip (fair water-filling budget)
+export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 16000 } = {}) {
+  const prepared = [];
 
   for (const item of items.slice(0, 10)) {
     const startLine = Math.max(1, item.startLine || 1);
@@ -589,29 +744,17 @@ export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 14000 } 
       const resolved = resolvePathSafe(item.filePath);
       const lines = fs.readFileSync(resolved, "utf8").split(/\r?\n/);
       const slice = lines.slice(startLine - 1, endLine);
-      let body = slice.map((l, idx) => `${startLine + idx}: ${l}`).join("\n");
-      let truncated = false;
-      if (remaining <= 0) {
-        body = "(skipped: batch character budget reached)";
-        truncated = true;
-      } else if (body.length > remaining) {
-        body = body.slice(0, remaining) + "\n... [batch budget truncated]";
-        truncated = true;
-        remaining = 0;
-      } else {
-        remaining -= body.length;
-      }
-      results.push({
+      const body = slice.map((l, idx) => `${startLine + idx}: ${l}`).join("\n");
+      prepared.push({
         ok: true,
         filePath: resolved,
         startLine,
         endLine: Math.min(endLine, lines.length),
         totalLines: lines.length,
-        truncated,
-        content: body
+        body
       });
     } catch (err) {
-      results.push({
+      prepared.push({
         ok: false,
         filePath: item.filePath,
         error: err.message
@@ -619,10 +762,66 @@ export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 14000 } 
     }
   }
 
-  return { count: results.length, maxTotalChars, results };
+  // Max-min fairness (water-filling) so early large files never starve later entries
+  const okEntries = prepared.filter((p) => p.ok);
+  const totalRawChars = okEntries.reduce((sum, p) => sum + p.body.length, 0);
+  const allocations = new Map();
+
+  if (totalRawChars <= maxTotalChars) {
+    for (const entry of okEntries) {
+      allocations.set(entry, entry.body.length);
+    }
+  } else {
+    const sorted = [...okEntries].sort((a, b) => a.body.length - b.body.length);
+    let remaining = maxTotalChars;
+    for (let i = 0; i < sorted.length; i++) {
+      const entry = sorted[i];
+      const remCount = sorted.length - i;
+      const quota = Math.max(0, Math.floor(remaining / remCount));
+      if (entry.body.length <= quota) {
+        allocations.set(entry, entry.body.length);
+        remaining -= entry.body.length;
+      } else {
+        allocations.set(entry, quota);
+        remaining -= quota;
+      }
+    }
+  }
+
+  let totalReturnedChars = 0;
+  const results = prepared.map((entry) => {
+    if (!entry.ok) {
+      return { ok: false, filePath: entry.filePath, error: entry.error };
+    }
+    const quota = allocations.get(entry) ?? 0;
+    let content = entry.body;
+    let truncated = false;
+    if (entry.body.length > quota) {
+      truncated = true;
+      const sliceLimit = Math.max(80, quota);
+      let cut = entry.body.slice(0, sliceLimit);
+      const lastNl = cut.lastIndexOf("\n");
+      if (lastNl > Math.floor(sliceLimit * 0.75)) {
+        cut = cut.slice(0, lastNl);
+      }
+      content = `${cut}\n... [fair-quota truncated: kept ${cut.length}/${entry.body.length} chars]`;
+    }
+    totalReturnedChars += content.length;
+    return {
+      ok: true,
+      filePath: entry.filePath,
+      startLine: entry.startLine,
+      endLine: entry.endLine,
+      totalLines: entry.totalLines,
+      truncated,
+      content
+    };
+  });
+
+  return { count: results.length, maxTotalChars, totalReturnedChars, results };
 }
 
-// 7. Atomic multi-file / multi-hunk surgical edit (preserves CRLF/LF & UTF-8 BOM)
+// 7. Atomic multi-file / multi-hunk surgical edit (preserves CRLF/LF & UTF-8 BOM, case-normalized on Windows, rollback on write failure)
 export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
   if (!Array.isArray(edits) || edits.length === 0) {
     throw new Error("edits array must be non-empty.");
@@ -632,6 +831,7 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
   }
 
   // Stage 1: in-memory simulation across all files (atomic validation)
+  const isWin = process.platform === "win32";
   const fileStates = new Map();
   const plan = [];
 
@@ -641,49 +841,63 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       throw new Error(`Edit #${i + 1}: target must be a non-empty string.`);
     }
     const resolved = resolvePathSafe(e.filePath);
-    if (!fileStates.has(resolved)) {
+    const stateKey = isWin ? resolved.toLowerCase() : resolved;
+    if (!fileStates.has(stateKey)) {
       const rawBuf = fs.readFileSync(resolved);
       const hasBom = rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf;
       const rawText = (hasBom ? rawBuf.subarray(3) : rawBuf).toString("utf8");
       const usesCrlf = rawText.includes("\r\n");
       const norm = rawText.replace(/\r\n/g, "\n");
-      fileStates.set(resolved, { hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
+      fileStates.set(stateKey, { filePath: resolved, origBuf: rawBuf, hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
     }
 
-    const st = fileStates.get(resolved);
+    const st = fileStates.get(stateKey);
     const normTarget = e.target.replace(/\r\n/g, "\n");
     const normRep = (e.replacement ?? "").replace(/\r\n/g, "\n");
     const parts = st.norm.split(normTarget);
     const matchCount = parts.length - 1;
 
     if (matchCount === 0) {
-      throw new Error(`Edit #${i + 1} (${resolved}): target text not found. Atomic batch aborted (no files modified).`);
+      throw new Error(`Edit #${i + 1} (${st.filePath}): target text not found. Atomic batch aborted (no files modified).`);
     }
     if (matchCount > 1 && !e.replaceAll) {
-      throw new Error(`Edit #${i + 1} (${resolved}): target matched ${matchCount} times; set replaceAll=true or provide more context. Atomic batch aborted.`);
+      throw new Error(`Edit #${i + 1} (${st.filePath}): target matched ${matchCount} times; set replaceAll=true or provide more context. Atomic batch aborted.`);
     }
 
     st.norm = e.replaceAll ? parts.join(normRep) : (parts[0] + normRep + parts.slice(1).join(normTarget));
     st.editCount += 1;
-    plan.push({ index: i + 1, filePath: resolved, replacedCount: e.replaceAll ? matchCount : 1 });
+    plan.push({ index: i + 1, filePath: st.filePath, replacedCount: e.replaceAll ? matchCount : 1 });
   }
 
-  // Stage 2: commit all validated files
+  // Stage 2: commit all validated files with rollback if any write fails
   const filesSummary = [];
-  for (const [resolved, st] of fileStates.entries()) {
-    const outText = st.usesCrlf ? st.norm.replace(/\n/g, "\r\n") : st.norm;
-    const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
-    if (!dryRun) {
-      fs.writeFileSync(resolved, outBuf);
+  const writtenBackups = [];
+  try {
+    for (const st of fileStates.values()) {
+      const outText = st.usesCrlf ? st.norm.replace(/\n/g, "\r\n") : st.norm;
+      const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
+      if (!dryRun) {
+        fs.writeFileSync(st.filePath, outBuf);
+        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf });
+      }
+      filesSummary.push({
+        filePath: st.filePath,
+        editsApplied: st.editCount,
+        preservedEol: st.usesCrlf ? "CRLF" : "LF",
+        preservedBom: st.hasBom,
+        bytesBefore: st.bytesBefore,
+        bytesAfter: outBuf.length
+      });
     }
-    filesSummary.push({
-      filePath: resolved,
-      editsApplied: st.editCount,
-      preservedEol: st.usesCrlf ? "CRLF" : "LF",
-      preservedBom: st.hasBom,
-      bytesBefore: st.bytesBefore,
-      bytesAfter: outBuf.length
-    });
+  } catch (writeErr) {
+    let rolledBack = 0;
+    for (let i = writtenBackups.length - 1; i >= 0; i--) {
+      try {
+        fs.writeFileSync(writtenBackups[i].filePath, writtenBackups[i].origBuf);
+        rolledBack++;
+      } catch {}
+    }
+    throw new Error(`Batch write failed (${writeErr?.message || writeErr}); rolled back ${rolledBack}/${writtenBackups.length} previously written file(s).`);
   }
 
   return { ok: true, dryRun, totalEdits: plan.length, files: filesSummary, details: plan };
@@ -789,7 +1003,7 @@ export function localMemorySafe({ action = "read", query = "", entry = "", memor
     if (entryLines.length > 10) {
       throw new Error(`Append rejected: entry has ${entryLines.length} lines (max 10 lines per append to keep memory concise).`);
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = formatLocalDate();
     const formatted = cleaned.startsWith("## ") || cleaned.startsWith("- ")
       ? `\n${cleaned}\n`
       : `\n## [${today}] Gemini Note\n- ${cleaned}\n`;
@@ -827,26 +1041,59 @@ export function localMemorySafe({ action = "read", query = "", entry = "", memor
 // =========================================================================
 
 export function batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile = 60, maxTotalChars = 16000 } = {}) {
-  const results = [];
-  let usedChars = 0;
-  let truncatedCount = 0;
-
+  const prepared = [];
   for (const rawPath of filePaths) {
-    if (usedChars >= maxTotalChars) {
-      truncatedCount++;
-      results.push({ filePath: rawPath, ok: false, skipped: "total char budget reached" });
-      continue;
-    }
     try {
       const resolved = resolvePathSafe(rawPath);
-      const remaining = Math.max(400, maxTotalChars - usedChars);
-      const res = codeOutlineSafe(resolved, { maxItems: maxItemsPerFile, maxChars: Math.min(4000, remaining) });
-      usedChars += (res.outline || "").length;
-      results.push({ ok: true, ...res });
+      const res = codeOutlineSafe(resolved, { maxItems: maxItemsPerFile, maxChars: maxTotalChars });
+      prepared.push({ ok: true, res });
     } catch (err) {
-      results.push({ filePath: rawPath, ok: false, error: err?.message || String(err) });
+      prepared.push({ ok: false, filePath: rawPath, error: err?.message || String(err) });
     }
   }
+
+  // Max-min fair water-filling quota so early large files never starve later files
+  const okEntries = prepared.filter((p) => p.ok);
+  const totalRaw = okEntries.reduce((sum, p) => sum + (p.res.outline || "").length, 0);
+  const allocations = new Map();
+  if (totalRaw <= maxTotalChars) {
+    for (const p of okEntries) allocations.set(p, (p.res.outline || "").length);
+  } else {
+    const sorted = [...okEntries].sort((a, b) => (a.res.outline || "").length - (b.res.outline || "").length);
+    let remaining = maxTotalChars;
+    for (let i = 0; i < sorted.length; i++) {
+      const p = sorted[i];
+      const len = (p.res.outline || "").length;
+      const quota = Math.max(80, Math.floor(remaining / (sorted.length - i)));
+      if (len <= quota) {
+        allocations.set(p, len);
+        remaining -= len;
+      } else {
+        allocations.set(p, quota);
+        remaining -= quota;
+      }
+    }
+  }
+
+  let usedChars = 0;
+  let truncatedCount = 0;
+  const results = prepared.map((p) => {
+    if (!p.ok) return { filePath: p.filePath, ok: false, error: p.error };
+    const quota = allocations.get(p) ?? 0;
+    let outline = p.res.outline || "";
+    let truncated = Boolean(p.res.truncated);
+    if (outline.length > quota) {
+      truncated = true;
+      let cut = outline.slice(0, quota);
+      const lastNl = cut.lastIndexOf("\n");
+      if (lastNl > Math.floor(quota * 0.7)) cut = cut.slice(0, lastNl);
+      outline = `${cut}\n... [fair-quota outline truncated]`;
+    }
+    if (truncated) truncatedCount++;
+    usedChars += outline.length;
+    return { ok: true, ...p.res, truncated, outline };
+  });
+
   return { count: results.length, usedChars, maxTotalChars, truncatedCount, results };
 }
 
@@ -928,18 +1175,30 @@ export function fsManageSafe({
   }
 
   if (action === "move") {
+    let backupDst = null;
     if (!samePathFolded && fs.existsSync(dst) && overwrite) {
-      fs.rmSync(dst, { recursive: true, force: true });
+      backupDst = `${dst}.hub_move_bak_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      fs.renameSync(dst, backupDst);
     }
     try {
-      fs.renameSync(src, dst);
-    } catch (err) {
-      if (err?.code === "EXDEV") {
-        fs.cpSync(src, dst, { recursive: true, force: true });
-        fs.rmSync(src, { recursive: true, force: true });
-      } else {
-        throw err;
+      try {
+        fs.renameSync(src, dst);
+      } catch (err) {
+        if (err?.code === "EXDEV") {
+          fs.cpSync(src, dst, { recursive: true, force: true });
+          fs.rmSync(src, { recursive: true, force: true });
+        } else {
+          throw err;
+        }
       }
+      if (backupDst) {
+        try { fs.rmSync(backupDst, { recursive: true, force: true }); } catch {}
+      }
+    } catch (moveErr) {
+      if (backupDst && fs.existsSync(backupDst) && !fs.existsSync(dst)) {
+        try { fs.renameSync(backupDst, dst); } catch {}
+      }
+      throw moveErr;
     }
     return { ok: true, action, source: src, destination: dst };
   }
@@ -961,13 +1220,22 @@ export async function runProjectDiagnostics({ projectDir, kind = "auto", timeout
     else resolvedKind = "node_syntax";
   }
 
+  const isWin = process.platform === "win32";
+  const runNpxTool = async (toolName, toolArgs) => {
+    const localBin = path.join(projectDir, "node_modules", ".bin", isWin ? `${toolName}.cmd` : toolName);
+    if (fs.existsSync(localBin)) {
+      return isWin
+        ? await execManagedProcess(process.env.ComSpec || "cmd.exe", ["/d", "/c", localBin, ...toolArgs], { cwd: projectDir, timeoutMs })
+        : await execManagedProcess(localBin, toolArgs, { cwd: projectDir, timeoutMs });
+    }
+    return isWin
+      ? await execManagedProcess(process.env.ComSpec || "cmd.exe", ["/d", "/c", "npx", "--no-install", toolName, ...toolArgs], { cwd: projectDir, timeoutMs })
+      : await execManagedProcess("npx", ["--no-install", toolName, ...toolArgs], { cwd: projectDir, timeoutMs });
+  };
+
   if (resolvedKind === "tsc") {
     try {
-      const { stdout, stderr } = await execFileAsync(
-        "cmd.exe",
-        ["/c", "npx", "--no-install", "tsc", "--noEmit", "--pretty", "false"],
-        { cwd: projectDir, timeout: timeoutMs }
-      );
+      const { stdout, stderr } = await runNpxTool("tsc", ["--noEmit", "--pretty", "false"]);
       return { ok: true, kind: "tsc", projectDir, errorCount: 0, output: (stdout || stderr || "0 errors").trim().slice(0, 6000) };
     } catch (err) {
       const combined = `${err.stdout || ""}\n${err.stderr || ""}`.trim();
@@ -985,11 +1253,7 @@ export async function runProjectDiagnostics({ projectDir, kind = "auto", timeout
 
   if (resolvedKind === "eslint") {
     try {
-      const { stdout, stderr } = await execFileAsync(
-        "cmd.exe",
-        ["/c", "npx", "--no-install", "eslint", ".", "--format", "compact"],
-        { cwd: projectDir, timeout: timeoutMs }
-      );
+      const { stdout, stderr } = await runNpxTool("eslint", [".", "--format", "compact"]);
       return { ok: true, kind: "eslint", projectDir, errorCount: 0, output: (stdout || stderr || "0 issues").trim().slice(0, 6000) };
     } catch (err) {
       const combined = `${err.stdout || ""}\n${err.stderr || ""}`.trim();
@@ -1039,15 +1303,46 @@ export async function runProjectDiagnostics({ projectDir, kind = "auto", timeout
 // v2.7.0 Batch Search, Parallel Checks, Project Bootstrap & Storage Hygiene
 // =========================================================================
 
+function trimStructuredSearchResult(kind, data, quota) {
+  const fullJson = JSON.stringify({ kind, ok: true, ...data });
+  if (fullJson.length <= quota) {
+    return { item: { kind, ok: true, ...data }, size: fullJson.length };
+  }
+  const clone = { ...data, truncated: true };
+  if (kind === "grep" && Array.isArray(data.matches)) {
+    const kept = [];
+    let used = 220;
+    for (const m of data.matches) {
+      if (used + m.length + 4 > quota && kept.length > 0) break;
+      kept.push(m);
+      used += m.length + 4;
+    }
+    clone.matches = kept;
+    clone.matchCount = kept.length;
+    clone.totalMatchesBeforeQuota = data.matches.length;
+  } else if (kind === "find" && Array.isArray(data.files)) {
+    const kept = [];
+    let used = 220;
+    for (const f of data.files) {
+      if (used + f.length + 4 > quota && kept.length > 0) break;
+      kept.push(f);
+      used += f.length + 4;
+    }
+    clone.files = kept;
+    clone.count = kept.length;
+    clone.totalFilesBeforeQuota = data.files.length;
+  } else if (kind === "git" && typeof data.output === "string") {
+    const lim = Math.max(120, quota - 180);
+    clone.output = data.output.slice(0, lim) + "\n... [fair-quota truncated]";
+  }
+  const outItem = { kind, ok: true, ...clone };
+  return { item: outItem, size: JSON.stringify(outItem).length };
+}
+
 export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars = 16000 } = {}) {
-  const results = [];
-  let usedChars = 0;
+  const prepared = [];
 
   for (const q of queries) {
-    if (usedChars >= maxTotalChars) {
-      results.push({ kind: q.kind, ok: false, skipped: "total char budget reached" });
-      continue;
-    }
     try {
       const rootDir = resolvePathSafe(q.rootDir);
       let data;
@@ -1076,40 +1371,109 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
         else if (mode === "diff_stat") args.push("diff", "--stat");
         else if (mode === "log") args.push("log", `-n${Math.min(20, q.maxResults || 10)}`, "--oneline");
         else throw new Error(`Unsupported git mode in batch_search: ${mode}`);
-        const { stdout } = await execFileAsync("git", args, { cwd: rootDir, timeout: 10000 });
+        const { stdout } = await execFileAsync("git", args, { cwd: rootDir, timeout: 10000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
         data = { rootDir, mode, output: (stdout || "").trim() };
       } else {
         throw new Error(`Unsupported batch_search kind: ${q.kind}`);
       }
-
-      const serialized = JSON.stringify(data);
-      const remaining = Math.max(500, maxTotalChars - usedChars);
-      if (serialized.length > remaining) {
-        usedChars = maxTotalChars;
-        results.push({ kind: q.kind, ok: true, truncated: true, preview: serialized.slice(0, remaining) });
-      } else {
-        usedChars += serialized.length;
-        results.push({ kind: q.kind, ok: true, ...data });
-      }
+      const rawSize = JSON.stringify({ kind: q.kind, ok: true, ...data }).length;
+      prepared.push({ ok: true, kind: q.kind, data, rawSize });
     } catch (err) {
-      results.push({ kind: q.kind, ok: false, error: err?.message || String(err) });
+      const errObj = { kind: q.kind, ok: false, error: err?.message || String(err) };
+      prepared.push({ ok: false, kind: q.kind, errObj, rawSize: JSON.stringify(errObj).length });
     }
   }
+
+  // Water-filling fair budget across all ok queries (never starves later queries or cuts invalid JSON)
+  const okEntries = prepared.filter((p) => p.ok);
+  const totalOkSize = okEntries.reduce((s, p) => s + p.rawSize, 0);
+  const quotas = new Map();
+  if (totalOkSize <= maxTotalChars) {
+    for (const p of okEntries) quotas.set(p, p.rawSize);
+  } else {
+    const sorted = [...okEntries].sort((a, b) => a.rawSize - b.rawSize);
+    let remaining = maxTotalChars;
+    for (let i = 0; i < sorted.length; i++) {
+      const p = sorted[i];
+      const quota = Math.max(300, Math.floor(remaining / (sorted.length - i)));
+      if (p.rawSize <= quota) {
+        quotas.set(p, p.rawSize);
+        remaining -= p.rawSize;
+      } else {
+        quotas.set(p, quota);
+        remaining -= quota;
+      }
+    }
+  }
+
+  let usedChars = 0;
+  const results = prepared.map((p) => {
+    if (!p.ok) {
+      usedChars += p.rawSize;
+      return p.errObj;
+    }
+    const { item, size } = trimStructuredSearchResult(p.kind, p.data, quotas.get(p) ?? maxTotalChars);
+    usedChars += size;
+    return item;
+  });
+
   return { count: results.length, usedChars, maxTotalChars, results };
 }
 
-export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45 } = {}) {
-  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false); ";
+export function buildPowershellInvocation(command, { tmpDir, prefix = "hub_ps" } = {}) {
+  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n";
+  const wrapped = utf8Prefix + String(command || "");
+  const encoded = Buffer.from(wrapped, "utf16le").toString("base64");
+  if (encoded.length <= 28000) {
+    return {
+      args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      tmpFile: null,
+      mode: "encoded",
+      cleanup: () => {}
+    };
+  }
+  const dir = tmpDir || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpFile = path.join(dir, `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.ps1`);
+  // Write UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII script characters reliably
+  const bomBuf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(wrapped, "utf8")]);
+  fs.writeFileSync(tmpFile, bomBuf);
+  return {
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmpFile],
+    tmpFile,
+    mode: "file",
+    cleanup: () => {
+      try { fs.rmSync(tmpFile, { force: true }); } catch {}
+    }
+  };
+}
+
+export function prepareTempScriptFile({ runtime, code, esm = false, tmpDir }) {
+  const dir = tmpDir || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = runtime === "python" ? ".py" : (esm ? ".mjs" : ".cjs");
+  const filePath = path.join(dir, `hub_script_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`);
+  fs.writeFileSync(filePath, String(code || ""), "utf8");
+  return {
+    filePath,
+    cleanup: () => {
+      try { fs.rmSync(filePath, { force: true }); } catch {}
+    }
+  };
+}
+
+export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45, defaultCwd } = {}) {
   const settled = await Promise.all(
     checks.map(async (chk, idx) => {
       const name = chk.name || `check_${idx + 1}`;
-      const cwd = resolvePathSafe(chk.cwd || "E:\\");
+      const cwd = resolvePathSafe(chk.cwd || defaultCwd || process.cwd());
       const t0 = Date.now();
+      const inv = buildPowershellInvocation(chk.command, { prefix: `hub_chk_${idx}` });
       try {
-        const { stdout, stderr } = await execFileAsync(
+        const { stdout, stderr } = await execManagedProcess(
           "powershell.exe",
-          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", utf8Prefix + chk.command],
-          { cwd, timeout: (chk.timeoutSec || timeoutSec) * 1000, maxBuffer: 2 * 1024 * 1024 }
+          inv.args,
+          { cwd, timeoutMs: (chk.timeoutSec || timeoutSec) * 1000, maxOutputBytes: 2 * 1024 * 1024 }
         );
         const combined = `${stdout || ""}\n${stderr || ""}`.trim();
         const compact = compactLogSafe(combined, { maxChars: 2000, headLines: 12, tailLines: 20 });
@@ -1117,7 +1481,9 @@ export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45 }
       } catch (err) {
         const combined = `${err.stdout || ""}\n${err.stderr || ""}\n${err.message || ""}`.trim();
         const compact = compactLogSafe(combined, { maxChars: 2500, headLines: 12, tailLines: 25 });
-        return { name, ok: false, exitCode: err.code ?? 1, durationMs: Date.now() - t0, output: compact.text };
+        return { name, ok: false, exitCode: err.code ?? 1, timedOut: Boolean(err.timedOut), durationMs: Date.now() - t0, output: compact.text };
+      } finally {
+        inv.cleanup();
       }
     })
   );

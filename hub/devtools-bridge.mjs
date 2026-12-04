@@ -1,23 +1,27 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const HOME_DIR = process.env.USERPROFILE || process.env.HOME || "";
-const DEFAULT_DEVTOOLS_SCRIPT = path.join(
-  HOME_DIR,
-  ".gemini",
-  "config",
-  "mcp-chrome-devtools",
-  "node_modules",
-  "chrome-devtools-mcp",
-  "out",
-  "Default",
-  "gen",
-  "src",
-  "bin",
-  "chrome-devtools-mcp.js"
-);
+const DEFAULT_USER_DATA_DIR = path.join(HOME_DIR || os.tmpdir(), ".cache", "gemini-hub-chrome-profile");
+const DEFAULT_DEVTOOLS_SCRIPT = HOME_DIR
+  ? path.join(
+      HOME_DIR,
+      ".gemini",
+      "config",
+      "mcp-chrome-devtools",
+      "node_modules",
+      "chrome-devtools-mcp",
+      "out",
+      "Default",
+      "gen",
+      "src",
+      "bin",
+      "chrome-devtools-mcp.js"
+    )
+  : "";
 
 let client = null;
 let transport = null;
@@ -25,10 +29,44 @@ let connectingPromise = null;
 let connectedVersion = null;
 let configuredScript = DEFAULT_DEVTOOLS_SCRIPT;
 let configuredNode = process.execPath || "node";
+let configuredBrowserUrl = "auto";
+let configuredWsEndpoint = "";
+let configuredAutoConnect = false;
+let configuredChannel = "";
+let configuredFallbackToLaunch = true;
+let configuredUserDataDir = DEFAULT_USER_DATA_DIR;
+let configuredIsolated = false;
+let activeAttachMode = "disconnected";
+let activeAttachedUrl = null;
+let recentStderr = "";
 
-export function configureDevtoolsBridge(scriptPath, nodeExe) {
-  if (scriptPath) configuredScript = scriptPath;
-  if (nodeExe) configuredNode = nodeExe;
+export function configureDevtoolsBridge(scriptPathOrOpts, nodeExe) {
+  if (scriptPathOrOpts && typeof scriptPathOrOpts === "object") {
+    const o = scriptPathOrOpts;
+    if (typeof o.scriptPath === "string" && o.scriptPath.trim()) configuredScript = o.scriptPath.trim();
+    if (typeof o.nodeExe === "string" && o.nodeExe.trim()) configuredNode = o.nodeExe.trim();
+    if (typeof o.wsEndpoint === "string") {
+      configuredWsEndpoint = o.wsEndpoint.trim();
+    } else if (typeof o.browserUrl === "string" && o.browserUrl.trim()) {
+      // Explicit browserUrl without wsEndpoint clears any stale wsEndpoint override
+      configuredWsEndpoint = "";
+    }
+    if (typeof o.browserUrl === "string") configuredBrowserUrl = o.browserUrl.trim();
+    if (typeof o.autoConnect === "boolean") configuredAutoConnect = o.autoConnect;
+    if (typeof o.channel === "string") configuredChannel = o.channel.trim();
+    if (typeof o.fallbackToLaunch === "boolean") configuredFallbackToLaunch = o.fallbackToLaunch;
+    if (typeof o.userDataDir === "string") {
+      configuredUserDataDir = o.userDataDir.trim() || DEFAULT_USER_DATA_DIR;
+    }
+    if (typeof o.isolated === "boolean") configuredIsolated = o.isolated;
+    return;
+  }
+  if (typeof scriptPathOrOpts === "string" && scriptPathOrOpts.trim()) {
+    configuredScript = scriptPathOrOpts.trim();
+  }
+  if (typeof nodeExe === "string" && nodeExe.trim()) {
+    configuredNode = nodeExe.trim();
+  }
 }
 
 export function getDevtoolsStatus() {
@@ -36,7 +74,14 @@ export function getDevtoolsStatus() {
     scriptPath: configuredScript,
     scriptExists: Boolean(configuredScript) && fs.existsSync(configuredScript),
     connected: Boolean(client),
-    serverVersion: connectedVersion
+    serverVersion: connectedVersion,
+    attachMode: activeAttachMode,
+    attachedUrl: activeAttachedUrl,
+    configuredBrowserUrl,
+    configuredWsEndpoint: Boolean(configuredWsEndpoint),
+    configuredAutoConnect,
+    configuredUserDataDir,
+    configuredIsolated
   };
 }
 
@@ -45,29 +90,101 @@ function resetClient() {
   client = null;
   transport = null;
   connectedVersion = null;
+  activeAttachMode = "disconnected";
+  activeAttachedUrl = null;
   if (oldTransport) {
     oldTransport.close().catch(() => {});
   }
 }
 
-async function ensureConnected() {
+async function probeChromeDebugUrl(browserUrl, timeoutMs = 500) {
+  const base = String(browserUrl || "").replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(base)) return null;
+  try {
+    const res = await fetch(`${base}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data && (data.webSocketDebuggerUrl || data.Browser)) {
+      return { base, browser: data.Browser || "Chrome", ws: data.webSocketDebuggerUrl || null };
+    }
+  } catch {}
+  return null;
+}
+
+async function resolveDevtoolsArgs({ forceIsolated = false } = {}) {
+  const args = [configuredScript];
+
+  if (!forceIsolated && configuredWsEndpoint) {
+    args.push("--wsEndpoint", configuredWsEndpoint);
+    return { args, attachMode: "wsEndpoint", attachedUrl: configuredWsEndpoint };
+  }
+
+  if (!forceIsolated && configuredBrowserUrl && configuredBrowserUrl.toLowerCase() !== "auto") {
+    const probed = await probeChromeDebugUrl(configuredBrowserUrl, 700);
+    if (probed) {
+      args.push("--browserUrl", probed.base);
+      return { args, attachMode: "browserUrl", attachedUrl: probed.base };
+    }
+    if (!configuredFallbackToLaunch) {
+      args.push("--browserUrl", configuredBrowserUrl);
+      return { args, attachMode: "browserUrl-unverified", attachedUrl: configuredBrowserUrl };
+    }
+    console.error(`[devtools-bridge] Debug endpoint ${configuredBrowserUrl} not reachable; falling back to default launch.`);
+  } else if (!forceIsolated && configuredBrowserUrl.toLowerCase() === "auto") {
+    const probed9222 = await probeChromeDebugUrl("http://127.0.0.1:9222", 400);
+    if (probed9222) {
+      args.push("--browserUrl", probed9222.base);
+      return { args, attachMode: "auto-9222", attachedUrl: probed9222.base };
+    }
+  }
+
+  if (!forceIsolated && configuredAutoConnect) {
+    args.push("--autoConnect");
+    if (configuredChannel) args.push("--channel", configuredChannel);
+    return { args, attachMode: "autoConnect", attachedUrl: null };
+  }
+
+  if (configuredChannel) {
+    args.push("--channel", configuredChannel);
+  }
+  if (forceIsolated || configuredIsolated) {
+    args.push("--isolated");
+    return { args, attachMode: "launched-isolated", attachedUrl: null };
+  }
+  if (configuredUserDataDir) {
+    args.push("--userDataDir", configuredUserDataDir);
+  }
+  return { args, attachMode: "launched", attachedUrl: null };
+}
+
+async function ensureConnected({ forceIsolated = false } = {}) {
+  if (forceIsolated && client && activeAttachMode !== "launched-isolated") {
+    resetClient();
+  }
   if (client) return client;
   if (connectingPromise) return connectingPromise;
 
   connectingPromise = (async () => {
     if (!configuredScript || !fs.existsSync(configuredScript)) {
-      throw new Error(`chrome-devtools-mcp script not found at: ${configuredScript}. Configure chromeDevtoolsScript in hub/config.json.`);
+      throw new Error(`chrome-devtools-mcp script not found at: ${configuredScript}. Configure chromeDevtoolsScript in config.json.`);
     }
 
+    const { args, attachMode, attachedUrl } = await resolveDevtoolsArgs({ forceIsolated });
+    recentStderr = "";
     const nextTransport = new StdioClientTransport({
       command: configuredNode,
-      args: [configuredScript],
+      args,
       env: { ...process.env },
-      stderr: "ignore"
+      stderr: "pipe"
     });
+    if (nextTransport.stderr) {
+      nextTransport.stderr.on("data", (chunk) => {
+        recentStderr = (recentStderr + chunk.toString("utf8")).slice(-2048);
+      });
+    }
 
     const nextClient = new Client(
-      { name: "gemini-local-master-hub-devtools-bridge", version: "1.0.0" },
+      { name: "gemini-local-master-hub-devtools-bridge", version: "1.1.0" },
       { capabilities: {} }
     );
 
@@ -76,6 +193,8 @@ async function ensureConnected() {
         client = null;
         transport = null;
         connectedVersion = null;
+        activeAttachMode = "disconnected";
+        activeAttachedUrl = null;
       }
     };
     nextTransport.onerror = (err) => {
@@ -86,12 +205,15 @@ async function ensureConnected() {
       await nextClient.connect(nextTransport);
     } catch (connectErr) {
       nextTransport.close().catch(() => {});
-      throw connectErr;
+      const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-600)}` : "";
+      throw new Error(`${connectErr?.message || connectErr}${stderrNote}`);
     }
     client = nextClient;
     transport = nextTransport;
     connectedVersion = nextClient.getServerVersion?.()?.version || "unknown";
-    console.error(`[devtools-bridge] Connected to chrome-devtools-mcp ${connectedVersion}`);
+    activeAttachMode = attachMode;
+    activeAttachedUrl = attachedUrl;
+    console.error(`[devtools-bridge] Connected to chrome-devtools-mcp ${connectedVersion} (mode=${attachMode}${attachedUrl ? `, url=${attachedUrl}` : ""})`);
     return client;
   })();
 
@@ -105,6 +227,15 @@ async function ensureConnected() {
   }
 }
 
+export async function reconnectDevtoolsBridge(overrideOpts = {}) {
+  if (overrideOpts && typeof overrideOpts === "object") {
+    configureDevtoolsBridge(overrideOpts);
+  }
+  resetClient();
+  await ensureConnected();
+  return getDevtoolsStatus();
+}
+
 function stripUndefined(obj) {
   const out = {};
   for (const [k, v] of Object.entries(obj || {})) {
@@ -113,10 +244,14 @@ function stripUndefined(obj) {
   return out;
 }
 
+function isProfileLockError(text) {
+  return /already running.*(?:chrome-profile|user-?data-?dir|profile)|Use --isolated/i.test(String(text || ""));
+}
+
 export async function callDevtoolsTool(toolName, rawArgs = {}, timeoutMs = 60000) {
   const cleanArgs = stripUndefined(rawArgs);
-  try {
-    const c = await ensureConnected();
+  const invokeOnce = async (forceIsolated = false) => {
+    const c = await ensureConnected({ forceIsolated });
     const res = await c.callTool(
       { name: toolName, arguments: cleanArgs },
       undefined,
@@ -127,15 +262,46 @@ export async function callDevtoolsTool(toolName, rawArgs = {}, timeoutMs = 60000
         Array.isArray(res.content) && res.content.length > 0
           ? res.content
           : [{ type: "text", text: JSON.stringify(res) }],
+      ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
       isError: Boolean(res.isError)
     };
+  };
+
+  try {
+    const first = await invokeOnce(false);
+    if (first.isError && activeAttachMode === "launched") {
+      const firstText = first.content.map((item) => item?.text || "").join("\n");
+      if (isProfileLockError(firstText)) {
+        console.error("[devtools-bridge] Chrome profile locked; resetting bridge and retrying once with --isolated...");
+        resetClient();
+        return await invokeOnce(true);
+      }
+    }
+    return first;
   } catch (err) {
     const msg = err?.message || String(err);
-    if (/closed|EPIPE|EOF|not connected|transport/i.test(msg)) {
+    const wasNonIsolatedLaunch = activeAttachMode === "launched";
+    const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-400)}` : "";
+    if (wasNonIsolatedLaunch && isProfileLockError(`${msg}\n${recentStderr}`)) {
+      try {
+        console.error("[devtools-bridge] Chrome profile locked (exception); resetting bridge and retrying once with --isolated...");
+        resetClient();
+        return await invokeOnce(true);
+      } catch (retryErr) {
+        const retryMsg = retryErr?.message || String(retryErr);
+        const retryStderr = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-400)}` : "";
+        resetClient();
+        return {
+          content: [{ type: "text", text: `[devtools-bridge error calling ${toolName} after --isolated retry] ${retryMsg}${retryStderr}` }],
+          isError: true
+        };
+      }
+    }
+    if (/closed|EPIPE|EOF|not connected|transport|timed?\s*out|timeout/i.test(msg)) {
       resetClient();
     }
     return {
-      content: [{ type: "text", text: `[devtools-bridge error calling ${toolName}] ${msg}` }],
+      content: [{ type: "text", text: `[devtools-bridge error calling ${toolName}] ${msg}${stderrNote}` }],
       isError: true
     };
   }

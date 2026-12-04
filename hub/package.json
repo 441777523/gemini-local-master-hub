@@ -1,10 +1,10 @@
 {
   "name": "gemini-local-master-hub",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "mcpName": "io.github.441777523/gemini-local-master-hub",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "description": "Local Streamable HTTP MCP hub for Gemini Web/Desktop (46 tools): dual-stack browser control, batch search/edit/outline, UTF-8 PowerShell, git & fs ops, cua-driver 0.71.1+ GUI control, WinRT OCR, Vision inspect, and auto update checks.",
+  "description": "Local Streamable HTTP & stdio MCP hub for Gemini Web/Desktop (47 tools): native run_script (Node/Python), dual-stack browser control with DevTools auto-attach & isolated fallback, water-filling batch tools, UTF-8 PowerShell, safe git/fs ops, cua-driver 0.71.1+ GUI control with structuredContent, WinRT OCR, Vision inspect, and managed builds.",
   "bin": {
     "gemini-local-master-hub": "./run-all.mjs",
     "gemini-local-master-hub-server": "./server.mjs"

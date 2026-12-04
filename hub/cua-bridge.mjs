@@ -14,6 +14,7 @@ let transport = null;
 let connectingPromise = null;
 let connectedVersion = null;
 let configuredPath = defaultCuaPath();
+let recentStderr = "";
 
 export function configureCuaBridge(cuaDriverPath) {
   if (cuaDriverPath && typeof cuaDriverPath === "string" && cuaDriverPath.trim()) {
@@ -24,7 +25,7 @@ export function configureCuaBridge(cuaDriverPath) {
 export function getCuaStatus() {
   return {
     binaryPath: configuredPath,
-    binaryExists: fs.existsSync(configuredPath),
+    binaryExists: Boolean(configuredPath) && fs.existsSync(configuredPath),
     connected: Boolean(client),
     serverVersion: connectedVersion
   };
@@ -45,16 +46,22 @@ async function ensureConnected() {
   if (connectingPromise) return connectingPromise;
 
   connectingPromise = (async () => {
-    if (!fs.existsSync(configuredPath)) {
+    if (!configuredPath || !fs.existsSync(configuredPath)) {
       throw new Error(`cua-driver binary not found at: ${configuredPath}`);
     }
 
+    recentStderr = "";
     const nextTransport = new StdioClientTransport({
       command: configuredPath,
       args: ["mcp"],
       env: { ...process.env },
-      stderr: "ignore"
+      stderr: "pipe"
     });
+    if (nextTransport.stderr) {
+      nextTransport.stderr.on("data", (chunk) => {
+        recentStderr = (recentStderr + chunk.toString("utf8")).slice(-2048);
+      });
+    }
 
     const nextClient = new Client(
       { name: "gemini-local-master-hub-cua-bridge", version: "1.0.0" },
@@ -76,7 +83,8 @@ async function ensureConnected() {
       await nextClient.connect(nextTransport);
     } catch (connectErr) {
       nextTransport.close().catch(() => {});
-      throw connectErr;
+      const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-600)}` : "";
+      throw new Error(`${connectErr?.message || connectErr}${stderrNote}`);
     }
     client = nextClient;
     transport = nextTransport;
@@ -103,6 +111,21 @@ function stripUndefined(obj) {
   return out;
 }
 
+const STRUCTURED_TEXT_TOOLS = new Set([
+  "clipboard_read",
+  "clipboard_write",
+  "bring_to_front",
+  "launch_app",
+  "kill_app",
+  "set_window_frame",
+  "browser_prepare",
+  "browser_dialog",
+  "browser_download",
+  "start_recording",
+  "stop_recording",
+  "replay_trajectory"
+]);
+
 export async function callCuaTool(toolName, rawArgs = {}, timeoutMs = 60000) {
   const cleanArgs = stripUndefined(rawArgs);
   try {
@@ -112,19 +135,35 @@ export async function callCuaTool(toolName, rawArgs = {}, timeoutMs = 60000) {
       undefined,
       { timeout: timeoutMs }
     );
+    const baseContent = Array.isArray(res.content) && res.content.length > 0
+      ? [...res.content]
+      : [{ type: "text", text: JSON.stringify(res) }];
+    if (res.structuredContent !== undefined && res.structuredContent !== null) {
+      const existingText = baseContent.filter((item) => item?.type === "text").map((item) => item.text || "").join("\n");
+      const shouldAppendStructured =
+        STRUCTURED_TEXT_TOOLS.has(toolName) ||
+        /\bstructuredContent\b/i.test(existingText);
+      if (shouldAppendStructured) {
+        const structuredJson = JSON.stringify(res.structuredContent, null, 2);
+        if (structuredJson.length <= 16000 || toolName === "clipboard_read") {
+          baseContent.push({ type: "text", text: structuredJson });
+        }
+      }
+    }
     return {
-      content: Array.isArray(res.content) && res.content.length > 0
-        ? res.content
-        : [{ type: "text", text: JSON.stringify(res) }],
+      content: baseContent,
+      ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
       isError: Boolean(res.isError)
     };
   } catch (err) {
+    // If the persistent child died or timed out mid-call, reset so next call reconnects cleanly
     const msg = err?.message || String(err);
-    if (/closed|EPIPE|EOF|not connected|transport/i.test(msg)) {
+    const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-400)}` : "";
+    if (/closed|EPIPE|EOF|not connected|transport|timed?\s*out|timeout/i.test(msg)) {
       resetClient();
     }
     return {
-      content: [{ type: "text", text: `[cua-bridge error calling ${toolName}] ${msg}` }],
+      content: [{ type: "text", text: `[cua-bridge error calling ${toolName}] ${msg}${stderrNote}` }],
       isError: true
     };
   }

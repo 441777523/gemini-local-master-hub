@@ -36,6 +36,7 @@ if (!fs.existsSync(CONFIG_FILE)) {
     allowAllPaths: false,
     allowedRoots: [USER_HOME || process.cwd()],
     defaultWorkspaceDir: USER_HOME || process.cwd(),
+    defaultCwd: USER_HOME || process.cwd(),
     publicDomain: "",
     tunnelName: "gemini-hub",
     agyPath: path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe"),
@@ -43,7 +44,10 @@ if (!fs.existsSync(CONFIG_FILE)) {
     agyHeavyModel: "",
     geminiCliPath: "gemini.cmd",
     cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
+    chromeDevtoolsBrowserUrl: "auto",
     cocosCreatorPath: "",
+    safeCleanupScript: "",
+    disableUpdateCheck: false,
     maxOutputChars: 32000
   };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaultCfg, null, 2), "utf8");
@@ -67,6 +71,11 @@ let mcpBackoffMs = BASE_RESTART_DELAY_MS;
 let cfBackoffMs = BASE_RESTART_DELAY_MS;
 let mcpStableTimer = null;
 let cfStableTimer = null;
+
+function maskSecretPath(p) {
+  if (!p || p.length <= 10) return "/***";
+  return `${p.slice(0, 9)}****`;
+}
 
 function scheduleMcpRestart(reason) {
   if (shuttingDown || mcpTimer) return;
@@ -124,38 +133,39 @@ function startMcpServer() {
 function startTunnel() {
   if (shuttingDown) return;
   let child;
+  const protocol = cfg.tunnelProtocol || "http2";
   if (fs.existsSync(TUNNEL_CFG)) {
     const tunnelName = cfg.tunnelName || "gemini-hub";
     const domain = cfg.publicDomain || "YOUR_DOMAIN";
-    const fullUrl = `https://${domain}${cfg.secretPath}`;
-    fs.writeFileSync(URL_FILE, fullUrl, "utf8");
+    const maskedUrl = `https://${domain}${maskSecretPath(cfg.secretPath)}`;
+    fs.rmSync(URL_FILE, { force: true });
     console.log(`[hub-daemon] Starting permanent Cloudflare Named Tunnel (${domain})...`);
-    console.log(`\n================================================`);
-    console.log(`[READY] Permanent Gemini Custom MCP URL:\n${fullUrl}`);
-    console.log(`================================================\n`);
+    console.log(`[READY] Permanent Gemini Custom MCP Endpoint: ${maskedUrl} (secretPath stored in config.json only)`);
 
     child = spawn(
       cfBin,
-      ["tunnel", "--config", TUNNEL_CFG, "--protocol", "http2", "--no-autoupdate", "run", tunnelName],
+      ["tunnel", "--config", TUNNEL_CFG, "--protocol", protocol, "--no-autoupdate", "run", tunnelName],
       { cwd: ROOT, stdio: "inherit" }
     );
   } else {
     console.log("[hub-daemon] No tunnel-config.yml found; starting temporary Quick Tunnel (trycloudflare.com)...");
     child = spawn(
       cfBin,
-      ["tunnel", "--url", `http://127.0.0.1:${port}`, "--protocol", "http2", "--no-autoupdate"],
+      ["tunnel", "--url", `http://127.0.0.1:${port}`, "--protocol", protocol, "--no-autoupdate"],
       { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }
     );
+    let quickBuf = "";
+    let lastQuickUrl = "";
     const onData = (buf) => {
       const text = buf.toString("utf8");
       process.stdout.write(text);
-      const m = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
-      if (m) {
+      quickBuf = (quickBuf + text).slice(-4096);
+      const m = quickBuf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      if (m && m[0] !== lastQuickUrl) {
+        lastQuickUrl = m[0];
         const fullUrl = `${m[0]}${cfg.secretPath}`;
-        fs.writeFileSync(URL_FILE, fullUrl, "utf8");
-        console.log(`\n================================================`);
-        console.log(`[READY] Temporary Gemini Custom MCP URL:\n${fullUrl}`);
-        console.log(`================================================\n`);
+        try { fs.writeFileSync(URL_FILE, fullUrl, "utf8"); } catch {}
+        console.log(`[READY] Temporary Gemini Custom MCP Endpoint: ${m[0]}${maskSecretPath(cfg.secretPath)} (full URL saved to ${URL_FILE})`);
       }
     };
     child.stdout.on("data", onData);
@@ -202,6 +212,13 @@ function shutdown(sig) {
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("uncaughtException", (err) => {
+  console.error("[hub-daemon] Uncaught exception:", err?.stack || err);
+  shutdown("uncaughtException");
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[hub-daemon] Unhandled rejection:", reason instanceof Error ? (reason.stack || reason.message) : String(reason));
+});
 
 startMcpServer();
 cfTimer = setTimeout(() => {

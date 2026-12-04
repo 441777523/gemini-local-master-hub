@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.441777523/gemini-local-master-hub",
   "title": "Gemini Local Master Hub",
-  "description": "Windows local MCP hub (46 tools): browser, batch code tools, PowerShell, GUI, WinRT OCR & agents.",
-  "version": "1.4.1",
+  "description": "Windows local MCP hub (47 tools): run_script, browser DevTools/CUA, batch tools, PowerShell, GUI, WinRT OCR & agents.",
+  "version": "1.5.0",
   "websiteUrl": "https://github.com/441777523/gemini-local-master-hub",
   "repository": {
     "url": "https://github.com/441777523/gemini-local-master-hub",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "gemini-local-master-hub",
-      "version": "1.4.1",
+      "version": "1.5.0",
       "runtimeHint": "npx",
       "packageArguments": [
         {

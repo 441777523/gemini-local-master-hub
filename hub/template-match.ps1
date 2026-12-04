@@ -30,6 +30,7 @@ public static class FastTemplateMatcher {
             int gOff = y * w;
             for (int x = 0; x < w; x++) {
                 int p = rowOff + x * 3;
+                // BGR -> luminance
                 gray[gOff + x] = (byte)((raw[p + 2] * 77 + raw[p + 1] * 150 + raw[p] * 29) >> 8);
             }
         }
@@ -53,6 +54,7 @@ public static class FastTemplateMatcher {
         }
         double sVar = sSq - (sSum * sSum) / n;
         if (sVar < 1e-6) return 0.0;
+        // Scale tNorm when strided
         double denom = Math.Sqrt(sVar) * tNorm;
         return denom > 1e-6 ? dot / denom : 0.0;
     }
@@ -102,6 +104,7 @@ public static class FastTemplateMatcher {
                     ComputeTemplateStats(tGray, tw, th, coarseStep, out cMean, out cNorm);
                     if (cNorm < 1e-6) continue;
 
+                    // Keep top 5 coarse candidates
                     int maxC = 5;
                     double[] topS = new double[maxC];
                     int[] topX = new int[maxC];
@@ -128,6 +131,7 @@ public static class FastTemplateMatcher {
                         }
                     }
 
+                    // Fine refine around top candidates at step=1
                     double fMean, fNorm;
                     ComputeTemplateStats(tGray, tw, th, 1, out fMean, out fNorm);
                     if (fNorm < 1e-6) continue;
@@ -170,5 +174,18 @@ public static class FastTemplateMatcher {
 }
 "@
 
-$scaleVals = @($Scales -split ',' | ForEach-Object { [double]($_.Trim()) })
+$scaleVals = [double[]]@(
+  $Scales -split ',' |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_.Length -gt 0 } |
+    ForEach-Object {
+      $v = 0.0
+      if ([double]::TryParse($_, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -gt 0.05 -and $v -le 5.0) {
+        $v
+      }
+    }
+)
+if ($scaleVals.Length -eq 0) {
+  throw "No valid scale factors (expected positive numbers in 0.05..5.0, e.g. '1.0' or '0.8,1.0,1.2')."
+}
 [FastTemplateMatcher]::Match($ScreenPath, $TemplatePath, $Threshold, $scaleVals)
