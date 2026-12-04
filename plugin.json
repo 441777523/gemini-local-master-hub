@@ -1,7 +1,7 @@
 {
   "name": "gemini-local-master-hub",
   "displayName": "Gemini Local Master Hub",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Turn Gemini Web/Desktop into a full local Windows master controller (46 tools): dual-stack browser automation (cua-driver + chrome-devtools-mcp), batch search/read/edit/outline, parallel checks, project bootstrap, UTF-8 PowerShell, safe fs_manage & git_action, project diagnostics, incremental async tasks with stdin & auto orphan cleanup, cua-driver 0.71.1+ GUI control, zero-dependency WinRT OCR, .NET template matching, regional-crop Vision inspect, and automatic GitHub release update notifications over Cloudflare Tunnel.",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/441777523/gemini-local-master-hub",

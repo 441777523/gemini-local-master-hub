@@ -1,0 +1,14 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      GEMINI_HUB_DATA_DIR:
+        type: string
+        description: Optional custom data directory for config, tasks, and logs.
+  commandFunction: |-
+    (config) => ({
+      command: "npx",
+      args: ["-y", "gemini-local-master-hub", "--stdio"],
+      env: config.GEMINI_HUB_DATA_DIR ? { GEMINI_HUB_DATA_DIR: config.GEMINI_HUB_DATA_DIR } : {}
+    })

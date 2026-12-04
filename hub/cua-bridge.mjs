@@ -81,7 +81,7 @@ async function ensureConnected() {
     client = nextClient;
     transport = nextTransport;
     connectedVersion = nextClient.getServerVersion?.()?.version || "unknown";
-    console.log(`[cua-bridge] Connected to cua-driver ${connectedVersion}`);
+    console.error(`[cua-bridge] Connected to cua-driver ${connectedVersion}`);
     return client;
   })();
 

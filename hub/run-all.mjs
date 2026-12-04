@@ -4,6 +4,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+if (process.argv.includes("--stdio") || process.env.MCP_TRANSPORT === "stdio") {
+  await import("./server.mjs");
+  await new Promise(() => {});
+}
+
 const ROOT = path.resolve(import.meta.dirname);
 const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");

@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { configureCuaBridge, callCuaTool, getCuaStatus, closeCuaBridge } from "./cua-bridge.mjs";
 import { configureDevtoolsBridge, callDevtoolsTool, getDevtoolsStatus, closeDevtoolsBridge } from "./devtools-bridge.mjs";
@@ -29,7 +30,8 @@ import {
   pruneHubStorage
 } from "./local-tools.mjs";
 
-const HUB_VERSION = "1.4.0";
+const HUB_VERSION = "1.4.1";
+const IS_STDIO_MODE = process.argv.includes("--stdio") || process.env.MCP_TRANSPORT === "stdio";
 const GITHUB_REPO = "441777523/gemini-local-master-hub";
 const ROOT_DIR = path.resolve(import.meta.dirname);
 const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
@@ -181,7 +183,7 @@ async function checkForUpdates() {
         checkedAt: new Date().toISOString()
       };
       if (avail) {
-        console.log(`\n[update] New version v${latest} available (current v${HUB_VERSION})! Run 'git pull' or download: ${updateState.releaseUrl}\n`);
+        console.error(`\n[update] New version v${latest} available (current v${HUB_VERSION})! Run 'git pull' or download: ${updateState.releaseUrl}\n`);
       }
     }
   } catch {
@@ -307,8 +309,10 @@ function spawnAsyncJob({ prefix, exe, args, cwd, label, shell = false, env }) {
 
 reconcileOrphanedTasks();
 pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR });
-checkForUpdates().catch(() => {});
-setInterval(() => checkForUpdates().catch(() => {}), 24 * 60 * 60 * 1000).unref();
+if (!IS_STDIO_MODE) {
+  checkForUpdates().catch(() => {});
+  setInterval(() => checkForUpdates().catch(() => {}), 24 * 60 * 60 * 1000).unref();
+}
 
 async function captureToTempPng({ pid, window_id }) {
   const file = path.join(TMP_CAPTURES_DIR, `cap_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`);
@@ -1875,10 +1879,21 @@ process.on("unhandledRejection", (reason) => {
   try { audit("unhandled_rejection", msg.slice(0, 500)); } catch {}
 });
 
-httpServer.listen(config.port || 28790, config.host || "127.0.0.1", () => {
-  console.log(`[gemini-local-master-hub] Listening on http://${config.host || "127.0.0.1"}:${config.port || 28790}${maskSecretPath(config.secretPath)}`);
-  console.log(`[gemini-local-master-hub] Health check: http://${config.host || "127.0.0.1"}:${config.port || 28790}/health`);
-});
+if (IS_STDIO_MODE) {
+  const stdioServer = createMcpServer();
+  const stdioTransport = new StdioServerTransport();
+  stdioServer.connect(stdioTransport).then(() => {
+    console.error(`[gemini-local-master-hub] Running in stdio MCP mode (v${HUB_VERSION})`);
+  }).catch((err) => {
+    console.error("[gemini-local-master-hub] Failed to start stdio MCP transport:", err?.stack || err);
+    process.exit(1);
+  });
+} else {
+  httpServer.listen(config.port || 28790, config.host || "127.0.0.1", () => {
+    console.log(`[gemini-local-master-hub] Listening on http://${config.host || "127.0.0.1"}:${config.port || 28790}${maskSecretPath(config.secretPath)}`);
+    console.log(`[gemini-local-master-hub] Health check: http://${config.host || "127.0.0.1"}:${config.port || 28790}/health`);
+  });
+}
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {

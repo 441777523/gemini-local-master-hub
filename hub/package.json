@@ -1,6 +1,7 @@
 {
   "name": "gemini-local-master-hub",
-  "version": "1.4.0",
+  "version": "1.4.1",
+  "mcpName": "io.github.441777523/gemini-local-master-hub",
   "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Local Streamable HTTP MCP hub for Gemini Web/Desktop (46 tools): dual-stack browser control, batch search/edit/outline, UTF-8 PowerShell, git & fs ops, cua-driver 0.71.1+ GUI control, WinRT OCR, Vision inspect, and auto update checks.",
@@ -27,7 +28,9 @@
     "gemini-desktop",
     "antigravity",
     "windows",
+    "windows-automation",
     "cua",
+    "stdio",
     "cloudflare-tunnel"
   ],
   "homepage": "https://github.com/441777523/gemini-local-master-hub",
@@ -42,11 +45,9 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "os": [
-    "win32"
-  ],
   "scripts": {
     "start": "node server.mjs",
+    "start:stdio": "node server.mjs --stdio",
     "daemon": "node run-all.mjs"
   },
   "dependencies": {

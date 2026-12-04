@@ -91,7 +91,7 @@ async function ensureConnected() {
     client = nextClient;
     transport = nextTransport;
     connectedVersion = nextClient.getServerVersion?.()?.version || "unknown";
-    console.log(`[devtools-bridge] Connected to chrome-devtools-mcp ${connectedVersion}`);
+    console.error(`[devtools-bridge] Connected to chrome-devtools-mcp ${connectedVersion}`);
     return client;
   })();
 
