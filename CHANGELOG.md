@@ -4,6 +4,38 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [1.6.0] - 2026-12-07
+
+### Highlights
+- **48 Tools**: new pluggable **`dispatch_agent`** — Gemini can hand tasks to whichever local CLI agents *the user chooses* (Claude Code, Codex, Cline, OpenCode, Aider, DSH, Antigravity, Gemini CLI, or any custom CLI defined in `config.json -> agents`).
+- **User-chosen agent setup**: `scripts/setup.ps1 -ScanAgents` detects installed agents and writes `hub/agents-detected.json`; `-EnableAgents` / `-DisableAgents` apply the user's choice. The `setup-gemini-hub` skill now instructs the installing AI to show the scan and ask the user which agents to enable.
+- **Full bridge parity**: `browser_cua` adds `set_input_files` / `pointer` / `motion_policy` (cua-driver 0.73.1+); `browser_devtools` exposes all 33 chrome-devtools-mcp actions (upload_file, hover, drag, Lighthouse, performance traces, heap snapshots, logpoints, screencast); `desktop_window_control` adds `list_apps`, cursor/zoom/page, `get_accessibility_tree`, `health_report`, `verify_state`, `check_permissions`, `get_recording_state`, cua `run_script`.
+
+### Fixed
+- **`dispatch_gemini_cli` blocked Google OAuth users**: it refused to start without `GEMINI_API_KEY` and force-injected a key over OAuth logins. New `geminiCliAuthMode` (`auto` | `oauth` | `api_key`) auto-detects `~/.gemini/oauth_creds.json` / `oauth-personal`.
+- **Gemini CLI global installs ran through `cmd.exe`** (quote/newline mangling): the hub now resolves the `.cmd` shim to `node bundle/gemini.js` (or the real `.exe`) for any install location; set `geminiCliDefaultModel` to avoid 404s from retired defaults.
+- **Agent executable resolution**: `where.exe` results now prefer `.exe/.cmd/.bat`, skip extensionless/`.ps1` shims, and fall back to the fresh registry PATH when the daemon's PATH is stale. DSH's Electron launcher is unwrapped to `DeepSeek Harness.exe --expose-internals cli.js` so multi-line prompts survive.
+- **PowerShell `#< CLIXML` progress noise**: `run_shell` / `run_checks` set `$ProgressPreference = 'SilentlyContinue'`.
+- **Silent head truncation of long sync output**: `run_shell` / `run_script` now keep head + tail and spill the full output to `tmp_captures/spills/*.log` with the path in the result.
+- **`local_memory(read)` dumped the whole memory file** (40KB+): reads are now bounded (default 12,000 chars, newest tail, `maxChars` / `tailLines` options) and include `MEMORY.gemini.md`.
+
+### Added / Improved
+- `edit_file` / `batch_edit` save a pre-edit backup (`backupPath`); undo with `fs_manage(action='restore_backup')` (restricted to the hub backup directory; 7-day auto-prune).
+- `grep_search` uses ripgrep automatically when available (`rgPath` or PATH), falling back to the pure-Node engine (always used when `contextLines > 0`).
+- `dispatch_agent(action='list_skills' | 'read_skill')` discovers local `SKILL.md` skills (`~/.agents`, `~/.claude`, `~/.codex`, `~/.gemini` plugin skills, plus `skillDirs`).
+- Per-agent `env` overrides (e.g. a dedicated proxy for Gemini CLI) also apply to the built-in `agy` / `gemini` runners.
+- `cocos_build` optional `cocosBuildArgMode: "inline"` passes primitive build options as semicolon-joined args (avoids hangs seen with `configPath` + `bundleConfigs`); configs with nested keys (`packages`, `bundleConfigs`) automatically stay on `configPath` so the WeChat appid and subpackages are never dropped. Platforms now include `web-desktop` and `bytedance-mini-game`.
+- Daemon child processes start with `windowsHide: true` (no console flashes).
+
+### Fixed during pre-release cross-review (Gemini live test over the public tunnel)
+- `dispatch_agent(list_skills)` skipped Windows junction/symlink skill folders (e.g. `~/.claude/skills`, `~/.codex/skills`); now resolved via `stat`, de-duplicated by real path, and `~/.dsh/skills` is scanned too (34 → 57 skills on the test machine).
+- `list_tasks(prefix="dsh")` missed tasks created by `dispatch_agent` (IDs `ag_<agent>_…`); prefix now matches them.
+- ripgrep fast path capped at 50 hits per file and could report `truncated: false` on cut results; it now fetches `maxResults + 1` and reports truncation honestly. `batch_search` grep queries use ripgrep too.
+- Codex detection now also finds the Windows desktop client (`%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`) in both the hub and `setup.ps1`.
+- `tools/list` drops the per-tool `$schema` boilerplate and shorter descriptions for the new tools: 46.9 KB → 43.7 KB despite the extra tool.
+
+---
+
 ## [1.5.0] - 2026-12-05
 
 ### Highlights

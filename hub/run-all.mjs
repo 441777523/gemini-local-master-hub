@@ -43,6 +43,9 @@ if (!fs.existsSync(CONFIG_FILE)) {
     agyStandardModel: "",
     agyHeavyModel: "",
     geminiCliPath: "gemini.cmd",
+    geminiCliAuthMode: "auto",
+    geminiCliDefaultModel: "",
+    agents: {},
     cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
     chromeDevtoolsBrowserUrl: "auto",
     cocosCreatorPath: "",
@@ -112,7 +115,8 @@ function startMcpServer() {
   console.log("[hub-daemon] Starting Local Master Hub MCP server...");
   const child = spawn(process.execPath, [path.join(ROOT, "server.mjs")], {
     cwd: ROOT,
-    stdio: "inherit"
+    stdio: "inherit",
+    windowsHide: true
   });
   mcpChild = child;
   if (mcpStableTimer) clearTimeout(mcpStableTimer);
@@ -145,14 +149,14 @@ function startTunnel() {
     child = spawn(
       cfBin,
       ["tunnel", "--config", TUNNEL_CFG, "--protocol", protocol, "--no-autoupdate", "run", tunnelName],
-      { cwd: ROOT, stdio: "inherit" }
+      { cwd: ROOT, stdio: "inherit", windowsHide: true }
     );
   } else {
     console.log("[hub-daemon] No tunnel-config.yml found; starting temporary Quick Tunnel (trycloudflare.com)...");
     child = spawn(
       cfBin,
       ["tunnel", "--url", `http://127.0.0.1:${port}`, "--protocol", protocol, "--no-autoupdate"],
-      { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }
+      { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
     );
     let quickBuf = "";
     let lastQuickUrl = "";

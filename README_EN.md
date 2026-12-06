@@ -8,11 +8,11 @@
 
 [中文文档](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [llms.txt](./llms.txt)
 
-> **Turn Gemini Web, Gemini Desktop, mobile browsers, and any stdio MCP client into a full local Windows master controller (47 tools) — featuring native shell-free `run_script` (Node.js/Python), dual-stack browser control with DevTools auto-attach & profile isolation, fair-quota batch tools, `cua-driver` GUI automation with full `structuredContent` passthrough, local WinRT OCR & Vision inspect, and multi-agent async orchestration (`v1.5.0`).**
+> **Turn Gemini Web, Gemini Desktop, mobile browsers, and any stdio MCP client into a full local Windows master controller (48 tools) — featuring a pluggable user-selectable `dispatch_agent` (Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI / custom CLIs), native shell-free `run_script` (Node.js/Python), full `cua-driver 0.73.1+` & 33-action Chrome DevTools bridges, fair-quota batch tools, bounded shared memory, local WinRT OCR & Vision inspect (`v1.6.0`).**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 
-**Gemini Local Master Hub** wraps your local Windows filesystem, native Node/Python script runner, UTF-8 PowerShell, dual-stack browser bridges (`cua-driver 0.71.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and local CLI agents (`Antigravity` / `Gemini CLI`) into a single **Streamable HTTP & stdio MCP server** exposed safely through a permanent **Cloudflare Named Tunnel**.
+**Gemini Local Master Hub** wraps your local Windows filesystem, native Node/Python script runner, UTF-8 PowerShell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** exposed safely through a permanent **Cloudflare Named Tunnel**.
 
 ---
 
@@ -26,7 +26,13 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## What's New in `v1.5.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v1.6.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **`dispatch_agent` (Tool #48)** — dispatch to the local CLI agents *you* enable in `config.json -> agents` (built-in presets: `claude`, `codex`, `cline`, `opencode`, `aider`, `dsh`, `agy`, `gemini`; any custom CLI via `command` + `args` template). `setup.ps1 -ScanAgents [-EnableAgents claude,dsh]` detects and applies your choice; the setup skill asks you which agents to enable. Also lists/reads local `SKILL.md` skills.
+- **Gemini CLI fixed** — Google OAuth login supported (`geminiCliAuthMode: auto|oauth|api_key`), global `.cmd` shims unwrapped to `node gemini.js`, configurable default model.
+- **Full bridge parity** — `browser_cua` file upload / pointer; all 33 `browser_devtools` actions (upload_file, hover, Lighthouse, performance traces…); `desktop_window_control` diagnostics (`health_report`, `verify_state`, cursor, zoom…).
+- **Safer output & edits** — head+tail with full-output spill files, no more `#< CLIXML` noise, bounded `local_memory` reads, `edit_file` backups with `fs_manage(restore_backup)`, ripgrep-accelerated `grep_search`.
+
+## What's New in `v1.5.0`
 - **Native Shell-Free `run_script` (Tool #47)**: Run Node.js (CJS/ESM) and Python scripts directly via temp script files — completely avoids Windows PowerShell 5.1 double-quote stripping.
 - **DevTools & CUA Bridge Overhaul**:
   - `browser_devtools` auto-probes `127.0.0.1:9222`, supports custom `browserUrl`/`wsEndpoint`/`autoConnect`, launches Chrome with a dedicated profile (`~/.cache/gemini-hub-chrome-profile`), and auto-retries with `--isolated` if a profile lock occurs.
@@ -52,14 +58,14 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## Toolset Overview (46 General Tools + 1 Optional Engine Tool = 47 Tools)
+## Toolset Overview (47 General Tools + 1 Optional Engine Tool = 48 Tools)
 
 | Category | Tools | Highlights |
 | :--- | :--- | :--- |
 | **Code, Batch & Filesystem (16)** | `project_bootstrap`, `list_dir`, `code_outline`, `batch_outline`, `read_file`, `batch_read`, `write_file`, `edit_file`, `batch_edit`, `find_files`, `grep_search`, `batch_search`, `fs_manage`, `git_inspect`, `git_action`, `project_diagnostics` | Pure Node.js, water-filling fair quotas, streaming >10 MB reads, Windows case-normalized atomic multi-file edits with rollback & post-edit `verify`, trash-backed delete, non-interactive whitelisted Git ops |
-| **Scripts, System, Memory & Agents (14)** | `run_script`, `run_shell`, `run_checks`, `manage_process`, `local_memory`, `dispatch_antigravity`, `dispatch_gemini_cli`, `wait_task`, `get_task_status`, `list_tasks`, `cancel_task`, `list_antigravity_conversations`, `read_conversation_transcript`, `cocos_build` *(optional)* | Shell-free Node/Python `run_script`, UTF-16LE `-EncodedCommand` PowerShell, parallel checks with tree-kill timeouts, WMI detached services, shared `MEMORY.md`, multi-task `wait_task(any/all)`, newest-first `list_tasks`, managed `cocos_build` |
-| **Dual-Stack Browser (2)** | `browser_cua`, `browser_devtools` | Human-like browser automation via `cua-driver 0.71.1+` + Chrome DevTools (`chrome-devtools-mcp`) with auto-attach (`9222`), dedicated profile & `--isolated` retry |
-| **Desktop GUI Control (12)** | `desktop_list_windows`, `desktop_get_window_state`, `desktop_get_desktop_state`, `desktop_bring_to_front`, `desktop_click`, `desktop_drag`, `desktop_type_text`, `desktop_hotkey`, `desktop_scroll`, `desktop_clipboard`, `desktop_run_steps`, `desktop_window_control` | Persistent `cua-driver 0.71.1+` bridge on `WinSta0\Default` with `structuredContent` passthrough, full clipboard text/image/file support, window frame/menu/value control & recording |
+| **Scripts, System, Memory & Agents (15)** | `dispatch_agent`, `run_script`, `run_shell`, `run_checks`, `manage_process`, `local_memory`, `dispatch_antigravity`, `dispatch_gemini_cli`, `wait_task`, `get_task_status`, `list_tasks`, `cancel_task`, `list_antigravity_conversations`, `read_conversation_transcript`, `cocos_build` *(optional)* | User-selectable multi-agent dispatch (Claude/Codex/Cline/OpenCode/Aider/DSH/Antigravity/Gemini CLI/custom), shell-free Node/Python `run_script`, UTF-16LE `-EncodedCommand` PowerShell with head+tail spill, parallel checks, WMI detached services, bounded shared `MEMORY.md`, multi-task `wait_task(any/all)`, managed `cocos_build` |
+| **Dual-Stack Browser (2)** | `browser_cua`, `browser_devtools` | Human-like browser automation via `cua-driver 0.73.1+` (incl. file upload) + all 33 Chrome DevTools actions (`chrome-devtools-mcp`) with auto-attach (`9222`), dedicated profile & `--isolated` retry |
+| **Desktop GUI Control (12)** | `desktop_list_windows`, `desktop_get_window_state`, `desktop_get_desktop_state`, `desktop_bring_to_front`, `desktop_click`, `desktop_drag`, `desktop_type_text`, `desktop_hotkey`, `desktop_scroll`, `desktop_clipboard`, `desktop_run_steps`, `desktop_window_control` | Persistent `cua-driver 0.73.1+` bridge on `WinSta0\Default` with `structuredContent` passthrough, clipboard text/image/file, window/menu/value control, diagnostics (`health_report`, `verify_state`) & recording |
 | **Local Vision (3)** | `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Offline Windows WinRT OCR, zero-Python `.NET` C# NCC template matching, local Gemini Flash vision-to-pixel coordinates with regional `crop` & `curl -K` header-only API key protection |
 
 ---
@@ -74,7 +80,7 @@ npx -y gemini-local-master-hub --stdio
 ### Option B — Full HTTP MCP + Cloudflare Tunnel (Gemini Web / Desktop / Mobile)
 1. **Prerequisites**:
    - [Node.js 20+](https://nodejs.org/)
-   - Standalone **`cua-driver 0.71.1+`** (`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`)
+   - Standalone **`cua-driver 0.73.1+`** (`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`)
    - [`cloudflared.exe`](https://github.com/cloudflare/cloudflared/releases) placed in `hub/bin/cloudflared.exe` (or on `PATH`)
    - *(Optional)* `GEMINI_API_KEY` (or separate `visionGeminiApiKey` / `geminiCliApiKey` in `hub/config.json`)
 2. **Clone & Initialize**:
@@ -83,7 +89,7 @@ npx -y gemini-local-master-hub --stdio
    cd gemini-local-master-hub
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -AllowedRoots @("D:\projects") -RegisterTask
    ```
-   > `setup.ps1` generates a BOM-free `hub/config.json` with a random `secretPath`. You can optionally configure `agyStandardModel` / `agyHeavyModel` (run `agy models` to list IDs) and change them anytime.
+   > `setup.ps1` generates a BOM-free `hub/config.json` with a random `secretPath` and scans which local CLI agents are installed. Choose the ones Gemini may dispatch work to with `-EnableAgents claude,dsh` (or edit `hub/config.json -> agents`). You can optionally configure `agyStandardModel` / `agyHeavyModel` (run `agy models` to list IDs) and change them anytime.
 3. **Verify End-to-End**:
    ```powershell
    node .\scripts\verify.mjs

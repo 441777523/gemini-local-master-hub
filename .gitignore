@@ -16,6 +16,9 @@ hub/audit.log
 hub/*.log
 hub/tasks/
 hub/tmp_captures/
+hub/edit_backups/
+hub/trash/
+hub/agents-detected.json
 
 # Downloaded binaries (install via setup script, do not commit)
 hub/bin/

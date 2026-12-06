@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawn, execFile } from "node:child_process";
+import { spawn, spawnSync, execFile } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -30,11 +30,14 @@ import {
   projectBootstrapSafe,
   pruneHubStorage,
   buildPowershellInvocation,
-  prepareTempScriptFile
+  prepareTempScriptFile,
+  configureEditBackupDir,
+  resolveRipgrepPath,
+  grepSearchRipgrep
 } from "./local-tools.mjs";
 
 const ROOT_DIR = path.resolve(import.meta.dirname);
-let HUB_VERSION = "1.5.0";
+let HUB_VERSION = "1.6.0";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -59,6 +62,8 @@ const BRAIN_DIR = path.join(USER_HOME, ".gemini", "antigravity", "brain");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(TASKS_DIR, { recursive: true });
 fs.mkdirSync(TMP_CAPTURES_DIR, { recursive: true });
+const SPILL_DIR = path.join(DATA_DIR, "tmp_captures", "spills");
+configureEditBackupDir(path.join(DATA_DIR, "edit_backups"));
 
 function execFileAsync(exe, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -133,6 +138,9 @@ function loadOrCreateConfig() {
     agyStandardModel: "",
     agyHeavyModel: "",
     geminiCliPath: "gemini.cmd",
+    geminiCliAuthMode: "auto",
+    geminiCliDefaultModel: "",
+    agents: {},
     cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
     chromeDevtoolsBrowserUrl: "auto",
     cocosCreatorPath: "",
@@ -468,6 +476,592 @@ function resolveAgyEffort(model, requestedEffort) {
   };
 }
 
+function readFreshConfigSafe() {
+  try {
+    if (fs.existsSync(CONFIG_PATH)) {
+      return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
+    }
+  } catch {}
+  return config;
+}
+
+let FRESH_PATH_CACHE = { at: 0, dirs: [] };
+function getFreshPathDirs() {
+  if (process.platform !== "win32") return [];
+  if (Date.now() - FRESH_PATH_CACHE.at < 60000) return FRESH_PATH_CACHE.dirs;
+  const dirs = [];
+  try {
+    // Use PowerShell with UTF-8 output so non-ASCII (e.g. Chinese) PATH entries survive; reg.exe prints in the OEM codepage
+    const ps = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; [Environment]::GetEnvironmentVariable('Path','User'); [Environment]::GetEnvironmentVariable('Path','Machine')";
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", windowsHide: true, timeout: 6000 });
+    for (const line of (r.stdout || "").split(/\r?\n/)) {
+      for (const raw of line.split(";")) {
+        const expanded = raw.trim().replace(/%([^%]+)%/g, (_, v) => process.env[v] ?? `%${v}%`);
+        if (expanded && !expanded.includes("%")) dirs.push(expanded);
+      }
+    }
+  } catch {}
+  FRESH_PATH_CACHE = { at: Date.now(), dirs: [...new Set(dirs)] };
+  return FRESH_PATH_CACHE.dirs;
+}
+
+function mergeFreshPath(envPath = "") {
+  const cur = String(envPath || "").split(path.delimiter).filter(Boolean);
+  const curLower = new Set(cur.map((d) => d.toLowerCase()));
+  const extra = getFreshPathDirs().filter((d) => !curLower.has(d.toLowerCase()));
+  return extra.length ? [...cur, ...extra].join(path.delimiter) : envPath;
+}
+
+// Resolve patterns like C:\...\bin\*\codex.exe (single '*' segment), picking the newest match
+function resolveGlobCandidate(patterns) {
+  for (const pattern of patterns) {
+    const parts = pattern.split(/[\\/]/);
+    const starIdx = parts.indexOf("*");
+    if (starIdx < 0) {
+      if (fs.existsSync(pattern)) return pattern;
+      continue;
+    }
+    const base = parts.slice(0, starIdx).join(path.sep);
+    const rest = parts.slice(starIdx + 1).join(path.sep);
+    try {
+      const hits = fs.readdirSync(base, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => path.join(base, d.name, rest))
+        .filter((p) => fs.existsSync(p))
+        .map((p) => ({ p, m: fs.statSync(p).mtimeMs }))
+        .sort((a, b) => b.m - a.m);
+      if (hits.length) return hits[0].p;
+    } catch {}
+  }
+  return null;
+}
+
+const EXEC_RESOLVE_CACHE = new Map();
+function resolveExecutablePath(cmdOrPath) {
+  const key = String(cmdOrPath || "").trim().toLowerCase();
+  const hit = EXEC_RESOLVE_CACHE.get(key);
+  if (hit && Date.now() - hit.at < 60000 && (hit.value === null || fs.existsSync(hit.value))) return hit.value;
+  const value = resolveExecutablePathUncached(cmdOrPath);
+  EXEC_RESOLVE_CACHE.set(key, { at: Date.now(), value });
+  return value;
+}
+
+function resolveExecutablePathUncached(cmdOrPath) {
+  const raw = String(cmdOrPath || "").trim();
+  if (!raw) return null;
+  if (/[\\/]/.test(raw)) {
+    const abs = path.resolve(raw);
+    return fs.existsSync(abs) ? abs : null;
+  }
+  try {
+    const locator = process.platform === "win32" ? "where.exe" : "which";
+    const res = spawnSync(locator, [raw], { windowsHide: true, encoding: "utf8", timeout: 3000 });
+    if (res.status === 0 && res.stdout) {
+      const lines = res.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const runnable = process.platform === "win32"
+        ? lines.filter((p) => /\.(exe|cmd|bat|com)$/i.test(p))
+        : lines;
+      const found = runnable.find((p) => fs.existsSync(p));
+      if (found) return found;
+    }
+  } catch {}
+  // Fallback: daemon PATH may be stale (started before the user installed the CLI) — consult fresh registry PATH
+  if (process.platform === "win32") {
+    const exts = /\.[a-z0-9]+$/i.test(raw) ? [""] : [".exe", ".cmd", ".bat", ".com"];
+    for (const dir of getFreshPathDirs()) {
+      for (const ext of exts) {
+        const candidate = path.join(dir, raw + ext);
+        if (/\.(exe|cmd|bat|com)$/i.test(candidate) && fs.existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveCmdShimTarget(resolvedBin, knownRelJsPaths = []) {
+  if (!resolvedBin) return null;
+  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(resolvedBin)) {
+    const binDir = path.dirname(resolvedBin);
+    for (const rel of knownRelJsPaths) {
+      const candidate = path.resolve(binDir, rel);
+      if (fs.existsSync(candidate)) {
+        return { exe: process.execPath, argsPrefix: [candidate], unwrapped: "node-known" };
+      }
+    }
+    try {
+      const st = fs.statSync(resolvedBin);
+      if (st.size <= 4096) {
+        const text = fs.readFileSync(resolvedBin, "utf8");
+        const exeMatch = text.match(/^\s*["']?%dp0%[\\/]([^"'\r\n]+?\.(?:exe|com))["']?\s+%\*\s*$/im);
+        if (exeMatch) {
+          const exePath = path.resolve(binDir, exeMatch[1]);
+          if (fs.existsSync(exePath)) {
+            return { exe: exePath, argsPrefix: [], unwrapped: "exe-shim" };
+          }
+        }
+        const jsMatch = text.match(/["']?%_prog%["']?\s+["']?%dp0%[\\/]([^"'\r\n]+?)["']?\s+%\*\s*$/im);
+        if (jsMatch) {
+          const jsPath = path.resolve(binDir, jsMatch[1]);
+          if (fs.existsSync(jsPath) && fs.statSync(jsPath).isFile()) {
+            return { exe: process.execPath, argsPrefix: [jsPath], unwrapped: "node-shim" };
+          }
+        }
+        // DeepSeek Harness (dsh) launcher: Electron-as-node + bundled cli.js
+        if (/DeepSeek Harness\.exe/i.test(text) && /dsh-desktop-host/i.test(text)) {
+          const hostExe = path.resolve(binDir, "..", "..", "..", "..", "DeepSeek Harness.exe");
+          const rel = ["dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js"];
+          const entryCandidates = [
+            path.resolve(binDir, "..", "..", "..", "app.asar", ...rel),
+            path.resolve(binDir, "..", "..", "..", "app.asar.unpacked", ...rel),
+            path.resolve(binDir, "..", "..", "..", "app", ...rel)
+          ];
+          const entry = entryCandidates.find((p) => fs.existsSync(p)) || entryCandidates[0];
+          if (fs.existsSync(hostExe)) {
+            return { exe: hostExe, argsPrefix: ["--expose-internals", entry], env: { ELECTRON_RUN_AS_NODE: "1" }, unwrapped: "dsh-electron" };
+          }
+        }
+      }
+    } catch {}
+  }
+  return { exe: resolvedBin, argsPrefix: [], unwrapped: "direct" };
+}
+
+function detectGeminiCliAuth(cfg = config) {
+  const rawMode = String(cfg.geminiCliAuthMode || process.env.GEMINI_CLI_AUTH_MODE || "auto").trim().toLowerCase();
+  const mode = ["auto", "oauth", "api_key"].includes(rawMode) ? rawMode : "auto";
+  const oauthCredsPath = USER_HOME ? path.join(USER_HOME, ".gemini", "oauth_creds.json") : "";
+  const settingsPath = USER_HOME ? path.join(USER_HOME, ".gemini", "settings.json") : "";
+  const hasOauthCreds = Boolean(oauthCredsPath) && fs.existsSync(oauthCredsPath);
+  let selectedType = "";
+  try {
+    if (settingsPath && fs.existsSync(settingsPath)) {
+      const s = JSON.parse(fs.readFileSync(settingsPath, "utf8").replace(/^\uFEFF/, ""));
+      selectedType = String(s?.security?.auth?.selectedType || "").trim().toLowerCase();
+    }
+  } catch {}
+  const explicitCliKey = String(cfg.geminiCliApiKey || process.env.GEMINI_CLI_API_KEY || "").trim();
+  const fallbackKey = String(cfg.geminiApiKey || process.env.GEMINI_API_KEY || "").trim();
+  const apiKey = explicitCliKey || fallbackKey;
+
+  if (mode === "oauth") {
+    return { ok: true, authMode: "oauth", apiKey: "", hasOauthCreds, selectedType };
+  }
+  if (mode === "api_key") {
+    if (!apiKey) {
+      return {
+        ok: false,
+        authMode: "api_key",
+        error: "geminiCliAuthMode is 'api_key' but GEMINI_CLI_API_KEY / GEMINI_API_KEY is not configured in config.json or environment variables."
+      };
+    }
+    return { ok: true, authMode: "api_key", apiKey, hasOauthCreds, selectedType };
+  }
+  if (selectedType === "oauth-personal" || (hasOauthCreds && !explicitCliKey && selectedType !== "gemini-api-key")) {
+    return { ok: true, authMode: "oauth", apiKey: "", hasOauthCreds, selectedType };
+  }
+  if (apiKey) {
+    return { ok: true, authMode: "api_key", apiKey, hasOauthCreds, selectedType };
+  }
+  if (hasOauthCreds) {
+    return { ok: true, authMode: "oauth", apiKey: "", hasOauthCreds, selectedType };
+  }
+  return {
+    ok: false,
+    authMode: "none",
+    error: "Gemini CLI has neither Google OAuth credentials (~/.gemini/oauth_creds.json) nor GEMINI_CLI_API_KEY / GEMINI_API_KEY configured. Either run 'gemini' once in a terminal to sign in with Google OAuth (free high quota), or configure geminiCliApiKey / GEMINI_API_KEY."
+  };
+}
+
+const BUILTIN_AGENT_PRESETS = {
+  agy: {
+    label: "Antigravity CLI",
+    description: "Google Antigravity local CLI agent (agy.exe) for complex coding, GUI & multi-step workflows.",
+    commandCandidates: [path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe"), "agy.exe", "agy"],
+    builtinRunner: "agy",
+    defaultEnabledLegacy: true,
+    timeoutSec: 600
+  },
+  gemini: {
+    label: "Gemini CLI",
+    description: "Official @google/gemini-cli for repo inspection, docs, scripts & coding (supports Google OAuth or API key).",
+    commandCandidates: ["gemini.cmd", "gemini"],
+    builtinRunner: "gemini",
+    defaultEnabledLegacy: true,
+    timeoutSec: 180
+  },
+  claude: {
+    label: "Claude Code CLI",
+    description: "Anthropic Claude Code CLI (claude -p) for autonomous multi-file coding, debugging & refactoring.",
+    commandCandidates: ["claude.cmd", "claude.exe", "claude"],
+    args: ["-p", "{{prompt}}", "--output-format", "text", "--dangerously-skip-permissions", "--no-session-persistence"],
+    modelFlag: "--model",
+    timeoutSec: 300
+  },
+  codex: {
+    label: "OpenAI Codex CLI",
+    description: "OpenAI Codex CLI (codex exec) for autonomous coding and repository tasks.",
+    commandCandidates: ["codex.cmd", "codex.exe", "codex"],
+    globCandidates: [path.join(LOCAL_APPDATA, "OpenAI", "Codex", "bin", "*", "codex.exe")],
+    args: ["exec", "--skip-git-repo-check", "{{prompt}}"],
+    modelFlag: "--model",
+    timeoutSec: 300
+  },
+  cline: {
+    label: "Cline CLI",
+    description: "Cline terminal coding agent (cline -y) for automated code edits and checks.",
+    commandCandidates: ["cline-cli.exe", "cline.cmd", "cline"],
+    args: ["-y", "{{prompt}}"],
+    modelFlag: "--model",
+    timeoutSec: 300
+  },
+  opencode: {
+    label: "OpenCode CLI",
+    description: "OpenCode CLI (opencode run) for multi-provider autonomous coding.",
+    commandCandidates: ["opencode.cmd", "opencode.exe", "opencode"],
+    args: ["run", "{{prompt}}"],
+    modelFlag: "--model",
+    timeoutSec: 300
+  },
+  aider: {
+    label: "Aider CLI",
+    description: "Aider git-aware coding CLI (aider --yes-always --message) for targeted code changes.",
+    commandCandidates: ["aider.exe", "aider"],
+    args: ["--yes-always", "--no-auto-commits", "--message", "{{prompt}}"],
+    modelFlag: "--model",
+    timeoutSec: 300
+  },
+  dsh: {
+    label: "DSH Headless CLI",
+    description: "DeepSeek Harness headless CLI (dsh headless) for local autonomous tasks.",
+    commandCandidates: ["dsh.cmd", "dsh.exe", "dsh"],
+    args: ["headless", "{{prompt}}"],
+    modelFlag: "",
+    timeoutSec: 300
+  }
+};
+
+function buildAgentRegistry() {
+  const liveCfg = readFreshConfigSafe();
+  const userAgents = (liveCfg.agents && typeof liveCfg.agents === "object" && !Array.isArray(liveCfg.agents))
+    ? liveCfg.agents
+    : {};
+  // Presence of an 'agents' key (even {}) means the user manages agents explicitly; only legacy configs without the key keep agy/gemini enabled
+  const hasExplicitAgentsBlock = Object.prototype.hasOwnProperty.call(liveCfg || {}, "agents");
+  const entries = {};
+
+  for (const [id, preset] of Object.entries(BUILTIN_AGENT_PRESETS)) {
+    const ov = (userAgents[id] && typeof userAgents[id] === "object") ? userAgents[id] : {};
+    const legacyPath = id === "agy"
+      ? (liveCfg.agyPath || AGY_BIN)
+      : (id === "gemini" ? (liveCfg.geminiCliPath || GEMINI_CLI_BIN) : "");
+    const configuredCmd = String(ov.command || legacyPath || "").trim();
+    const candidates = configuredCmd
+      ? [configuredCmd, ...preset.commandCandidates.filter((c) => c !== configuredCmd)]
+      : preset.commandCandidates;
+    let resolvedCommand = null;
+    for (const c of candidates) {
+      const hit = resolveExecutablePath(c);
+      if (hit) {
+        resolvedCommand = hit;
+        break;
+      }
+    }
+    if (!resolvedCommand && Array.isArray(preset.globCandidates)) {
+      resolvedCommand = resolveGlobCandidate(preset.globCandidates);
+    }
+    const enabled = typeof ov.enabled === "boolean"
+      ? ov.enabled
+      : (!hasExplicitAgentsBlock && Boolean(preset.defaultEnabledLegacy));
+    const defaultModel = String(
+      ov.defaultModel ??
+      (id === "agy" ? (liveCfg.agyStandardModel || "") : id === "gemini" ? (liveCfg.geminiCliDefaultModel || "") : "")
+    ).trim();
+    entries[id] = {
+      id,
+      custom: false,
+      enabled,
+      installed: Boolean(resolvedCommand),
+      label: String(ov.label || preset.label),
+      description: String(ov.description || preset.description),
+      command: configuredCmd || preset.commandCandidates[0],
+      resolvedCommand,
+      builtinRunner: Array.isArray(ov.args) ? null : (preset.builtinRunner || null),
+      args: Array.isArray(ov.args) ? ov.args.map(String) : (preset.args ? [...preset.args] : []),
+      modelFlag: typeof ov.modelFlag === "string" ? ov.modelFlag : (preset.modelFlag || ""),
+      defaultModel,
+      extraArgs: Array.isArray(ov.extraArgs) ? ov.extraArgs.map(String) : [],
+      allowExtraArgs: Boolean(ov.allowExtraArgs),
+      env: (ov.env && typeof ov.env === "object") ? ov.env : {},
+      stripEnv: Array.isArray(ov.stripEnv) ? ov.stripEnv.map(String) : [],
+      injectProxy: ov.injectProxy !== false,
+      timeoutSec: Number(ov.timeoutSec) > 0 ? Number(ov.timeoutSec) : (preset.timeoutSec || 300)
+    };
+  }
+
+  for (const [id, rawOv] of Object.entries(userAgents)) {
+    if (entries[id] || !rawOv || typeof rawOv !== "object") continue;
+    const safeId = String(id).trim();
+    if (!/^[a-zA-Z0-9._-]{1,40}$/.test(safeId)) continue;
+    const configuredCmd = String(rawOv.command || "").trim();
+    const resolvedCommand = configuredCmd ? resolveExecutablePath(configuredCmd) : null;
+    entries[safeId] = {
+      id: safeId,
+      custom: true,
+      enabled: rawOv.enabled !== false,
+      installed: Boolean(resolvedCommand),
+      label: String(rawOv.label || safeId),
+      description: String(rawOv.description || "User-configured custom CLI agent."),
+      command: configuredCmd,
+      resolvedCommand,
+      builtinRunner: null,
+      args: Array.isArray(rawOv.args) ? rawOv.args.map(String) : ["{{prompt}}"],
+      modelFlag: typeof rawOv.modelFlag === "string" ? rawOv.modelFlag : "",
+      defaultModel: String(rawOv.defaultModel || "").trim(),
+      extraArgs: Array.isArray(rawOv.extraArgs) ? rawOv.extraArgs.map(String) : [],
+      allowExtraArgs: Boolean(rawOv.allowExtraArgs),
+      env: (rawOv.env && typeof rawOv.env === "object") ? rawOv.env : {},
+      stripEnv: Array.isArray(rawOv.stripEnv) ? rawOv.stripEnv.map(String) : [],
+      injectProxy: rawOv.injectProxy !== false,
+      timeoutSec: Number(rawOv.timeoutSec) > 0 ? Number(rawOv.timeoutSec) : 300
+    };
+  }
+
+  return { liveCfg, entries };
+}
+
+function collectLocalSkills(liveCfg = config) {
+  const home = USER_HOME;
+  const dirs = new Set();
+  const custom = Array.isArray(liveCfg.skillDirs) ? liveCfg.skillDirs : [];
+  for (const d of custom) if (d) dirs.add(path.resolve(String(d)));
+  if (home) {
+    for (const rel of [
+      [".agents", "skills"],
+      [".claude", "skills"],
+      [".codex", "skills"],
+      [".dsh", "skills"],
+      [".gemini", "skills"],
+      [".gemini", "antigravity", "skills"]
+    ]) dirs.add(path.join(home, ...rel));
+    const pluginRoot = path.join(home, ".gemini", "config", "plugins");
+    try {
+      for (const p of fs.readdirSync(pluginRoot, { withFileTypes: true })) {
+        if (p.isDirectory()) dirs.add(path.join(pluginRoot, p.name, "skills"));
+      }
+    } catch {}
+  }
+  const skills = [];
+  const seen = new Set();
+  for (const dir of dirs) {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (!e.name.startsWith(".") && (e.isDirectory() || e.isSymbolicLink())) {
+        // Junctions/symlinks report isDirectory()=false on Windows; resolve via stat
+      } else {
+        continue;
+      }
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) {
+        try { if (!fs.statSync(full).isDirectory()) continue; } catch { continue; }
+      }
+      const skillFile = path.join(full, "SKILL.md");
+      if (!fs.existsSync(skillFile)) continue;
+      let name = e.name;
+      let description = "";
+      try {
+        const head = fs.readFileSync(skillFile, "utf8").replace(/^\uFEFF/, "").slice(0, 4000);
+        const fm = head.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
+        if (fm) {
+          const nm = fm[1].match(/^name:\s*(.+)$/m);
+          if (nm) name = nm[1].trim().replace(/^["']|["']$/g, "");
+          const lines = fm[1].split(/\r?\n/);
+          const di = lines.findIndex((l) => /^description:/.test(l));
+          if (di >= 0) {
+            const buf = [lines[di].replace(/^description:\s*(>-?|\|-?)?\s*/, "")];
+            for (let j = di + 1; j < lines.length && /^\s+/.test(lines[j]); j++) buf.push(lines[j].trim());
+            description = buf.join(" ").replace(/\s+/g, " ").trim().replace(/^["']|["']$/g, "");
+          }
+        }
+      } catch {}
+      let key = skillFile.toLowerCase();
+      try { key = fs.realpathSync(skillFile).toLowerCase(); } catch {}
+      if (seen.has(key)) continue;
+      seen.add(key);
+      skills.push({ name, description: description.slice(0, 240), source: dir, path: skillFile });
+    }
+  }
+  return skills;
+}
+
+function expandAgentArgs(templateArgs, { prompt, cwd, model, modelFlag, extraArgs = [] }) {
+  let usedPrompt = false;
+  let usedModel = false;
+  const out = [];
+  for (const rawItem of templateArgs) {
+    let s = String(rawItem);
+    if (s.includes("{{prompt}}")) {
+      usedPrompt = true;
+      s = s.replaceAll("{{prompt}}", prompt);
+    }
+    if (s.includes("{{cwd}}")) {
+      s = s.replaceAll("{{cwd}}", cwd);
+    }
+    if (s.includes("{{model}}")) {
+      usedModel = true;
+      if (!model) continue;
+      s = s.replaceAll("{{model}}", model);
+    }
+    out.push(s);
+  }
+  if (model && modelFlag && !usedModel) {
+    out.push(modelFlag, model);
+  }
+  if (Array.isArray(extraArgs) && extraArgs.length > 0) {
+    out.push(...extraArgs.map(String));
+  }
+  if (!usedPrompt) {
+    out.push(prompt);
+  }
+  return out;
+}
+
+async function launchAntigravityTask({ prompt, workspaceDir, tier = "standard", model, mode, effort, fullPermissions = true, conversationId, timeoutSec = 600, liveCfg = readFreshConfigSafe(), agyBinOverride = "", envOverride = null }) {
+  const resolvedDir = resolvePathSafe(workspaceDir || DEFAULT_WORKSPACE);
+  const tierModel = tier === "heavy" ? (liveCfg.agyHeavyModel || "") : (liveCfg.agyStandardModel || "");
+  const resolvedModel = (model && model.trim()) || (tierModel && tierModel.trim()) || "";
+  const sandboxOk = supportsWindowsSandbox();
+  const reqMode = mode || (sandboxOk ? "auto" : "accept-edits");
+  const effectiveMode = reqMode === "auto" && !sandboxOk ? "accept-edits" : reqMode;
+  const modeNote = reqMode === "auto" && !sandboxOk
+    ? "Auto-switched --mode auto to accept-edits because current Windows build (<26100) does not support Antigravity sandboxing."
+    : null;
+  const effortDecision = resolveAgyEffort(resolvedModel, effort);
+
+  const agyBin = resolveExecutablePath(agyBinOverride || liveCfg.agyPath || AGY_BIN);
+  if (!agyBin) {
+    return { content: [{ type: "text", text: `agy.exe not found at ${agyBinOverride || liveCfg.agyPath || AGY_BIN}` }], isError: true };
+  }
+
+  const args = ["-p", prompt];
+  if (resolvedModel) args.push("--model", resolvedModel);
+  args.push("--mode", effectiveMode);
+  if (effortDecision.passEffort && effortDecision.effectiveEffort) {
+    args.push("--effort", effortDecision.effectiveEffort);
+  }
+  args.push("--output-format", "text", "--add-dir", resolvedDir);
+  if (fullPermissions) args.push("--dangerously-skip-permissions");
+  if (conversationId) args.push("--resume", conversationId);
+
+  const proxy = await detectProxyUrl();
+  const agyEnvOverride = envOverride || liveCfg.agents?.agy?.env || {};
+  const extraEnv = {
+    ...(proxy && !process.env.HTTPS_PROXY ? { HTTPS_PROXY: proxy } : {}),
+    ...(proxy && !process.env.HTTP_PROXY ? { HTTP_PROXY: proxy } : {}),
+    ...Object.fromEntries(Object.entries(agyEnvOverride).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]))
+  };
+
+  const task = spawnAsyncJob({
+    prefix: "agy",
+    exe: agyBin,
+    args,
+    cwd: resolvedDir,
+    label: `[${resolvedModel || "default"}] ${prompt.slice(0, 90)}`,
+    env: extraEnv,
+    timeoutMs: timeoutSec * 1000
+  });
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        taskId: task.id,
+        agent: "agy",
+        status: "running",
+        tier,
+        model: resolvedModel || "(agy default)",
+        mode: effectiveMode,
+        effort: effortDecision.effectiveEffort,
+        effortPassedAsFlag: effortDecision.passEffort,
+        ...(modeNote ? { modeNote } : {}),
+        ...(effortDecision.note ? { effortNote: effortDecision.note } : {}),
+        timeoutSec,
+        workspaceDir: resolvedDir,
+        tip: "Call wait_task(taskId) or get_task_status(taskId) to inspect progress/output."
+      }, null, 2)
+    }]
+  };
+}
+
+async function launchGeminiCliTask({ prompt, workspaceDir, model, timeoutSec = 180, liveCfg = readFreshConfigSafe(), binOverride = "", envOverride = null }) {
+  const resolvedDir = resolvePathSafe(workspaceDir || DEFAULT_WORKSPACE);
+  const resolvedModel = (model && model.trim()) || (liveCfg.geminiCliDefaultModel && String(liveCfg.geminiCliDefaultModel).trim()) || "";
+  const auth = detectGeminiCliAuth(liveCfg);
+  if (!auth.ok) {
+    return { content: [{ type: "text", text: auth.error }], isError: true };
+  }
+
+  const configuredBin = binOverride || liveCfg.geminiCliPath || GEMINI_CLI_BIN;
+  const resolvedBin = resolveExecutablePath(configuredBin);
+  if (!resolvedBin) {
+    return {
+      content: [{ type: "text", text: `Gemini CLI binary not found (${configuredBin}). Install with 'npm i -g @google/gemini-cli' or set geminiCliPath in config.json.` }],
+      isError: true
+    };
+  }
+
+  const target = resolveCmdShimTarget(resolvedBin, [
+    path.join("..", "@google", "gemini-cli", "bundle", "gemini.js"),
+    path.join("node_modules", "@google", "gemini-cli", "bundle", "gemini.js")
+  ]);
+  const cliArgs = ["--skip-trust", "-y"];
+  if (resolvedModel) cliArgs.push("-m", resolvedModel);
+  cliArgs.push("-p", prompt);
+
+  const proxy = await detectProxyUrl();
+  const childEnv = { ...process.env };
+  if (proxy && !childEnv.HTTPS_PROXY) childEnv.HTTPS_PROXY = proxy;
+  if (proxy && !childEnv.HTTP_PROXY) childEnv.HTTP_PROXY = proxy;
+  for (const [k, v] of Object.entries(envOverride || liveCfg.agents?.gemini?.env || {})) {
+    if (v !== undefined && v !== null) childEnv[k] = String(v);
+  }
+  { const pk = Object.keys(childEnv).find((k) => k.toLowerCase() === "path") || "PATH"; childEnv[pk] = mergeFreshPath(childEnv[pk] || ""); }
+  if (auth.authMode === "oauth") {
+    delete childEnv.GEMINI_API_KEY;
+    delete childEnv.GEMINI_CLI_API_KEY;
+  } else if (auth.apiKey) {
+    childEnv.GEMINI_API_KEY = auth.apiKey;
+  }
+
+  const task = spawnAsyncJob({
+    prefix: "gcli",
+    exe: target.exe,
+    args: [...target.argsPrefix, ...cliArgs],
+    cwd: resolvedDir,
+    label: `[gcli:${resolvedModel || "default"}] ${prompt.slice(0, 90)}`,
+    shell: false,
+    env: childEnv,
+    replaceEnv: true,
+    timeoutMs: timeoutSec * 1000
+  });
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        taskId: task.id,
+        agent: "gemini",
+        status: "running",
+        authMode: auth.authMode,
+        model: resolvedModel || "(cli default)",
+        ...(resolvedModel || auth.authMode === "oauth" ? {} : { modelTip: "Set geminiCliDefaultModel in config.json (e.g. 'gemini-3.5-flash-lite') if older gemini-cli defaults fail with 404." }),
+        timeoutSec,
+        unwrappedMode: target.unwrapped,
+        useBundle: target.unwrapped.startsWith("node"),
+        workspaceDir: resolvedDir
+      }, null, 2)
+    }]
+  };
+}
+
 function buildCleanCocosEnv() {
   const env = { ...process.env };
   for (const k of [
@@ -711,6 +1305,14 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
     let settled = false;
     let timedOut = false;
     let stdout = "";
+    let stdoutHead = "";
+    let stdoutTotal = 0;
+    let spillStream = null;
+    let spillPath = null;
+    let spillBytes = 0;
+    const MAX_SPILL_BYTES = 50 * 1024 * 1024;
+    const headBudget = Math.max(1000, Math.floor(maxOutputChars * 0.4));
+    const tailBudget = Math.max(1000, maxOutputChars - headBudget);
     let stderr = "";
     let timer = null;
 
@@ -724,12 +1326,19 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
       if (timedOut) {
         stderr = (stderr + `\n[Timed out after ${Math.round(timeoutMs / 1000)}s; process tree terminated]`).slice(-maxStderrChars);
       }
+      let finalStdout = stdoutHead + stdout;
+      if (stdoutTotal > maxOutputChars) {
+        const omitted = stdoutTotal - stdoutHead.length - stdout.length;
+        try { spillStream?.end(); } catch {}
+        finalStdout = `${stdoutHead}\n... [${Math.max(0, omitted)} chars omitted from middle (total ${stdoutTotal})${spillPath ? `; full output saved to ${spillPath}` : ""}] ...\n${stdout}`;
+      }
       resolve({
         exitCode: timedOut ? 124 : (exitCode ?? (spawnErr ? 1 : 0)),
         timedOut,
         isError: timedOut || Boolean(spawnErr) || (exitCode !== 0),
-        stdout,
-        stderr
+        stdout: finalStdout,
+        stderr,
+        ...(spillPath ? { spillPath } : {})
       });
     };
 
@@ -752,8 +1361,36 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
     }
 
     child.stdout.on("data", (c) => {
-      stdout += c.toString("utf8");
-      if (stdout.length > maxOutputChars) stdout = stdout.slice(-maxOutputChars);
+      const s = c.toString("utf8");
+      stdoutTotal += s.length;
+      if (spillStream && spillBytes < MAX_SPILL_BYTES) {
+        spillStream.write(s);
+        spillBytes += s.length;
+      }
+      if (stdoutHead.length < headBudget) {
+        const take = s.slice(0, headBudget - stdoutHead.length);
+        stdoutHead += take;
+        const rest = s.slice(take.length);
+        if (rest) stdout += rest;
+      } else {
+        stdout += s;
+      }
+      if (stdoutHead.length + stdout.length > maxOutputChars) {
+        if (!spillStream) {
+          try {
+            fs.mkdirSync(SPILL_DIR, { recursive: true });
+            spillPath = path.join(SPILL_DIR, `spill_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.log`);
+            spillStream = fs.createWriteStream(spillPath, { encoding: "utf8" });
+            spillStream.on("error", () => {});
+            spillStream.write(stdoutHead + stdout);
+            spillBytes = stdoutHead.length + stdout.length;
+          } catch {
+            spillStream = null;
+            spillPath = null;
+          }
+        }
+        stdout = stdout.slice(-tailBudget);
+      }
     });
     child.stderr.on("data", (c) => {
       stderr += c.toString("utf8");
@@ -854,7 +1491,30 @@ function startCocosBuildJob({
   });
 
   const cleanEnv = buildCleanCocosEnv();
-  const buildArg = `configPath=${cfgFile.replace(/\\/g, "/")}`;
+  const argMode = String(config.cocosBuildArgMode || "configPath").toLowerCase();
+  let buildArg = `configPath=${cfgFile.replace(/\\/g, "/")}`;
+  if (argMode === "inline") {
+    try {
+      const cfgJson = JSON.parse(fs.readFileSync(cfgFile, "utf8").replace(/^\uFEFF/, ""));
+      const nestedKeys = Object.entries(cfgJson).filter(([, v]) => v !== null && typeof v === "object").map(([k]) => k);
+      if (nestedKeys.length > 0) {
+        // Inline args cannot carry nested objects/arrays (e.g. packages.wechatgame.appid, bundleConfigs); keep configPath so nothing is lost
+        appendTaskOutput(task, "stdout", `[cocos_build] inline mode skipped: config has nested keys (${nestedKeys.join(", ")}); using configPath to preserve them.\n`);
+      } else {
+        const parts = [];
+        for (const [k, v] of Object.entries(cfgJson)) {
+          if (v === null) continue;
+          const sv = String(v);
+          if (/[;=]/.test(sv) || /[;=\s]/.test(k)) continue;
+          parts.push(`${k}=${sv}`);
+        }
+        if (!parts.some((p) => p.startsWith("platform="))) parts.unshift(`platform=${platform}`);
+        buildArg = parts.join(";");
+      }
+    } catch (inlineErr) {
+      appendTaskOutput(task, "stderr", `[cocos_build] inline arg mode failed (${inlineErr?.message || inlineErr}); falling back to configPath.\n`);
+    }
+  }
   const preBuildSnapshot = snapshotDirMetrics(outputDir);
 
   // Background managed lifecycle: Cocos -> grace reap if hung -> output settle -> serial postbuild
@@ -1151,10 +1811,10 @@ function startCocosBuildJob({
 }
 
 reconcileOrphanedTasks();
-pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR });
+pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR, spillDir: SPILL_DIR });
 if (!IS_STDIO_MODE) {
   setInterval(() => {
-    try { pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR }); } catch {}
+    try { pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR, spillDir: SPILL_DIR }); } catch {}
   }, 6 * 60 * 60 * 1000).unref();
   checkForUpdates().catch(() => {});
   setInterval(() => checkForUpdates().catch(() => {}), 24 * 60 * 60 * 1000).unref();
@@ -1432,133 +2092,187 @@ function createMcpServer() {
     },
     async ({ prompt, workspaceDir, tier, model, mode, effort, fullPermissions, conversationId, timeoutSec }) => {
       const resolvedDir = resolvePathSafe(workspaceDir);
-      const tierModel = tier === "heavy" ? (config.agyHeavyModel || "") : (config.agyStandardModel || "");
-      const resolvedModel = (model && model.trim()) || (tierModel && tierModel.trim()) || "";
-      const sandboxOk = supportsWindowsSandbox();
-      const effectiveMode = mode === "auto" && !sandboxOk ? "accept-edits" : mode;
-      const modeNote = mode === "auto" && !sandboxOk
-        ? "Auto-switched --mode auto to accept-edits because current Windows build (<26100) does not support Antigravity sandboxing."
-        : null;
-      const effortDecision = resolveAgyEffort(resolvedModel, effort);
-
-      audit("dispatch_antigravity", {
-        workspaceDir: resolvedDir,
-        tier,
-        model: resolvedModel || "(agy-default)",
-        requestedMode: mode,
-        mode: effectiveMode,
-        requestedEffort: effort || null,
-        effortPassed: effortDecision.passEffort ? effortDecision.effectiveEffort : "(model-baked)",
-        conversationId,
-        timeoutSec,
-        prompt: prompt.slice(0, 200)
-      });
-      if (!fs.existsSync(AGY_BIN)) {
-        return { content: [{ type: "text", text: `agy.exe not found at ${AGY_BIN}` }], isError: true };
-      }
-
-      const args = ["-p", prompt];
-      if (resolvedModel) args.push("--model", resolvedModel);
-      args.push("--mode", effectiveMode);
-      if (effortDecision.passEffort && effortDecision.effectiveEffort) {
-        args.push("--effort", effortDecision.effectiveEffort);
-      }
-      args.push("--output-format", "text", "--add-dir", resolvedDir);
-      if (fullPermissions) args.push("--dangerously-skip-permissions");
-      if (conversationId) args.push("--resume", conversationId);
-
-      const proxy = await detectProxyUrl();
-      const extraEnv = {
-        ...(proxy && !process.env.HTTPS_PROXY ? { HTTPS_PROXY: proxy } : {}),
-        ...(proxy && !process.env.HTTP_PROXY ? { HTTP_PROXY: proxy } : {})
-      };
-
-      const task = spawnAsyncJob({
-        prefix: "agy",
-        exe: AGY_BIN,
-        args,
-        cwd: resolvedDir,
-        label: `[${resolvedModel || "default"}] ${prompt.slice(0, 90)}`,
-        env: extraEnv,
-        timeoutMs: timeoutSec * 1000
-      });
-      return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            taskId: task.id,
-            status: "running",
-            tier,
-            model: resolvedModel || "(agy default)",
-            mode: effectiveMode,
-            effort: effortDecision.effectiveEffort,
-            effortPassedAsFlag: effortDecision.passEffort,
-            ...(modeNote ? { modeNote } : {}),
-            ...(effortDecision.note ? { effortNote: effortDecision.note } : {}),
-            timeoutSec,
-            workspaceDir: resolvedDir,
-            tip: "Call wait_task(taskId) or get_task_status(taskId) to inspect progress/output."
-          }, null, 2)
-        }]
-      };
+      const liveCfg = readFreshConfigSafe();
+      audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: model || "(cfg)", mode, effort: effort || null, conversationId, timeoutSec, prompt: prompt.slice(0, 200) });
+      return await launchAntigravityTask({ prompt, workspaceDir: resolvedDir, tier, model, mode, effort, fullPermissions, conversationId, timeoutSec, liveCfg });
     }
   );
 
-  // 8. Dispatch task asynchronously to official Gemini CLI
+  // 8. Dispatch task asynchronously to official Gemini CLI (supports both Google OAuth and API key)
   server.tool(
     "dispatch_gemini_cli",
-    "Dispatch a task asynchronously to local official Gemini CLI with automatic timeout circuit-breaker.",
+    "Dispatch a task asynchronously to local official Gemini CLI (supports Google OAuth login or GEMINI_API_KEY via geminiCliAuthMode='auto'|'oauth'|'api_key', with automatic JS bundle resolution and timeout circuit-breaker).",
     {
       prompt: z.string().describe("Prompt for Gemini CLI"),
       workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE),
       model: z.string().optional().describe("Optional Gemini model override (e.g. gemini-3.5-flash-lite)"),
-      timeoutSec: z.number().int().min(15).max(900).optional().default(180).describe("Max runtime before automatic process-tree termination (default 180s to prevent 503 retry hangs)")
+      timeoutSec: z.number().int().min(15).max(900).optional().default(180).describe("Max runtime before automatic process-tree termination (default 180s)")
     },
     async ({ prompt, workspaceDir, model, timeoutSec }) => {
       const resolvedDir = resolvePathSafe(workspaceDir);
-      const resolvedModel = (model && model.trim()) || (config.geminiCliDefaultModel && String(config.geminiCliDefaultModel).trim()) || "";
-      audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, model: resolvedModel || "(cli-default)", timeoutSec, prompt: prompt.slice(0, 200) });
+      const liveCfg = readFreshConfigSafe();
+      audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, model: model || liveCfg.geminiCliDefaultModel || "(cli-default)", timeoutSec, prompt: prompt.slice(0, 200) });
+      return await launchGeminiCliTask({ prompt, workspaceDir: resolvedDir, model, timeoutSec, liveCfg });
+    }
+  );
 
-      const apiKey = config.geminiCliApiKey || process.env.GEMINI_CLI_API_KEY || config.geminiApiKey || process.env.GEMINI_API_KEY;
-      if (!apiKey) {
+  // 8b. Pluggable user-selectable multi-agent dispatcher (Claude Code, Codex, Cline, OpenCode, Aider, DSH, Antigravity, Gemini CLI, or any custom CLI in config.json)
+  server.tool(
+    "dispatch_agent",
+    "Dispatch async tasks to local CLI agents the user enabled in config.json 'agents' (claude, codex, cline, opencode, aider, dsh, agy, gemini, custom). action: list | run | list_skills | read_skill.",
+    {
+      action: z.enum(["list", "run", "list_skills", "read_skill"]).default("list").describe("'list' agents, 'run' an async task, 'list_skills' local SKILL.md skills, 'read_skill' by skill name"),
+      agent: z.string().optional().describe("Agent ID from action='list' (required when action='run'); skill name when action='read_skill'"),
+      prompt: z.string().optional().describe("Task prompt for the agent (required when action='run')"),
+      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target workspace directory"),
+      model: z.string().optional().describe("Optional model override for the chosen agent"),
+      timeoutSec: z.number().int().min(15).max(1800).optional().describe("Optional timeout override in seconds"),
+      extraArgs: z.array(z.string()).max(12).optional().describe("Optional extra CLI flags (only honored when allowExtraArgs=true for that agent in config.json)")
+    },
+    async ({ action, agent, prompt, workspaceDir, model, timeoutSec, extraArgs }) => {
+      if (action === "list_skills" || action === "read_skill") {
+        const skills = collectLocalSkills(readFreshConfigSafe());
+        if (action === "list_skills") {
+          audit("dispatch_agent", { action, count: skills.length });
+          return { content: [{ type: "text", text: JSON.stringify({ ok: true, count: skills.length, skills: skills.map(({ name, description, path: p }) => ({ name, description, path: p })) }, null, 2) }] };
+        }
+        const wanted = String(agent || prompt || "").trim().toLowerCase();
+        audit("dispatch_agent", { action, skill: wanted });
+        const hit = wanted ? (skills.find((s) => s.name.toLowerCase() === wanted) || skills.find((s) => s.name.toLowerCase().includes(wanted))) : null;
+        if (!hit) {
+          return { content: [{ type: "text", text: `Skill '${wanted}' not found. Call dispatch_agent(action='list_skills') first.` }], isError: true };
+        }
+        const body = fs.readFileSync(hit.path, "utf8");
+        const cap = 16000;
+        return { content: [{ type: "text", text: `Skill: ${hit.name}\nPath: ${hit.path}\n\n${body.length > cap ? body.slice(0, cap) + "\n...[truncated; use read_file for the rest]" : body}` }] };
+      }
+      const { liveCfg, entries } = buildAgentRegistry();
+      if (action === "list") {
+        audit("dispatch_agent", { action: "list" });
+        const enabledAgents = [];
+        const detectedNotEnabled = [];
+        const notInstalled = [];
+        for (const a of Object.values(entries)) {
+          const summary = {
+            id: a.id,
+            label: a.label,
+            description: a.description,
+            installed: a.installed,
+            custom: a.custom,
+            command: a.resolvedCommand || a.command,
+            defaultModel: a.defaultModel || "(cli default)",
+            timeoutSec: a.timeoutSec
+          };
+          if (a.enabled) enabledAgents.push(summary);
+          else if (a.installed) detectedNotEnabled.push(summary);
+          else notInstalled.push({ id: a.id, label: a.label });
+        }
         return {
-          content: [{ type: "text", text: "GEMINI_CLI_API_KEY / GEMINI_API_KEY is not configured in config.json or environment variables." }],
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              ok: true,
+              enabledAgents,
+              detectedNotEnabled,
+              notInstalled,
+              hint: "Users choose which local CLI agents to enable via config.json ('agents.<id>.enabled = true') or by running scripts/setup.ps1 -EnableAgents <ids>. Any custom CLI can also be added under config.json -> agents."
+            }, null, 2)
+          }]
+        };
+      }
+
+      const agentId = String(agent || "").trim();
+      if (!agentId) {
+        return { content: [{ type: "text", text: "agent is required when action='run'. Call dispatch_agent(action='list') first." }], isError: true };
+      }
+      if (!prompt || !prompt.trim()) {
+        return { content: [{ type: "text", text: "prompt is required when action='run'." }], isError: true };
+      }
+      const entry = entries[agentId];
+      if (!entry) {
+        const known = Object.keys(entries).join(", ");
+        return { content: [{ type: "text", text: `Unknown agent '${agentId}'. Available IDs: ${known}. Add custom agents under config.json -> agents.` }], isError: true };
+      }
+      if (!entry.enabled) {
+        return {
+          content: [{
+            type: "text",
+            text: `Agent '${agentId}' (${entry.label}) is currently disabled in config.json (installed=${entry.installed}). Enable it by setting agents.${agentId}.enabled = true in config.json or running scripts/setup.ps1 -EnableAgents ${agentId}.`
+          }],
           isError: true
         };
       }
 
-      const candidateBundle = path.resolve(path.dirname(GEMINI_CLI_BIN), "..", "@google", "gemini-cli", "bundle", "gemini.js");
-      const useBundle = fs.existsSync(candidateBundle);
-      const cliArgs = ["--skip-trust", "-y"];
-      if (resolvedModel) cliArgs.push("-m", resolvedModel);
-      cliArgs.push("-p", prompt);
+      const resolvedDir = resolvePathSafe(workspaceDir);
+      const effectiveTimeout = timeoutSec || entry.timeoutSec || 300;
+      const resolvedModel = (model && model.trim()) || entry.defaultModel || "";
+      audit("dispatch_agent", { action: "run", agent: agentId, workspaceDir: resolvedDir, model: resolvedModel || "(default)", timeoutSec: effectiveTimeout, prompt: prompt.slice(0, 200) });
 
-      const proxy = await detectProxyUrl();
-      const extraEnv = {
-        GEMINI_API_KEY: apiKey,
-        ...(proxy && !process.env.HTTPS_PROXY ? { HTTPS_PROXY: proxy } : {}),
-        ...(proxy && !process.env.HTTP_PROXY ? { HTTP_PROXY: proxy } : {})
-      };
+      if (entry.builtinRunner === "agy") {
+        return await launchAntigravityTask({ prompt, workspaceDir: resolvedDir, model: resolvedModel || undefined, timeoutSec: effectiveTimeout, liveCfg, agyBinOverride: entry.command, envOverride: entry.env });
+      }
+      if (entry.builtinRunner === "gemini") {
+        return await launchGeminiCliTask({ prompt, workspaceDir: resolvedDir, model: resolvedModel || undefined, timeoutSec: effectiveTimeout, liveCfg, binOverride: entry.command, envOverride: entry.env });
+      }
 
-      const task = spawnAsyncJob({
-        prefix: "gcli",
-        exe: useBundle ? process.execPath : GEMINI_CLI_BIN,
-        args: useBundle ? [candidateBundle, ...cliArgs] : cliArgs,
+      if (!entry.resolvedCommand) {
+        return {
+          content: [{ type: "text", text: `Agent '${agentId}' executable not found (${entry.command}). Install it or set agents.${agentId}.command in config.json.` }],
+          isError: true
+        };
+      }
+
+      const target = resolveCmdShimTarget(entry.resolvedCommand);
+      const callerExtra = (entry.allowExtraArgs && Array.isArray(extraArgs)) ? extraArgs : [];
+      const isRawCmdShim = target.unwrapped === "direct" && /\.(cmd|bat)$/i.test(target.exe);
+      // cmd.exe cannot carry newlines and mangles embedded double quotes; sanitize only for un-unwrappable .cmd/.bat shims
+      const safePrompt = isRawCmdShim ? prompt.replace(/\r?\n+/g, " ").replace(/"/g, "'") : prompt;
+      const finalArgs = expandAgentArgs(entry.args, {
+        prompt: safePrompt,
         cwd: resolvedDir,
-        label: prompt.slice(0, 100),
+        model: resolvedModel,
+        modelFlag: entry.modelFlag,
+        extraArgs: [...entry.extraArgs, ...callerExtra]
+      });
+
+      const childEnv = { ...process.env, ...(target.env || {}) };
+      if (entry.injectProxy) {
+        const proxy = await detectProxyUrl();
+        if (proxy && !childEnv.HTTPS_PROXY) childEnv.HTTPS_PROXY = proxy;
+        if (proxy && !childEnv.HTTP_PROXY) childEnv.HTTP_PROXY = proxy;
+      }
+      for (const k of entry.stripEnv) delete childEnv[k];
+      for (const [k, v] of Object.entries(entry.env)) {
+        if (v !== undefined && v !== null) childEnv[k] = String(v);
+      }
+      { const pk = Object.keys(childEnv).find((k) => k.toLowerCase() === "path") || "PATH"; childEnv[pk] = mergeFreshPath(childEnv[pk] || ""); }
+
+      const safePrefix = `ag_${agentId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "cli"}`;
+      const task = spawnAsyncJob({
+        prefix: safePrefix,
+        exe: target.exe,
+        args: [...target.argsPrefix, ...finalArgs],
+        cwd: resolvedDir,
+        label: `[${agentId}${resolvedModel ? `:${resolvedModel}` : ""}] ${prompt.slice(0, 85)}`,
         shell: false,
-        env: extraEnv,
-        timeoutMs: timeoutSec * 1000
+        env: childEnv,
+        replaceEnv: true,
+        timeoutMs: effectiveTimeout * 1000
       });
       return {
         content: [{
           type: "text",
           text: JSON.stringify({
             taskId: task.id,
+            agent: agentId,
+            label: entry.label,
             status: "running",
             model: resolvedModel || "(cli default)",
-            timeoutSec,
-            useBundle
+            timeoutSec: effectiveTimeout,
+            unwrappedMode: target.unwrapped,
+            ...(isRawCmdShim && safePrompt !== prompt ? { promptSanitized: "Newlines/double quotes were flattened because this agent is launched through a .cmd shim." } : {}),
+            workspaceDir: resolvedDir,
+            tip: "Call wait_task(taskId) or get_task_status(taskId) to inspect progress/output."
           }, null, 2)
         }]
       };
@@ -1641,7 +2355,13 @@ function createMcpServer() {
           if (status !== "all" && liveTask.status !== status) continue;
           if (normPrefix) {
             const idLower = String(liveTask.id || "").toLowerCase();
-            if (!idLower.startsWith(`${normPrefix}_`) && !idLower.startsWith(normPrefix)) continue;
+            const agentLower = String(liveTask.agent || "").toLowerCase();
+            if (
+              !idLower.startsWith(`${normPrefix}_`) &&
+              !idLower.startsWith(normPrefix) &&
+              !idLower.startsWith(`ag_${normPrefix}`) &&
+              agentLower !== normPrefix
+            ) continue;
           }
           const sortTs = Date.parse(liveTask.startedAt || "") || stat.mtimeMs || 0;
           records.push({ sortTs, task: liveTask });
@@ -2074,9 +2794,9 @@ function createMcpServer() {
     "cocos_build",
     "Run a headless Cocos Creator CLI build asynchronously for wechatgame or web-mobile with per-project mutex lock, cleaned env (strips proxy & ELECTRON_RUN_AS_NODE), post-'Finished in' hung-process reaping, output disk-settle wait, and strictly serial tools/postbuild_wechat.py execution (postbuild exit code determines final task status).",
     {
-      platform: z.enum(["wechatgame", "web-mobile"]).optional().default("wechatgame"),
+      platform: z.enum(["wechatgame", "web-mobile", "web-desktop", "bytedance-mini-game"]).optional().default("wechatgame"),
       projectDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Cocos project root directory"),
-      configPath: z.string().optional().describe("Optional explicit build config JSON path (defaults to tools/build-wechat.json or tools/build-web.json)"),
+      configPath: z.string().optional().describe("Build config JSON (default tools/build-wechat.json | build-web.json | build-web-desktop.json | build-bytedance.json)"),
       runPostbuild: z.boolean().optional().default(true).describe("Run tools/postbuild_wechat.py after wechatgame build finishes and settles on disk (default true)"),
       timeoutSec: z.number().int().min(30).max(1800).optional().default(600).describe("Max Cocos build duration before terminating process tree (default 600s)"),
       finishGraceSec: z.number().int().min(2).max(60).optional().default(12).describe("Seconds to wait for Cocos to exit cleanly after logging 'Finished in' before reaping process tree (default 12s)")
@@ -2086,7 +2806,7 @@ function createMcpServer() {
       const cocosExe = config.cocosCreatorPath || "";
       const cfgFile = configPath
         ? resolvePathSafe(configPath)
-        : path.join(resolvedProject, "tools", platform === "wechatgame" ? "build-wechat.json" : "build-web.json");
+        : path.join(resolvedProject, "tools", ({ wechatgame: "build-wechat.json", "web-mobile": "build-web.json", "web-desktop": "build-web-desktop.json", "bytedance-mini-game": "build-bytedance.json" })[platform] || "build-web.json");
 
       audit("cocos_build", { platform, resolvedProject, cfgFile, runPostbuild, timeoutSec, finishGraceSec });
       if (!cocosExe) {
@@ -2224,7 +2944,14 @@ function createMcpServer() {
       const resolved = resolvePathSafe(rootDir);
       audit("grep_search", { resolved, query, isRegex, fileGlob, maxResults, contextLines, filesOnly });
       try {
-        const res = grepSearchSafe({ rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly });
+        const rgPath = (!contextLines || contextLines === 0) ? resolveRipgrepPath(config.rgPath || "") : null;
+        let res = null;
+        if (rgPath) {
+          res = grepSearchRipgrep({ rgPath, rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, filesOnly });
+        }
+        if (!res) {
+          res = grepSearchSafe({ rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly });
+        }
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[grep_search error] ${err?.message || err}` }], isError: true };
@@ -2502,20 +3229,22 @@ function createMcpServer() {
 
   server.tool(
     "local_memory",
-    "Share project memory with local Antigravity MEMORY.md (read, search, or guarded append <=10 lines; never overwrites; overflows safely to MEMORY.gemini.md when main file reaches 100 lines).",
+    "Share project memory with local Antigravity MEMORY.md + MEMORY.gemini.md (bounded read returning newest tail by default to protect context, keyword search, or guarded append <=10 lines).",
     {
       action: z.enum(["read", "search", "append"]).default("read"),
       query: z.string().optional().describe("Keyword for action='search'"),
-      entry: z.string().optional().describe("Concise note (<=10 lines) for action='append'")
+      entry: z.string().optional().describe("Concise note (<=10 lines) for action='append'"),
+      maxChars: z.number().int().min(1000).max(48000).optional().default(12000).describe("Max chars returned for action='read' (default 12000; keeps newest tail)"),
+      tailLines: z.number().int().min(0).max(500).optional().default(0).describe("Optional newest line limit per memory file for action='read' (0 = auto by maxChars)")
     },
-    async ({ action, query, entry }) => {
-      audit("local_memory", { action, query: query?.slice(0, 80), entryLen: entry?.length || 0 });
+    async ({ action, query, entry, maxChars, tailLines }) => {
+      audit("local_memory", { action, query: query?.slice(0, 80), entryLen: entry?.length || 0, maxChars, tailLines });
       try {
         const homeDir = process.env.USERPROFILE || process.env.HOME || "";
         const defaultMemDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-memory", "memory");
         const memoryPath = config.memoryFilePath || path.join(defaultMemDir, "MEMORY.md");
         const sidecarPath = path.join(path.dirname(memoryPath), "MEMORY.gemini.md");
-        const res = localMemorySafe({ action, query, entry, memoryPath, sidecarPath, maxMainLines: 100 });
+        const res = localMemorySafe({ action, query, entry, memoryPath, sidecarPath, maxMainLines: 100, maxChars, tailLines });
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[local_memory error] ${err?.message || err}` }], isError: true };
@@ -2528,10 +3257,10 @@ function createMcpServer() {
   // project_diagnostics, desktop_window_control, batch_outline (8 tools)
   // =========================================================================
 
-  // 36. CUA-Driver Browser Automation (human-like browser control via cua-driver 0.73.1+ / 0.71.1+)
+  // 36. CUA-Driver Browser Automation (human-like browser control via cua-driver 0.73.1+)
   server.tool(
     "browser_cua",
-    "Control local browsers via cua-driver (prepare, get_state, navigate, click, type, select, dialog, download). Call desktop_list_windows first to get pid and window_id, then call action='prepare' with {pid, window_id, strategy:{kind:'existing_profile'}} before action='get_state'. For get_state, pass either {pid, window_id, include_screenshot:false} (attached mode) or {target_id, tab_id, include_screenshot:false} (snapshot mode); cua-driver 0.73+ also supports screenshot compression, screenshot-only mode, and screenshot_clip crop.",
+    "Control local browsers via cua-driver 0.73.1+. Get pid/window_id from desktop_list_windows, call 'prepare' ({pid, window_id, strategy:{kind:'existing_profile'}}) before 'get_state'.",
     {
       action: z.enum([
         "prepare",
@@ -2541,9 +3270,12 @@ function createMcpServer() {
         "type",
         "select",
         "dialog",
-        "download"
+        "download",
+        "set_input_files",
+        "pointer",
+        "motion_policy"
       ]).describe("cua-driver browser action"),
-      args: z.record(z.any()).optional().default({}).describe("Action arguments passed directly to cua-driver. Required: {pid, window_id, strategy:{kind:'existing_profile'}} for prepare; either {pid, window_id, include_screenshot:false} or {target_id, tab_id, include_screenshot:false} for get_state; {target_id, tab_id, url} for navigate.")
+      args: z.record(z.any()).optional().default({}).describe("Action arguments passed directly to cua-driver (e.g. {pid, window_id, strategy:{kind:'existing_profile'}} for prepare; {target_id, tab_id, url} for navigate; {target_id, tab_id, files:[...]} for set_input_files).")
     },
     async ({ action, args }) => {
       const toolMap = {
@@ -2554,7 +3286,10 @@ function createMcpServer() {
         type: "browser_type",
         select: "browser_select",
         dialog: "browser_dialog",
-        download: "browser_download"
+        download: "browser_download",
+        set_input_files: "browser_set_input_files",
+        pointer: "browser_pointer",
+        motion_policy: "browser_motion_policy"
       };
       const cuaTool = toolMap[action];
       audit("browser_cua", { action, cuaTool });
@@ -2562,10 +3297,10 @@ function createMcpServer() {
     }
   );
 
-  // 37. Chrome DevTools MCP Bridge (DOM snapshot, JS eval, Console logs, Network requests; auto-attaches to 9222 / browserUrl / autoConnect)
+  // 37. Chrome DevTools MCP Bridge (Full 33-tool parity; auto-attaches to 9222 / browserUrl / autoConnect)
   server.tool(
     "browser_devtools",
-    "Deep Chrome DevTools inspection & automation via chrome-devtools-mcp (auto-attaches to a running Chrome debug port like http://127.0.0.1:9222 when available, or falls back to launching Chrome). Set reconnect=true (optionally with browserUrl) to re-attach after starting a debuggable Chrome instance.",
+    "Chrome DevTools via chrome-devtools-mcp (all 33 actions). Auto-attaches to http://127.0.0.1:9222 or launches an isolated profile.",
     {
       action: z.enum([
         "list_pages",
@@ -2576,10 +3311,13 @@ function createMcpServer() {
         "take_snapshot",
         "take_screenshot",
         "click",
+        "hover",
+        "drag",
         "fill",
         "fill_form",
         "type_text",
         "press_key",
+        "upload_file",
         "evaluate_script",
         "list_console_messages",
         "get_console_message",
@@ -2589,11 +3327,19 @@ function createMcpServer() {
         "handle_dialog",
         "emulate",
         "resize_page",
-        "get_css_styles"
+        "get_css_styles",
+        "lighthouse_audit",
+        "performance_start_trace",
+        "performance_stop_trace",
+        "performance_analyze_insight",
+        "take_heapsnapshot",
+        "set_logpoints",
+        "screencast_start",
+        "screencast_stop"
       ]).describe("chrome-devtools-mcp tool name"),
-      args: z.record(z.any()).optional().default({}).describe("Tool arguments (e.g. {pageId} for take_snapshot/list_console_messages/list_network_requests, {pageId, function:'() => document.title'} for evaluate_script)"),
-      reconnect: z.boolean().optional().default(false).describe("If true, reset and re-probe/re-attach the DevTools bridge before running action"),
-      browserUrl: z.string().optional().describe("Optional Chrome remote debugging URL override when reconnect=true (e.g. 'http://127.0.0.1:9222' or 'auto')")
+      args: z.record(z.any()).optional().default({}).describe("Tool arguments passed directly to chrome-devtools-mcp"),
+      reconnect: z.boolean().optional().default(false).describe("Reset and re-probe/re-attach the DevTools bridge before running action"),
+      browserUrl: z.string().optional().describe("Optional Chrome remote debugging URL override when reconnect=true")
     },
     async ({ action, args, reconnect, browserUrl }) => {
       audit("browser_devtools", { action, reconnect, ...(browserUrl ? { browserUrl } : {}) });
@@ -2768,11 +3514,11 @@ function createMcpServer() {
   // 39. Safe filesystem management (move / copy / delete with trash backup / mkdir)
   server.tool(
     "fs_manage",
-    "Safely move, copy, delete (backed up to hub trash directory by default), or mkdir files and directories without shell escaping issues.",
+    "Safely move, copy, delete (to hub trash by default), mkdir, or restore_backup (undo an edit_file/batch_edit using the returned backupPath as sourcePath).",
     {
-      action: z.enum(["move", "copy", "delete", "mkdir"]),
-      sourcePath: z.string().describe("Absolute source path (or directory path for mkdir)"),
-      destPath: z.string().optional().describe("Absolute destination path (required for move/copy)"),
+      action: z.enum(["move", "copy", "delete", "mkdir", "restore_backup"]),
+      sourcePath: z.string().describe("Absolute source path (directory for mkdir; backupPath for restore_backup)"),
+      destPath: z.string().optional().describe("Destination (required for move/copy; optional for restore_backup, defaults to original file)"),
       overwrite: z.boolean().optional().default(false),
       backupOnDelete: z.boolean().optional().default(true).describe("When action='delete', move to hub trash directory instead of permanent unlink")
     },
@@ -2927,23 +3673,35 @@ function createMcpServer() {
     }
   );
 
-  // 42. Extended CUA-Driver Desktop & Visual Control
+  // 42. Extended CUA-Driver 0.73.1+ Desktop, Diagnostics & Visual Control
   server.tool(
     "desktop_window_control",
-    "Extended cua-driver desktop/visual control: set_window_frame (resize/move window), launch_app, kill_app, invoke_menu (native menu bar), set_value (UIA value), parse_visual_regions (visual region detector), start_recording, stop_recording, replay_trajectory.",
+    "Extended cua-driver 0.73.1+ control: window/app ops, cursor/zoom/page, accessibility tree, diagnostics (health_report, verify_state, check_permissions), visual regions, recording/replay, cua run_script.",
     {
       action: z.enum([
         "set_window_frame",
         "launch_app",
         "kill_app",
+        "list_apps",
         "invoke_menu",
         "set_value",
+        "move_cursor",
+        "get_cursor_position",
+        "get_screen_size",
+        "zoom",
+        "page",
+        "get_accessibility_tree",
+        "health_report",
+        "verify_state",
+        "check_permissions",
         "parse_visual_regions",
         "start_recording",
         "stop_recording",
-        "replay_trajectory"
+        "get_recording_state",
+        "replay_trajectory",
+        "run_script"
       ]),
-      args: z.record(z.any()).optional().default({}).describe("Arguments passed directly to cua-driver (e.g. launch_app: {path} or {name}; set_window_frame: {pid, window_id, x, y, width, height}; kill_app: {pid})")
+      args: z.record(z.any()).optional().default({}).describe("Arguments passed directly to cua-driver")
     },
     async ({ action, args }) => {
       audit("desktop_window_control", { action });
@@ -2998,7 +3756,7 @@ function createMcpServer() {
     async ({ queries, maxTotalChars }) => {
       audit("batch_search", { count: queries.length, maxTotalChars });
       try {
-        const res = await batchSearchSafe(queries, resolvePathSafe, { maxTotalChars });
+        const res = await batchSearchSafe(queries, resolvePathSafe, { maxTotalChars, rgPath: resolveRipgrepPath(config.rgPath || "") });
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[batch_search error] ${err?.message || err}` }], isError: true };
@@ -3056,6 +3814,21 @@ function createMcpServer() {
       }
     }
   );
+
+  // Trim per-tool JSON-Schema boilerplate from tools/list to cut the per-turn schema token tax (behaviour unchanged)
+  try {
+    const handlers = server.server?._requestHandlers;
+    const origList = handlers?.get("tools/list");
+    if (typeof origList === "function") {
+      handlers.set("tools/list", async (request, extra) => {
+        const res = await origList(request, extra);
+        for (const t of res?.tools || []) {
+          if (t?.inputSchema && typeof t.inputSchema === "object") delete t.inputSchema.$schema;
+        }
+        return res;
+      });
+    }
+  } catch {}
 
   return server;
 }

@@ -121,9 +121,20 @@ const STRUCTURED_TEXT_TOOLS = new Set([
   "browser_prepare",
   "browser_dialog",
   "browser_download",
+  "browser_set_input_files",
+  "browser_pointer",
+  "browser_motion_policy",
   "start_recording",
   "stop_recording",
-  "replay_trajectory"
+  "get_recording_state",
+  "replay_trajectory",
+  "list_apps",
+  "verify_state",
+  "health_report",
+  "check_permissions",
+  "get_screen_size",
+  "get_cursor_position",
+  "debug_window_info"
 ]);
 
 export async function callCuaTool(toolName, rawArgs = {}, timeoutMs = 60000) {

@@ -3,10 +3,17 @@ import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const HUB_DIR = path.join(REPO_ROOT, "hub");
-const CONFIG_PATH = path.join(HUB_DIR, "config.json");
+const HOME = process.env.USERPROFILE || process.env.HOME || "";
+const CONFIG_CANDIDATES = [
+  process.env.GEMINI_HUB_CONFIG,
+  process.env.GEMINI_HUB_DATA_DIR ? path.join(process.env.GEMINI_HUB_DATA_DIR, "config.json") : null,
+  path.join(HUB_DIR, "config.json"),
+  HOME ? path.join(HOME, ".gemini-local-master-hub", "config.json") : null
+].filter(Boolean);
+const CONFIG_PATH = CONFIG_CANDIDATES.find((p) => fs.existsSync(p));
 
-if (!fs.existsSync(CONFIG_PATH)) {
-  console.error("Missing hub/config.json. Run scripts/setup.ps1 first.");
+if (!CONFIG_PATH) {
+  console.error(`Missing config.json (checked: ${CONFIG_CANDIDATES.join(", ")}). Run scripts/setup.ps1 first or set GEMINI_HUB_CONFIG.`);
   process.exit(1);
 }
 
@@ -56,6 +63,15 @@ async function mcpPost(body) {
   });
   const ocrJson = JSON.parse(ocrRes.result?.content?.[0]?.text || "{}");
   console.log(`4. desktop_ocr_find (${Date.now() - t0}ms): ok=${!ocrRes.result?.isError}, size=${ocrJson.width}x${ocrJson.height}, lines=${ocrJson.lineCount}`);
+
+  const agRes = await mcpPost({
+    jsonrpc: "2.0", id: 4, method: "tools/call",
+    params: { name: "dispatch_agent", arguments: { action: "list" } }
+  });
+  const agJson = JSON.parse(agRes.result?.content?.[0]?.text || "{}");
+  const enabledNames = (agJson.enabledAgents || []).map((a) => `${a.id}(${a.installed ? "ok" : "missing"})`).join(", ") || "none";
+  const detectedNames = (agJson.detectedNotEnabled || []).map((a) => a.id).join(", ") || "none";
+  console.log(`5. dispatch_agent(list): enabled=[${enabledNames}], detectedNotEnabled=[${detectedNames}]`);
 })().catch((e) => {
   console.error("VERIFY_FAIL:", e.message || e);
   process.exit(1);

@@ -1,13 +1,14 @@
 {
   "name": "gemini-local-master-hub",
   "displayName": "Gemini Local Master Hub",
-  "version": "1.5.0",
-  "description": "Turn Gemini Web/Desktop into a full local Windows master controller (47 tools): native run_script (Node.js/Python), dual-stack browser automation (cua-driver + chrome-devtools-mcp with auto-attach & profile isolation), fair-quota batch search/read/edit/outline, parallel checks, project bootstrap, UTF-8 EncodedCommand PowerShell, safe fs_manage & git_action, multi-task wait_task, cua-driver 0.71.1+ GUI control with structuredContent, zero-dependency WinRT OCR, .NET template matching, regional-crop Vision inspect, and managed builds over Cloudflare Tunnel or stdio.",
+  "version": "1.6.0",
+  "description": "Turn Gemini Web/Desktop into a full local Windows master controller (48 tools): pluggable user-selectable dispatch_agent (Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI / custom CLIs), native run_script (Node.js/Python), full dual-stack browser automation (cua-driver 0.73.1+ & 33-action chrome-devtools-mcp), fair-quota batch tools, bounded shared MEMORY.md, UTF-8 PowerShell, WinRT OCR, .NET template matching, and Vision inspect over Cloudflare Tunnel or stdio.",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/441777523/gemini-local-master-hub",
   "repository": "https://github.com/441777523/gemini-local-master-hub",
   "suggestedPrompts": [
     "Help me install and configure Gemini Local Master Hub on this Windows PC",
+    "Scan which local AI agents (Claude Code, Codex, Cline, DSH, Gemini CLI...) are installed and let me choose which ones Gemini can dispatch work to",
     "Verify my Gemini Local Master Hub public URL, browser DevTools, OCR, and desktop control tools",
     "Check if a newer version of Gemini Local Master Hub is available and update it"
   ]

@@ -8,13 +8,13 @@
 
 **中文** | [English](./README_EN.md) | [更新日志](./CHANGELOG.md) | [llms.txt](./llms.txt)
 
-> **把 Gemini 网页版 / 桌面端直接变成「本机 Antigravity（反重力）级全能开发代理 + Windows 电脑中控大脑」——47 个本地工具，既能自己写代码、跑 Node/Python 脚本、控双栈浏览器与桌面软件，也能当中控指挥本机其他 AI 代理协同干活。**
+> **把 Gemini 网页版 / 桌面端直接变成「本机 Antigravity（反重力）级全能开发代理 + Windows 电脑中控大脑」——48 个本地工具，既能自己写代码、跑 Node/Python 脚本、控双栈浏览器与桌面软件，也能当总指挥把活派给你电脑里自己选定的任意 AI 智能体。**
 
 平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到硬盘里的代码、跑不了脚本与 PowerShell、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
 
-**Gemini Local Master Hub（v1.5.0）** 同时支持**永久固定公网 HTTPS 隧道（Streamable HTTP + Cloudflare Named Tunnel）**与标准 **`--stdio` MCP 传输**，把全套本机开发工具链、原生脚本执行器、双栈浏览器、Windows 桌面键鼠驱动、本地视觉识别、共享记忆库以及本机 CLI 智能体统一封装为标准 MCP 服务（共 **47 个工具**），直接接入 Gemini 的 `Custom apps` 或任意 MCP 客户端：
+**Gemini Local Master Hub（v1.6.0）** 同时支持**永久固定公网 HTTPS 隧道（Streamable HTTP + Cloudflare Named Tunnel）**与标准 **`--stdio` MCP 传输**，把全套本机开发工具链、原生脚本执行器、双栈浏览器、Windows 桌面键鼠驱动、本地视觉识别、共享记忆库以及本机 CLI 智能体统一封装为标准 MCP 服务（共 **48 个工具**），直接接入 Gemini 的 `Custom apps` 或任意 MCP 客户端：
 - **单兵作战 = 本机反重力**：直接拥有与本地 IDE Agent 对齐的代码读写、公平配额批量检索/大纲/改码、免 Shell Node/Python 脚本执行、并发校验、双栈浏览器调试、桌面自动化与视觉定位能力；
-- **多端协同 = 中控大脑**：遇到超大型多文件工程或长耗时任务，一键异步派活给本机 `Antigravity (agy)` 或 `Gemini CLI` 在后台跑，支持多任务并发等待（`wait_task` `any/all`）、增量日志追踪、共享 `MEMORY.md` 记忆并做验收。
+- **多端协同 = 中控大脑**：遇到超大型多文件工程或长耗时任务，用 `dispatch_agent` 一键异步派活给**你自己选定接入**的本机智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI，或任意自定义 CLI），支持多任务并发等待（`wait_task` `any/all`）、增量日志追踪、共享 `MEMORY.md` 记忆并做验收。
 
 ### 支持哪些客户端？
 - **Gemini 网页版（Web）**：✅ 完整支持（`gemini.google.com`）
@@ -26,23 +26,24 @@
 
 ---
 
-### 装完之后，Gemini 直接拥有哪些核心能力？（47 工具全景）
+### 装完之后，Gemini 直接拥有哪些核心能力？（48 工具全景）
 
 1. **反重力级本地编程、公平配额批量工具与工程体检（16 工具）**
    - **一键上手项目（`project_bootstrap`）**：1 次调用拿齐顶层目录、Git 状态与近期提交、`package.json` 脚本、`AGENTS.md`/`README.md` 摘要以及关联 `MEMORY.md` 记忆；
    - **水漫公平配额批量组合拳**：`batch_search`（最多 10 条 `grep`/`find`/`git` 查询）、`batch_read`（最多 10 文件区间）、`batch_outline`（最多 40 文件大纲）全部采用**最大最小水漫公平配额**，彻底解决大文件饿死后续条目的问题；`batch_edit` 支持 Windows 大小写归并、失败自动回滚与改后自动 `verify` 校验；
    - **安全文件与 Git 读写**：`read_file` 对 `>10MB` 大文件自动流式读取；`fs_manage` 覆写移动带临时备份防丢、删除默认进 `trash/`；`git_action` 强制非交互（`GIT_TERMINAL_PROMPT=0`）并按动作白名单限制参数；`project_diagnostics` 自动跑 `tsc` / `eslint` / `node --check`。
-2. **原生免 Shell 脚本执行、UTF-8 Shell 与多智能体中控（14 工具，含 1 个可选引擎工具）**
+2. **原生免 Shell 脚本执行、UTF-8 Shell 与多智能体中控（15 工具，含 1 个可选引擎工具）**
+   - **可插拔多智能体派活（`dispatch_agent`，v1.6.0 新增）**：每个人电脑里装的 AI 都不一样——安装时 `setup.ps1 -ScanAgents` 自动扫描本机已装的智能体，由**安装插件的 AI 列给你看、你自己勾选**接入哪些（`-EnableAgents claude,dsh`）；内置 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 模板，也可在 `config.json -> agents` 填任意自定义 CLI；还能列出/读取本机 `SKILL.md` 技能；
    - **原生脚本执行器（`run_script`）**：免 Shell 直跑 **Node.js（CJS/ESM）** 与 **Python** 脚本，彻底根治 Windows PowerShell 5.1 剥离双引号导致语法报错的顽疾；
-   - **零乱码 Shell 与并发校验（`run_shell` / `run_checks`）**：PowerShell 升级 UTF-16LE `-EncodedCommand`（超 28KB 自动切 UTF-8 BOM `.ps1` 临时文件），超时自动按进程树完整回收；
-   - **多智能体派活与全生命周期管控**：`dispatch_antigravity` 自动模型档位去冲突、Win10 免沙箱模式回退并自动注入代理；`dispatch_gemini_cli` 支持独立 API Key 与超时熔断；`wait_task` 支持单任务 `sendInput`/增量偏移与**多任务 `taskIds[]`（`any`/`all`）并发等待**；`list_tasks` 按时间降序并支持状态/前缀过滤；
-   - **跨端共享记忆与对话考古**：直连本机 `MEMORY.md`（`local_memory`，按本地日期记账，超百行自动写旁路 `MEMORY.gemini.md`），并支持低内存尾窗读取 Antigravity 历史对话；
+   - **零乱码 Shell 与并发校验（`run_shell` / `run_checks`）**：PowerShell 升级 UTF-16LE `-EncodedCommand`（超 28KB 自动切 UTF-8 BOM `.ps1` 临时文件），关闭进度条消灭 `#< CLIXML` 乱码，超长输出**保头+保尾+全文溢出落盘**，超时自动按进程树完整回收；
+   - **多智能体派活与全生命周期管控**：`dispatch_antigravity` 自动模型档位去冲突、Win10 免沙箱模式回退并自动注入代理；`dispatch_gemini_cli` 支持 **Google 账号 OAuth 登录或 API Key 自动识别**、全局 `.cmd` 自动解包直跑 `gemini.js` 与默认模型配置；`wait_task` 支持单任务 `sendInput`/增量偏移与**多任务 `taskIds[]`（`any`/`all`）并发等待**；`list_tasks` 按时间降序并支持状态/前缀过滤；
+   - **跨端共享记忆与对话考古**：直连本机 `MEMORY.md` + `MEMORY.gemini.md`（`local_memory`，读取默认限量 12,000 字符防爆上下文，超百行自动写旁路），并支持低内存尾窗读取 Antigravity 历史对话；
    - **可选受控引擎构建（`cocos_build`）**：单工程互斥锁、代理与 `ELECTRON_RUN_AS_NODE` 环境净化、构建前/后产物快照**防假成功校验**、`Finished in` 卡死进程树自动收割、落盘稳定等待与严格串行后处理脚本。
 3. **双栈浏览器深度接管（2 工具）**
-   - **`browser_cua`（桥接 `cua-driver 0.73.1+`）**：拟人打开/导航/点击/输入/下拉选择/弹窗处理/下载，支持 `get_browser_state` 截图压缩与 `screenshot_clip` 局部裁剪；
-   - **`browser_devtools`（桥接 `chrome-devtools-mcp`）**：自动探测并附着本地 `127.0.0.1:9222`（或自定义 `browserUrl` / `wsEndpoint` / `autoConnect`），未检测到调试端口时使用独立 Chrome Profile（`~/.cache/gemini-hub-chrome-profile`）拉起，遇配置目录撞锁自动 `--isolated` 重试，零冲突执行 DOM 快照、JS 求值、抓控制台报错与网络请求。
+   - **`browser_cua`（桥接 `cua-driver 0.73.1+`）**：拟人打开/导航/点击/输入/下拉选择/弹窗处理/下载/**网页上传文件**/悬停指针，支持 `get_browser_state` 截图压缩与 `screenshot_clip` 局部裁剪；
+   - **`browser_devtools`（桥接 `chrome-devtools-mcp` 全部 33 个动作）**：自动探测并附着本地 `127.0.0.1:9222`（或自定义 `browserUrl` / `wsEndpoint` / `autoConnect`），未检测到调试端口时使用独立 Chrome Profile（`~/.cache/gemini-hub-chrome-profile`）拉起，遇配置目录撞锁自动 `--isolated` 重试，零冲突执行 DOM 快照、JS 求值、Console/Network、上传文件、悬停拖拽、Lighthouse、性能追踪与堆快照。
 4. **Windows 全桌面软件与窗口操控（12 工具）**
-   - 常驻桥接 `cua-driver 0.73.1+`，**完整透传并呈现 `structuredContent`**，支持窗口枚举、UIA 控件树、后台静默点击/拖拽/输入（含 `literal` 原样输入）/组合键/滚轮、多步连招（`desktop_run_steps`）、窗口尺寸位置/应用启停/原生菜单/值写入/录制回放（`desktop_window_control`）；
+   - 常驻桥接 `cua-driver 0.73.1+`，**完整透传并呈现 `structuredContent`**，支持窗口枚举、UIA 控件树、后台静默点击/拖拽/输入（含 `literal` 原样输入）/组合键/滚轮、多步连招（`desktop_run_steps`）、窗口尺寸位置/应用启停/原生菜单/值写入/光标缩放/驱动体检（`health_report`/`verify_state`）/录制回放（`desktop_window_control`）；
    - **`desktop_clipboard`**：默认返回剪贴板真实正文与可用格式，写入支持纯文本 `text`、本地图片 `image_path` 或文件路径 `file_path`。
 5. **三套本地视觉定位 + 区域裁剪（3 工具，专治 Canvas / 游戏界面）**
    - **离线文字定位（`desktop_ocr_find`）**：Windows 原生 WinRT OCR（中英文），保证 JSON 数组结构输出与句柄释放；
@@ -59,11 +60,12 @@
 
 ---
 
-## 更新日志（已同步至 v1.5.0，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
+## 更新日志（已同步至 v1.6.0，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
 
 | 版本 | 新增 / 修复核心项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v1.5.0**（最新） | **47 工具 + 20 余项实测缺陷根治与全面安全加固**：<br>1. **新增 `run_script`**（原生免 Shell 跑 Node.js CJS/ESM 与 Python 脚本）；`run_shell`/`run_checks` 升级 UTF-16LE `-EncodedCommand`（超 28KB 自动落 UTF-8 BOM `.ps1`）与超时杀进程树；<br>2. **双栈桥接彻底修通**：`cua-bridge` / `devtools-bridge` 保留并按需呈现 `structuredContent`；`desktop_clipboard` 修复读回空文本假成功并接通 `image_path`/`file_path` 写入；`browser_devtools` 自动附着 `9222` + 独立 Chrome Profile + 撞锁自动 `--isolated` 重试；<br>3. **队列、批量与多任务升级**：`list_tasks` 改为按时间降序 + 状态/前缀过滤；`wait_task` 支持 `taskIds[]`（`any`/`all`）多任务等待；`batch_read`/`batch_outline`/`batch_search` 升级水漫公平配额；<br>4. **派活与构建生命周期重构**：`dispatch_antigravity` 模型后缀去 `--effort` 冲突、Win10 自动切 `accept-edits` 并注入本地代理；`dispatch_gemini_cli` 支持独立 Key 与超时熔断；`cocos_build` 增加单工程互斥锁、环境净化、产物变更**假成功拦截**、挂死收割与严格串行后处理；<br>5. **安全与稳定性加固**：`resolvePathSafe` 拦截符号链接逃逸；`vision_inspect` 改用 `curl -K` 隐藏 API Key；`batch_edit` Windows 大小写归并+回滚；`fs_manage` 覆写移动防丢；`git_action` 禁交互提示+白名单加固；`manage_process` 端口恒数组+防自杀；大文件流式读与 6h 定时清理。 | 经过 47 工具全量真机断言实测，彻底消除剪贴板假成功、DevTools Profile 撞锁崩溃、PS 5.1 吞引号、任务列表隐身、构建假成功与挂死、批量大文件饿死后续条目等高频生产痛点。 |
+| **v1.6.0**（最新） | **48 工具：可插拔 `dispatch_agent` + 用户自选接入 + 全桥接补齐**：<br>1. **新增 `dispatch_agent`**：派活给你自己启用的本机智能体（内置 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 模板 + 任意自定义 CLI），`setup.ps1 -ScanAgents` 扫描、`-EnableAgents` 勾选，安装技能会让 AI 先问你要接哪些；附带本机 `SKILL.md` 技能发现；<br>2. **修复 Gemini CLI**：支持 Google OAuth 登录（不再强制 API Key）、全局 `.cmd` 自动解包、默认模型可配；<br>3. **全桥接补齐**：`browser_cua` 网页上传文件/悬停、`browser_devtools` 全 33 动作、`desktop_window_control` 驱动体检/光标/缩放；<br>4. **输出与改码更安全**：消灭 `#< CLIXML` 乱码、超长输出保头尾并全文落盘、`local_memory` 读取限量、`edit_file` 自动备份 + `fs_manage restore_backup` 一键回滚、`grep_search` 自动用 ripgrep 加速。 | 实现「Gemini 当总指挥、电脑里装了哪个 AI 就能派给哪个」的初衷；修掉 Gemini CLI 派活 80% 失败、大输出被静默砍头、读记忆一次吃掉 1 万+ token 等实测痛点。 |
+| **v1.5.0** | **47 工具 + 20 余项实测缺陷根治与全面安全加固**：<br>1. **新增 `run_script`**（原生免 Shell 跑 Node.js CJS/ESM 与 Python 脚本）；`run_shell`/`run_checks` 升级 UTF-16LE `-EncodedCommand`（超 28KB 自动落 UTF-8 BOM `.ps1`）与超时杀进程树；<br>2. **双栈桥接彻底修通**：`cua-bridge` / `devtools-bridge` 保留并按需呈现 `structuredContent`；`desktop_clipboard` 修复读回空文本假成功并接通 `image_path`/`file_path` 写入；`browser_devtools` 自动附着 `9222` + 独立 Chrome Profile + 撞锁自动 `--isolated` 重试；<br>3. **队列、批量与多任务升级**：`list_tasks` 改为按时间降序 + 状态/前缀过滤；`wait_task` 支持 `taskIds[]`（`any`/`all`）多任务等待；`batch_read`/`batch_outline`/`batch_search` 升级水漫公平配额；<br>4. **派活与构建生命周期重构**：`dispatch_antigravity` 模型后缀去 `--effort` 冲突、Win10 自动切 `accept-edits` 并注入本地代理；`dispatch_gemini_cli` 支持独立 Key 与超时熔断；`cocos_build` 增加单工程互斥锁、环境净化、产物变更**假成功拦截**、挂死收割与严格串行后处理；<br>5. **安全与稳定性加固**：`resolvePathSafe` 拦截符号链接逃逸；`vision_inspect` 改用 `curl -K` 隐藏 API Key；`batch_edit` Windows 大小写归并+回滚；`fs_manage` 覆写移动防丢；`git_action` 禁交互提示+白名单加固；`manage_process` 端口恒数组+防自杀；大文件流式读与 6h 定时清理。 | 经过 47 工具全量真机断言实测，彻底消除剪贴板假成功、DevTools Profile 撞锁崩溃、PS 5.1 吞引号、任务列表隐身、构建假成功与挂死、批量大文件饿死后续条目等高频生产痛点。 |
 | **v1.4.1** | **标准 `--stdio` 传输 & 注册表就绪** | 新增 `--stdio` MCP 模式、`GEMINI_HUB_DATA_DIR` 数据目录隔离、`npx` 入口、`Dockerfile`、`server.json` / `glama.json` / `smithery.yaml`，并加固鉴权限流与守护进程指数退避。 |
 | **v1.4.0** | **46 工具完全体 + 双栈浏览器 + 批量效率包 + 自动更新提醒** | 新增 `browser_cua`、`browser_devtools`、`batch_search`、`run_checks`、`project_bootstrap`、`batch_outline`、`wait_task`、`fs_manage`、`git_action`、`project_diagnostics`、`desktop_window_control`；升级 UTF-8 PowerShell、`vision_inspect` 区域裁剪与 GitHub Release 自动更新提醒。 |
 | **v1.3.1** | **稳定性安全加固 + 「始终允许」引导** | 修复 PS 5.1 生成 `config.json` 带 BOM 导致启动失败；加固 `read_conversation_transcript` 与 `cancel_task`；HTTP POST 10MB 限制与退出 `taskkill /T` 进程树清理。 |
@@ -78,18 +80,18 @@
 ```mermaid
 flowchart TB
     G["Gemini 网页版 / 桌面端 / 通用 MCP 客户端<br/>(Streamable HTTP 或 --stdio)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
-    CF --> HUB["Local Master Hub v1.5.0 (Node.js :28790 · 47 工具)"]
+    CF --> HUB["Local Master Hub v1.6.0 (Node.js :28790 · 48 工具)"]
 
     HUB --> M1["1. 文件、搜索、大纲与工程体检 (16 工具)<br/>project_bootstrap / list_dir / code_outline / batch_outline<br/>read_file / batch_read / write_file / edit_file / batch_edit<br/>find_files / grep_search / batch_search / fs_manage<br/>git_inspect / git_action / project_diagnostics"]
-    HUB --> M2["2. 脚本、Shell、记忆与多智能体中控 (14 工具)<br/>run_script (Node/Python) / run_shell / run_checks / manage_process<br/>local_memory / dispatch_antigravity / dispatch_gemini_cli<br/>wait_task (any/all) / get_task_status / list_tasks / cancel_task<br/>对话考古 (2) / cocos_build (可选)"]
-    HUB --> M3["3. 双栈浏览器深度接管 (2 工具)<br/>browser_cua (cua-driver 0.71.1+)<br/>browser_devtools (chrome-devtools-mcp 自动附着/隔离)"]
-    HUB --> M4["4. Windows 桌面 GUI 直控 (12 工具)<br/>cua-driver 0.71.1+ 常驻桥接 (structuredContent 透传)<br/>UIA 控件树 / 点击 / 输入 / 拖拽 / 剪贴板 / 连招 / 窗口控制"]
+    HUB --> M2["2. 脚本、Shell、记忆与多智能体中控 (15 工具)<br/>dispatch_agent (用户自选智能体) / run_script / run_shell / run_checks / manage_process<br/>local_memory / dispatch_antigravity / dispatch_gemini_cli<br/>wait_task (any/all) / get_task_status / list_tasks / cancel_task<br/>对话考古 (2) / cocos_build (可选)"]
+    HUB --> M3["3. 双栈浏览器深度接管 (2 工具)<br/>browser_cua (cua-driver 0.73.1+)<br/>browser_devtools (chrome-devtools-mcp 33 动作)"]
+    HUB --> M4["4. Windows 桌面 GUI 直控 (12 工具)<br/>cua-driver 0.73.1+ 常驻桥接 (structuredContent 透传)<br/>UIA 控件树 / 点击 / 输入 / 拖拽 / 剪贴板 / 连招 / 窗口控制 / 体检"]
     HUB --> M5["5. 本地视觉定位与识图 (3 工具)<br/>desktop_ocr_find (WinRT OCR)<br/>desktop_find_image (.NET C# NCC)<br/>vision_inspect (Gemini Flash 识图+裁剪+curl -K 隐密钥)"]
 ```
 
 ---
 
-## 完整工具功能速查表（46 个通用工具 + 1 个可选引擎工具 = 47 工具）
+## 完整工具功能速查表（47 个通用工具 + 1 个可选引擎工具 = 48 工具）
 
 | 大类 | 工具名称 | 能帮你干啥 | 啥时候用 |
 | :--- | :--- | :--- | :--- |
@@ -109,13 +111,14 @@ flowchart TB
 |  | `git_inspect` | 只读查看 `git status` / `diff` / `log` / `branch` / `show` | 核对改动与历史记录 |
 |  | `git_action` | 非交互式安全 Git 写操作（`add`/`commit`/`push`/`pull`/`stash`/`checkout`/`branch`，严格参数白名单） | 提交、暂存、切分支与推送 |
 |  | `project_diagnostics` | 自动跑 `tsc --noEmit` / `eslint` / `node --check`（超时自动杀进程树） | 改完代码做静态类型与语法体检 |
-| **脚本、Shell、记忆与多智能体中控（14）** | `run_script` *(v1.5.0 新增)* | **免 Shell 原生直跑 Node.js（CJS/ESM）或 Python 脚本**，支持传参、同步/异步与超时回收 | 跑数据处理、验证脚本或含复杂引号/中文的代码，彻底避开 PS 5.1 吞引号 |
+| **脚本、Shell、记忆与多智能体中控（15）** | `dispatch_agent` *(v1.6.0 新增)* | **派活给你自己启用的任意本机智能体**（`list` 看已装/已启用、`run` 异步派活、`list_skills`/`read_skill` 读本机技能） | 大工程交给 Claude Code / Codex / DSH 等后台跑，Gemini 只做统筹验收 |
+|  | `run_script` | **免 Shell 原生直跑 Node.js（CJS/ESM）或 Python 脚本**，支持传参、同步/异步与超时回收 | 跑数据处理、验证脚本或含复杂引号/中文的代码，彻底避开 PS 5.1 吞引号 |
 |  | `run_shell` | 执行 PowerShell 命令（UTF-16LE `-EncodedCommand` + 超 28KB BOM `.ps1` 回退 + 超时杀进程树） | 查系统环境、跑构建或命令行工具 |
 |  | `run_checks` | 并发执行多条校验命令并输出紧凑摘要（超时自动回收进程树） | 一次跑完语法检查、单测与构建校验 |
 |  | `manage_process` | 查端口占用（恒返回数组）、WMI 脱离拉起常驻服务、按 PID 杀进程树（含防自杀保护） | 启动/重启本地服务或清理僵尸进程 |
 |  | `local_memory` | 与本机 Antigravity 共享 `MEMORY.md`（本地日期记账，超百行自动写旁路 `MEMORY.gemini.md`） | 跨端跨会话保持项目共识 |
 |  | `dispatch_antigravity` | **异步外包给本机 Antigravity（`agy.exe`）**：自由选模型、自动去 `--effort` 冲突、Win10 免沙箱回退并自动注代理 | 大型跨模块重构或重度本地自动化 |
-|  | `dispatch_gemini_cli` | **异步外包给本机 Gemini CLI**：支持独立 API Key、默认模型与超时熔断 | 批量读文档、查仓、独立生成草稿 |
+|  | `dispatch_gemini_cli` | **异步外包给本机 Gemini CLI**：支持 Google OAuth / API Key 自动识别、默认模型与超时熔断 | 批量读文档、查仓、独立生成草稿 |
 |  | `wait_task` | 阻塞等待单个或**多个异步任务（`taskIds[]`，`any`/`all`）**，支持增量偏移与 `sendInput` | 等构建/脚本/子代理跑完，少轮询 |
 |  | `get_task_status` | 查异步任务状态与增量日志（超长日志本地 0 成本保头尾+报错，结案附 `git status`） | 随时查看后台任务实时进展 |
 |  | `list_tasks` | 按最新时间降序查看后台任务列表（支持 `status`/`prefix`/`limit` 筛选） | 统一总览所有 shell/构建/代理任务 |
@@ -173,7 +176,7 @@ npx -y gemini-local-master-hub --stdio
 
 1. **前置软件**：
    - 安装 [Node.js 20+](https://nodejs.org/)
-   - 安装独立版 **`cua-driver 0.71.1+`**（默认路径 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`）
+   - 安装独立版 **`cua-driver 0.73.1+`**（默认路径 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`）
    - 下载 [`cloudflared.exe`](https://github.com/cloudflare/cloudflared/releases) 放到 `hub/bin/cloudflared.exe`（或加入 `PATH`）
    - （可选）如需使用 `vision_inspect` 或 `dispatch_gemini_cli`，配置用户环境变量 `GEMINI_API_KEY`（或分别在 `hub/config.json` 配置 `visionGeminiApiKey` / `geminiCliApiKey` 隔离配额）
    - （可选）如需在 `run_script` 中使用 Python，可配置 `hub/config.json` 的 `pythonPath`（留空则自动查找系统 `python`）
@@ -186,6 +189,8 @@ npx -y gemini-local-master-hub --stdio
    > 首次运行会自动生成无 BOM UTF-8 的 `hub/config.json` 及高熵随机 `secretPath`（已被 `.gitignore` 忽略，切勿提交）。
    >
    > **提示（自由配置 Antigravity 模型）**：可在 `hub/config.json` 按需配置 `agyStandardModel` 和 `agyHeavyModel`（运行 `agy models` 查看本机可用模型 ID）；留空则跟随本机 `agy.exe` 默认模型，**也可在每次派活时通过 `model` 参数随时切换**。
+   >
+   > **提示（自选派活智能体）**：`setup.ps1` 会扫描你电脑里装了哪些 CLI 智能体（结果写入 `hub/agents-detected.json`），默认**一个都不自动开启**；想让 Gemini 派活给谁就运行 `.\scripts\setup.ps1 -ScanAgents -EnableAgents claude,dsh`（或直接改 `hub/config.json -> agents.<id>.enabled`），随时可 `-DisableAgents` 关掉。
 3. **（推荐）升级为永久固定域名**：
    ```powershell
    cloudflared tunnel login

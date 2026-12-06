@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 
 const DEFAULT_EXCLUDES = new Set([
   ".git",
@@ -123,6 +123,25 @@ function formatLocalDate(d = new Date()) {
 }
 
 // 1. Safe surgical edit_file (preserves UTF-8 BOM and CRLF/LF)
+let EDIT_BACKUP_DIR = path.join(os.tmpdir(), "gemini-hub-edit-backups");
+export function configureEditBackupDir(dir) {
+  if (dir && typeof dir === "string") EDIT_BACKUP_DIR = dir;
+}
+export function getEditBackupDir() {
+  return EDIT_BACKUP_DIR;
+}
+function saveEditBackup(filePath, origBuf) {
+  try {
+    fs.mkdirSync(EDIT_BACKUP_DIR, { recursive: true });
+    const safeBase = path.basename(filePath).replace(/[^\w.\-]+/g, "_").slice(0, 80);
+    const p = path.join(EDIT_BACKUP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.bak`);
+    fs.writeFileSync(p, origBuf);
+    fs.writeFileSync(`${p}.json`, JSON.stringify({ originalPath: filePath, savedAt: new Date().toISOString(), bytes: origBuf.length }));
+    return p;
+  } catch {
+    return null;
+  }
+}
 export function editFileSafe({ filePath, target, replacement, replaceAll = false, dryRun = false }) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`File not found: ${filePath}`);
@@ -169,7 +188,9 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     : Buffer.from(restored, "utf8");
 
   const replacedCount = replaceAll ? count : 1;
+  let backupPath = null;
   if (!dryRun) {
+    backupPath = saveEditBackup(filePath, buf);
     fs.writeFileSync(filePath, outBuf);
   }
   return {
@@ -180,7 +201,8 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     preservedEol: isCrlf ? "CRLF" : "LF",
     preservedBom: hasBom,
     bytesBefore: buf.length,
-    bytesAfter: outBuf.length
+    bytesAfter: outBuf.length,
+    ...(backupPath ? { backupPath, undoHint: "Restore with fs_manage(action='restore_backup', sourcePath=backupPath)." } : {})
   };
 }
 
@@ -877,8 +899,9 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       const outText = st.usesCrlf ? st.norm.replace(/\n/g, "\r\n") : st.norm;
       const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
       if (!dryRun) {
+        const bk = saveEditBackup(st.filePath, st.origBuf);
         fs.writeFileSync(st.filePath, outBuf);
-        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf });
+        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, backupPath: bk });
       }
       filesSummary.push({
         filePath: st.filePath,
@@ -886,7 +909,8 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
         preservedEol: st.usesCrlf ? "CRLF" : "LF",
         preservedBom: st.hasBom,
         bytesBefore: st.bytesBefore,
-        bytesAfter: outBuf.length
+        bytesAfter: outBuf.length,
+        ...(!dryRun && writtenBackups.length ? { backupPath: writtenBackups[writtenBackups.length - 1].backupPath } : {})
       });
     }
   } catch (writeErr) {
@@ -962,21 +986,60 @@ export function compactLogSafe(rawText, { maxChars = 6000, headLines = 30, tailL
 }
 
 // 9. Safe shared local memory bridge (read/search MEMORY.md, guarded append with 100-line overflow to sidecar)
-export function localMemorySafe({ action = "read", query = "", entry = "", memoryPath, sidecarPath, maxMainLines = 100 }) {
+function boundMemoryTail(text, { maxChars = 12000, tailLines = 0 } = {}) {
+  const raw = String(text || "");
+  const totalChars = raw.length;
+  const allLines = raw ? raw.split(/\r?\n/) : [];
+  let working = raw;
+  let truncated = false;
+
+  if (tailLines > 0 && allLines.length > tailLines) {
+    working = allLines.slice(-tailLines).join("\n");
+    truncated = true;
+  }
+  if (maxChars > 0 && working.length > maxChars) {
+    let sliced = working.slice(-maxChars);
+    const firstNl = sliced.indexOf("\n");
+    if (firstNl > 0 && firstNl < Math.min(240, Math.floor(maxChars * 0.2))) {
+      sliced = sliced.slice(firstNl + 1);
+    }
+    working = sliced;
+    truncated = true;
+  }
+  return {
+    text: working,
+    truncated,
+    totalChars,
+    returnedChars: working.length,
+    totalLines: allLines.length
+  };
+}
+
+export function localMemorySafe({ action = "read", query = "", entry = "", memoryPath, sidecarPath, maxMainLines = 100, maxChars = 12000, tailLines = 0 }) {
   const readIfExists = (p) => (p && fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "");
 
   if (action === "read") {
     const mainText = readIfExists(memoryPath);
     const sideText = readIfExists(sidecarPath);
+    const cap = Math.max(1000, Math.min(48000, Number(maxChars) || 12000));
+    const sideBudget = sideText ? Math.min(sideText.length, Math.max(1500, Math.floor(cap * 0.35))) : 0;
+    const mainBudget = Math.max(1000, cap - sideBudget);
+    const mainBounded = boundMemoryTail(mainText, { maxChars: mainBudget, tailLines });
+    const sideBounded = boundMemoryTail(sideText, { maxChars: sideBudget || cap, tailLines });
+    const truncated = Boolean(mainBounded.truncated || sideBounded.truncated);
     return {
       ok: true,
       action: "read",
       memoryPath,
-      mainLines: mainText ? mainText.split(/\r?\n/).length : 0,
+      mainLines: mainBounded.totalLines,
+      mainTotalChars: mainBounded.totalChars,
       sidecarPath,
-      sidecarLines: sideText ? sideText.split(/\r?\n/).length : 0,
-      mainContent: mainText || "(MEMORY.md not found)",
-      sidecarContent: sideText || ""
+      sidecarLines: sideBounded.totalLines,
+      sidecarTotalChars: sideBounded.totalChars,
+      truncated,
+      ...(truncated ? { hint: "Returned newest tail to protect context budget. Use action='search' for older notes or increase maxChars (up to 48000)." } : {}),
+      mainContent: mainBounded.text || "(MEMORY.md not found)",
+      sidecarContent: sideBounded.text || ""
     };
   }
 
@@ -1106,6 +1169,25 @@ export function fsManageSafe({
   trashDir,
   resolvePathSafe
 }) {
+  if (action === "restore_backup") {
+    const backupRoot = path.resolve(EDIT_BACKUP_DIR).toLowerCase() + path.sep;
+    const bk = path.resolve(String(sourcePath || ""));
+    if (!bk.toLowerCase().startsWith(backupRoot) || !bk.toLowerCase().endsWith(".bak")) {
+      throw new Error(`restore_backup only accepts .bak files inside the hub edit backup directory (${EDIT_BACKUP_DIR}).`);
+    }
+    if (!fs.existsSync(bk)) throw new Error(`Backup not found: ${bk}`);
+    let originalPath = "";
+    try {
+      originalPath = JSON.parse(fs.readFileSync(`${bk}.json`, "utf8")).originalPath || "";
+    } catch {}
+    const target = resolvePathSafe(destPath || originalPath);
+    if (!target) throw new Error("Unable to determine restore target; pass destPath.");
+    const preRestore = fs.existsSync(target) ? saveEditBackup(target, fs.readFileSync(target)) : null;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(bk, target);
+    return { ok: true, action, restoredFrom: bk, restoredTo: target, ...(preRestore ? { preRestoreBackup: preRestore } : {}) };
+  }
+
   const src = resolvePathSafe(sourcePath);
 
   if (action === "mkdir") {
@@ -1339,7 +1421,7 @@ function trimStructuredSearchResult(kind, data, quota) {
   return { item: outItem, size: JSON.stringify(outItem).length };
 }
 
-export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars = 16000 } = {}) {
+export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars = 16000, rgPath = null } = {}) {
   const prepared = [];
 
   for (const q of queries) {
@@ -1348,7 +1430,7 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
       let data;
       if (q.kind === "grep") {
         if (!q.query) throw new Error("query is required for kind='grep'");
-        data = grepSearchSafe({
+        const grepArgs = {
           rootDir,
           query: q.query,
           isRegex: Boolean(q.isRegex),
@@ -1357,7 +1439,8 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
           maxResults: q.maxResults || 40,
           contextLines: q.contextLines || 0,
           filesOnly: Boolean(q.filesOnly)
-        });
+        };
+        data = (rgPath && !grepArgs.contextLines ? grepSearchRipgrep({ rgPath, ...grepArgs }) : null) || grepSearchSafe(grepArgs);
       } else if (q.kind === "find") {
         data = findFilesSafe({
           rootDir,
@@ -1421,7 +1504,7 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
 }
 
 export function buildPowershellInvocation(command, { tmpDir, prefix = "hub_ps" } = {}) {
-  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n";
+  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\n";
   const wrapped = utf8Prefix + String(command || "");
   const encoded = Buffer.from(wrapped, "utf16le").toString("base64");
   if (encoded.length <= 28000) {
@@ -1559,7 +1642,7 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
   return out;
 }
 
-export function pruneHubStorage({ auditLog, tasksDir, trashDir, maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
+export function pruneHubStorage({ auditLog, tasksDir, trashDir, spillDir, maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
   const report = { auditTrimmed: false, tasksRemoved: 0, trashRemoved: 0 };
   try {
     if (auditLog && fs.existsSync(auditLog)) {
@@ -1618,7 +1701,73 @@ export function pruneHubStorage({ auditLog, tasksDir, trashDir, maxAuditBytes = 
     }
   } catch {}
 
+  report.editBackupsRemoved = 0;
+  report.spillsRemoved = 0;
+  const pruneOld = (dir, maxAgeDays, key) => {
+    try {
+      if (!dir || !fs.existsSync(dir)) return;
+      const cutoff = Date.now() - maxAgeDays * 86400 * 1000;
+      for (const name of fs.readdirSync(dir)) {
+        const full = path.join(dir, name);
+        try {
+          if (fs.statSync(full).mtimeMs < cutoff) {
+            fs.rmSync(full, { recursive: true, force: true });
+            report[key]++;
+          }
+        } catch {}
+      }
+    } catch {}
+  };
+  pruneOld(EDIT_BACKUP_DIR, 7, "editBackupsRemoved");
+  pruneOld(spillDir, 2, "spillsRemoved");
+
   return report;
+}
+
+// ---- Optional ripgrep fast path for grep_search (falls back to pure Node when unavailable) ----
+let RG_PATH_CACHE;
+export function resolveRipgrepPath(configured = "") {
+  if (configured && fs.existsSync(configured)) return configured;
+  if (RG_PATH_CACHE !== undefined) return RG_PATH_CACHE;
+  RG_PATH_CACHE = null;
+  try {
+    const locator = process.platform === "win32" ? "where.exe" : "which";
+    const r = spawnSync(locator, ["rg"], { encoding: "utf8", windowsHide: true, timeout: 3000 });
+    if (r.status === 0) {
+      const hit = r.stdout.split(/\r?\n/).map((s) => s.trim()).find((p) => p && fs.existsSync(p));
+      if (hit) RG_PATH_CACHE = hit;
+    }
+  } catch {}
+  return RG_PATH_CACHE;
+}
+
+export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, caseSensitive = false, fileGlob = "*", maxResults = 80, excludeDirs = [], filesOnly = false, maxScanMs = 15000 }) {
+  if (!rgPath || !fs.existsSync(rootDir)) return null;
+  const args = ["--no-heading", "--color", "never", "--no-ignore", "--max-filesize", "2M", "--max-columns", "400", "--max-columns-preview"];
+  if (!caseSensitive) args.push("-i");
+  if (!isRegex) args.push("-F");
+  if (filesOnly) args.push("-l");
+  else args.push("-n", "-m", String(Math.max(1, maxResults + 1)));
+  for (const d of [...DEFAULT_EXCLUDES, ...excludeDirs]) args.push("-g", `!**/${d}/**`);
+  if (fileGlob && fileGlob !== "*") args.push("-g", fileGlob);
+  args.push("-e", query, ".");
+  const r = spawnSync(rgPath, args, { cwd: rootDir, encoding: "utf8", windowsHide: true, timeout: maxScanMs, maxBuffer: 16 * 1024 * 1024 });
+  if (r.error || (r.status !== 0 && r.status !== 1)) return null;
+  const lines = (r.stdout || "").split(/\r?\n/).filter(Boolean);
+  const normRel = (p) => p.replace(/^\.[\\/]/, "").replace(/\\/g, "/");
+  const matches = [];
+  for (const line of lines) {
+    if (matches.length >= maxResults) break;
+    if (filesOnly) {
+      matches.push(normRel(line));
+      continue;
+    }
+    const m = line.match(/^(.*?):(\d+):(.*)$/);
+    if (!m) continue;
+    matches.push(`${normRel(m[1])}:${m[2]}: ${m[3].trim().slice(0, 220)}`);
+  }
+  const truncated = lines.length > matches.length;
+  return { rootDir, query, matchCount: matches.length, engine: "ripgrep", truncated, ...(truncated ? { limitReason: "maxResults" } : {}), matches };
 }
 
 
