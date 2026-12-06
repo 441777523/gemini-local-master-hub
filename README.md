@@ -77,17 +77,7 @@
 
 ## 架构总览
 
-```mermaid
-flowchart TB
-    G["Gemini 网页版 / 桌面端 / 通用 MCP 客户端<br/>(Streamable HTTP 或 --stdio)"] -->|Streamable HTTP MCP| CF["Cloudflare Tunnel (HTTP/2)<br/>https://mcp.example.com/mcp-随机密钥"]
-    CF --> HUB["Local Master Hub v1.6.0 (Node.js :28790 · 48 工具)"]
-
-    HUB --> M1["1. 文件、搜索、大纲与工程体检 (16 工具)<br/>project_bootstrap / list_dir / code_outline / batch_outline<br/>read_file / batch_read / write_file / edit_file / batch_edit<br/>find_files / grep_search / batch_search / fs_manage<br/>git_inspect / git_action / project_diagnostics"]
-    HUB --> M2["2. 脚本、Shell、记忆与多智能体中控 (15 工具)<br/>dispatch_agent (用户自选智能体) / run_script / run_shell / run_checks / manage_process<br/>local_memory / dispatch_antigravity / dispatch_gemini_cli<br/>wait_task (any/all) / get_task_status / list_tasks / cancel_task<br/>对话考古 (2) / cocos_build (可选)"]
-    HUB --> M3["3. 双栈浏览器深度接管 (2 工具)<br/>browser_cua (cua-driver 0.73.1+)<br/>browser_devtools (chrome-devtools-mcp 33 动作)"]
-    HUB --> M4["4. Windows 桌面 GUI 直控 (12 工具)<br/>cua-driver 0.73.1+ 常驻桥接 (structuredContent 透传)<br/>UIA 控件树 / 点击 / 输入 / 拖拽 / 剪贴板 / 连招 / 窗口控制 / 体检"]
-    HUB --> M5["5. 本地视觉定位与识图 (3 工具)<br/>desktop_ocr_find (WinRT OCR)<br/>desktop_find_image (.NET C# NCC)<br/>vision_inspect (Gemini Flash 识图+裁剪+curl -K 隐密钥)"]
-```
+![Gemini Local Master Hub v1.6.0 架构总览](./assets/architecture.svg)
 
 ---
 

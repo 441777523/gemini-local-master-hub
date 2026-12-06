@@ -58,6 +58,12 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
+## Architecture Overview
+
+![Gemini Local Master Hub v1.6.0 Architecture Overview](./assets/architecture_en.svg)
+
+---
+
 ## Toolset Overview (47 General Tools + 1 Optional Engine Tool = 48 Tools)
 
 | Category | Tools | Highlights |
