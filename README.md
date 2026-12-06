@@ -39,10 +39,10 @@
    - **跨端共享记忆与对话考古**：直连本机 `MEMORY.md`（`local_memory`，按本地日期记账，超百行自动写旁路 `MEMORY.gemini.md`），并支持低内存尾窗读取 Antigravity 历史对话；
    - **可选受控引擎构建（`cocos_build`）**：单工程互斥锁、代理与 `ELECTRON_RUN_AS_NODE` 环境净化、构建前/后产物快照**防假成功校验**、`Finished in` 卡死进程树自动收割、落盘稳定等待与严格串行后处理脚本。
 3. **双栈浏览器深度接管（2 工具）**
-   - **`browser_cua`（桥接 `cua-driver 0.71.1+`）**：拟人打开/导航/点击/输入/下拉选择/弹窗处理/下载；
+   - **`browser_cua`（桥接 `cua-driver 0.73.1+`）**：拟人打开/导航/点击/输入/下拉选择/弹窗处理/下载，支持 `get_browser_state` 截图压缩与 `screenshot_clip` 局部裁剪；
    - **`browser_devtools`（桥接 `chrome-devtools-mcp`）**：自动探测并附着本地 `127.0.0.1:9222`（或自定义 `browserUrl` / `wsEndpoint` / `autoConnect`），未检测到调试端口时使用独立 Chrome Profile（`~/.cache/gemini-hub-chrome-profile`）拉起，遇配置目录撞锁自动 `--isolated` 重试，零冲突执行 DOM 快照、JS 求值、抓控制台报错与网络请求。
 4. **Windows 全桌面软件与窗口操控（12 工具）**
-   - 常驻桥接 `cua-driver 0.71.1+`，**完整透传并呈现 `structuredContent`**，支持窗口枚举、UIA 控件树、后台静默点击/拖拽/输入/组合键/滚轮、多步连招（`desktop_run_steps`）、窗口尺寸位置/应用启停/原生菜单/值写入/录制回放（`desktop_window_control`）；
+   - 常驻桥接 `cua-driver 0.73.1+`，**完整透传并呈现 `structuredContent`**，支持窗口枚举、UIA 控件树、后台静默点击/拖拽/输入（含 `literal` 原样输入）/组合键/滚轮、多步连招（`desktop_run_steps`）、窗口尺寸位置/应用启停/原生菜单/值写入/录制回放（`desktop_window_control`）；
    - **`desktop_clipboard`**：默认返回剪贴板真实正文与可用格式，写入支持纯文本 `text`、本地图片 `image_path` 或文件路径 `file_path`。
 5. **三套本地视觉定位 + 区域裁剪（3 工具，专治 Canvas / 游戏界面）**
    - **离线文字定位（`desktop_ocr_find`）**：Windows 原生 WinRT OCR（中英文），保证 JSON 数组结构输出与句柄释放；

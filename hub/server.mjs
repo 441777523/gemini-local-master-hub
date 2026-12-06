@@ -1820,7 +1820,8 @@ function createMcpServer() {
       x: z.number().optional().describe("Optional window screenshot X to click before typing"),
       y: z.number().optional().describe("Optional window screenshot Y to click before typing"),
       scope: z.enum(["window", "desktop"]).optional().describe("Use 'desktop' with no pid/window_id to type into current foreground app"),
-      delivery_mode: z.enum(["background", "foreground"]).optional()
+      delivery_mode: z.enum(["background", "foreground"]).optional(),
+      literal: z.boolean().optional().describe("Type text verbatim without stripping trailing agent-protocol tags (cua-driver 0.72+)")
     },
     async (args) => {
       audit("desktop_type_text", { ...args, text: args.text.slice(0, 100) });
@@ -2527,10 +2528,10 @@ function createMcpServer() {
   // project_diagnostics, desktop_window_control, batch_outline (8 tools)
   // =========================================================================
 
-  // 36. CUA-Driver Browser Automation (human-like browser control via cua-driver 0.71.1+)
+  // 36. CUA-Driver Browser Automation (human-like browser control via cua-driver 0.73.1+ / 0.71.1+)
   server.tool(
     "browser_cua",
-    "Control local browsers via cua-driver (prepare, get_state, navigate, click, type, select, dialog, download). Call desktop_list_windows first to get pid and window_id, then call action='prepare' with {pid, window_id, strategy:{kind:'existing_profile'}} before action='get_state'. For get_state, pass either {pid, window_id, include_screenshot:false} (attached mode) or {target_id, tab_id, include_screenshot:false} (snapshot mode).",
+    "Control local browsers via cua-driver (prepare, get_state, navigate, click, type, select, dialog, download). Call desktop_list_windows first to get pid and window_id, then call action='prepare' with {pid, window_id, strategy:{kind:'existing_profile'}} before action='get_state'. For get_state, pass either {pid, window_id, include_screenshot:false} (attached mode) or {target_id, tab_id, include_screenshot:false} (snapshot mode); cua-driver 0.73+ also supports screenshot compression, screenshot-only mode, and screenshot_clip crop.",
     {
       action: z.enum([
         "prepare",
