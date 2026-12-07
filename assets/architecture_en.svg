@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v1.6.0 Architecture Overview">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v1.7.0 Architecture Overview">
   <defs>
     <linearGradient id="hubGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#1E3A8A"/>
@@ -48,9 +48,9 @@
 
   <g filter="url(#cardShadow)">
     <rect x="640" y="30" width="448" height="82" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-    <text x="660" y="56" class="sans title">Cloudflare Named Tunnel (HTTP/2 Auto-Reconnect)</text>
-    <text x="660" y="77" class="mono line-sm" fill="#92400E">https://mcp.example.com/mcp-&lt;random-secret&gt;</text>
-    <text x="660" y="97" class="sans sub">Timing-safe auth · Per-IP rate limit · Optional Bearer · Backoff daemon</text>
+    <text x="660" y="56" class="sans title">Tailscale Funnel / Cloudflare Tunnel (Permanent HTTPS)</text>
+    <text x="660" y="77" class="mono line-sm" fill="#92400E">SecretPath (1-Click Rotate) · Optional OAuth 2.1 + PIN</text>
+    <text x="660" y="97" class="sans sub">Timing-safe auth · Per-IP rate limit · Trusted host · Auto-reconnect</text>
   </g>
 
   <path d="M 256 112 L 256 144" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrowSlate)"/>
@@ -69,11 +69,17 @@
       <path d="M21 7 C22.2 15.2 26.8 19.8 35 21 C26.8 22.2 22.2 26.8 21 35 C19.8 26.8 15.2 22.2 7 21 C15.2 19.8 19.8 15.2 21 7 Z" fill="url(#sparkGrad)"/>
     </g>
     <text x="110" y="182" class="sans hero-title">Gemini Local Master Hub</text>
-    <rect x="342" y="164" width="66" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.2"/>
-    <text x="375" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v1.6.0</text>
-    <rect x="416" y="164" width="76" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
-    <text x="454" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">48 Tools</text>
-    <text x="110" y="206" class="sans hero-sub">Node.js MCP Server · Runs on real WinSta0\Default desktop · Zero Python/OpenCV/rg required · Edit backups &amp; bounded memory</text>
+    <rect x="342" y="164" width="64" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.2"/>
+    <text x="374" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v1.7.0</text>
+    <rect x="414" y="164" width="76" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
+    <text x="452" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">48 Tools</text>
+    <rect x="498" y="164" width="140" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="568" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Win / macOS / Linux</text>
+    <rect x="646" y="164" width="128" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="710" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Admin UI :28791</text>
+    <rect x="782" y="164" width="154" height="22" rx="11" fill="#10B981" fill-opacity="0.34" stroke="#A7F3D0" stroke-opacity="0.65" stroke-width="1"/>
+    <text x="859" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Secret Shield + Audit</text>
+    <text x="110" y="206" class="sans hero-sub">Cross-Platform Node.js MCP · Sensitive Path Guard · Live Read-Only/No-Shell · 17 ReadOnly Hints · Fuzzy Edits &amp; Wake Lock</text>
   </g>
 
   <!-- Distribution bus -->
@@ -99,7 +105,7 @@
 
     <text x="48" y="324" class="mono line">project_bootstrap · list_dir · code_outline · batch_outline</text>
     <text x="48" y="347" class="mono line">read_file (&gt;10MB stream) · batch_read · write_file</text>
-    <text x="48" y="370" class="mono line">edit_file / batch_edit (auto-backup) · find_files · grep/batch_search</text>
+    <text x="48" y="370" class="mono line">edit_file / batch_edit (fuzzy + receipts) · find_files · grep/batch_search</text>
     <text x="48" y="393" class="mono line">fs_manage (trash + restore_backup) · git_inspect · git_action</text>
     <text x="48" y="412" class="sans line-sm">Auto ripgrep acceleration when installed · project_diagnostics (tsc/eslint/node)</text>
   </g>

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -30,14 +31,25 @@ import {
   projectBootstrapSafe,
   pruneHubStorage,
   buildPowershellInvocation,
+  buildShellInvocation,
   prepareTempScriptFile,
   configureEditBackupDir,
   resolveRipgrepPath,
   grepSearchRipgrep
 } from "./local-tools.mjs";
+import {
+  redactMcpToolResult,
+  resolvePathWithSecurity,
+  evaluateToolPolicy,
+  createAuditLogger,
+  createFileReceiptLedger
+} from "./security-core.mjs";
+import { createOAuth2Manager } from "./oauth2.mjs";
+import { startAdminConsole } from "./admin-console.mjs";
 
+const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.resolve(import.meta.dirname);
-let HUB_VERSION = "1.6.0";
+let HUB_VERSION = "1.7.0";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -125,23 +137,31 @@ function loadOrCreateConfig() {
   const cfg = {
     host: "127.0.0.1",
     port: 28790,
+    adminPort: 28791,
+    disableAdminConsole: false,
     secretPath: `/mcp-${crypto.randomBytes(16).toString("hex")}`,
     bearerToken: crypto.randomBytes(24).toString("hex"),
     requireBearerHeader: false,
+    authMode: "legacy",
+    secretShield: true,
+    sensitivePathGuard: true,
+    readOnlyMode: false,
+    disableShell: false,
     allowAllPaths: false,
     allowedRoots: [USER_HOME || process.cwd()],
     defaultWorkspaceDir: USER_HOME || process.cwd(),
     defaultCwd: USER_HOME || process.cwd(),
+    tunnelMode: "",
     publicDomain: "",
     tunnelName: "gemini-hub",
-    agyPath: path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe"),
+    agyPath: IS_WIN ? path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe") : "agy",
     agyStandardModel: "",
     agyHeavyModel: "",
-    geminiCliPath: "gemini.cmd",
+    geminiCliPath: IS_WIN ? "gemini.cmd" : "gemini",
     geminiCliAuthMode: "auto",
     geminiCliDefaultModel: "",
     agents: {},
-    cuaDriverPath: path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"),
+    cuaDriverPath: IS_WIN ? path.join(LOCAL_APPDATA, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe") : "",
     chromeDevtoolsBrowserUrl: "auto",
     cocosCreatorPath: "",
     safeCleanupScript: "",
@@ -153,6 +173,48 @@ function loadOrCreateConfig() {
 }
 
 const config = loadOrCreateConfig();
+let lastConfigMtimeMs = 0;
+let lastConfigStatCheckMs = 0;
+try { lastConfigMtimeMs = fs.statSync(CONFIG_PATH).mtimeMs; } catch {}
+
+function syncConfigFromDiskIfChanged() {
+  const now = Date.now();
+  if (now - lastConfigStatCheckMs < 2000) return config;
+  lastConfigStatCheckMs = now;
+  try {
+    const st = fs.statSync(CONFIG_PATH);
+    if (st.mtimeMs !== lastConfigMtimeMs) {
+      const fresh = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
+      Object.assign(config, fresh);
+      lastConfigMtimeMs = st.mtimeMs;
+    }
+  } catch {}
+  return config;
+}
+
+const auditLogger = createAuditLogger({
+  dataDir: DATA_DIR,
+  getSecretShieldEnabled: () => config.secretShield !== false
+});
+const fileReceipts = createFileReceiptLedger({ dataDir: DATA_DIR });
+const mcpCallContext = new AsyncLocalStorage();
+const oauth2 = createOAuth2Manager({
+  dataDir: DATA_DIR,
+  getConfig: () => config,
+  onAudit: (tool, detail, meta) => auditLogger.log(tool, detail, meta)
+});
+
+function updateConfigLive(patch = {}) {
+  const currentOnDisk = readFreshConfigSafe();
+  const merged = { ...currentOnDisk, ...patch };
+  Object.assign(config, merged);
+  const tmp = `${CONFIG_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), "utf8");
+  fs.renameSync(tmp, CONFIG_PATH);
+  try { lastConfigMtimeMs = fs.statSync(CONFIG_PATH).mtimeMs; } catch {}
+  return config;
+}
+
 configureCuaBridge(config.cuaDriverPath);
 configureDevtoolsBridge({
   scriptPath: config.chromeDevtoolsScript || "",
@@ -166,17 +228,8 @@ configureDevtoolsBridge({
 });
 const DEFAULT_WORKSPACE = config.defaultWorkspaceDir || (config.allowedRoots?.[0]) || USER_HOME || process.cwd();
 const DEFAULT_CWD = config.defaultCwd || DEFAULT_WORKSPACE;
-const AGY_BIN = config.agyPath || path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe");
-const GEMINI_CLI_BIN = config.geminiCliPath || "gemini.cmd";
-const ALLOWED_ROOTS = [...new Set((config.allowedRoots || []).flatMap((p) => {
-  const abs = path.resolve(p).toLowerCase();
-  try {
-    const real = fs.realpathSync(abs).toLowerCase();
-    return real === abs ? [abs] : [abs, real];
-  } catch {
-    return [abs];
-  }
-}))];
+const AGY_BIN = config.agyPath || (IS_WIN ? path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe") : "agy");
+const GEMINI_CLI_BIN = config.geminiCliPath || (IS_WIN ? "gemini.cmd" : "gemini");
 
 // ---- Automatic GitHub Release Update Checker (non-blocking, every 24h) ----
 let updateState = {
@@ -225,46 +278,26 @@ async function checkForUpdates() {
   return updateState;
 }
 
-function audit(tool, detail) {
-  const line = `[${new Date().toISOString()}] ${tool}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}\n`;
-  fs.appendFileSync(AUDIT_LOG, line, "utf8");
-}
-
-function isInsideAllowedRoots(candidatePath) {
-  const lower = path.resolve(candidatePath).toLowerCase();
-  return ALLOWED_ROOTS.some((root) => lower === root || lower.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
+function audit(tool, detail, meta = {}) {
+  const activeCall = mcpCallContext.getStore();
+  if (activeCall && activeCall.toolName === tool) {
+    activeCall.detail = detail;
+    return null;
+  }
+  return auditLogger.log(tool, detail, meta);
 }
 
 function resolvePathSafe(targetPath) {
-  if (!targetPath || typeof targetPath !== "string") {
-    throw new Error("Path is required.");
-  }
-  const resolved = path.resolve(targetPath);
-  if (!config.allowAllPaths) {
-    if (!isInsideAllowedRoots(resolved)) {
-      throw new Error(`Access denied: "${resolved}" outside allowedRoots`);
-    }
-    // Resolve symlink / junction on the path (or nearest existing ancestor for new files) to prevent symlink escape
-    let probe = resolved;
-    while (probe) {
-      if (fs.existsSync(probe)) {
-        let real;
-        try {
-          real = fs.realpathSync(probe);
-        } catch {
-          throw new Error(`Access denied: unable to resolve real path for "${resolved}"`);
-        }
-        if (!isInsideAllowedRoots(real)) {
-          throw new Error(`Access denied: "${resolved}" resolves via symlink outside allowedRoots (${real})`);
-        }
-        break;
-      }
-      const parent = path.dirname(probe);
-      if (parent === probe) break;
-      probe = parent;
-    }
-  }
-  return resolved;
+  syncConfigFromDiskIfChanged();
+  return resolvePathWithSecurity(targetPath, {
+    allowAllPaths: Boolean(config.allowAllPaths),
+    allowedRoots: Array.isArray(config.allowedRoots) ? config.allowedRoots : [],
+    sensitivePathGuard: config.sensitivePathGuard !== false,
+    userHome: USER_HOME,
+    dataDir: DATA_DIR,
+    blockedPaths: Array.isArray(config.blockedPaths) ? config.blockedPaths : [],
+    allowedSensitivePaths: Array.isArray(config.allowedSensitivePaths) ? config.allowedSensitivePaths : []
+  });
 }
 
 function readTailLinesSafe(filePath, tailLines, maxWindowBytes = 512 * 1024) {
@@ -565,7 +598,7 @@ function resolveExecutablePathUncached(cmdOrPath) {
       if (found) return found;
     }
   } catch {}
-  // Fallback: daemon PATH may be stale (started before the user installed the CLI) — consult fresh registry PATH
+  // Fallback: daemon PATH may be stale (started before the user installed the CLI)
   if (process.platform === "win32") {
     const exts = /\.[a-z0-9]+$/i.test(raw) ? [""] : [".exe", ".cmd", ".bat", ".com"];
     for (const dir of getFreshPathDirs()) {
@@ -573,6 +606,19 @@ function resolveExecutablePathUncached(cmdOrPath) {
         const candidate = path.join(dir, raw + ext);
         if (/\.(exe|cmd|bat|com)$/i.test(candidate) && fs.existsSync(candidate)) return candidate;
       }
+    }
+  } else {
+    const posixDirs = [
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      path.join(USER_HOME, ".local", "bin"),
+      path.join(USER_HOME, ".npm-global", "bin"),
+      path.join(USER_HOME, ".bun", "bin")
+    ];
+    for (const dir of posixDirs) {
+      const candidate = path.join(dir, raw);
+      if (fs.existsSync(candidate)) return candidate;
     }
   }
   return null;
@@ -1820,7 +1866,8 @@ if (!IS_STDIO_MODE) {
   setInterval(() => checkForUpdates().catch(() => {}), 24 * 60 * 60 * 1000).unref();
 }
 
-function createMcpServer() {
+function createMcpServer(requestContext = {}) {
+  const requestPrincipal = requestContext.principal || (IS_STDIO_MODE ? "stdio" : "http");
   const server = new McpServer({
     name: "gemini-local-master-hub",
     version: HUB_VERSION
@@ -1875,34 +1922,74 @@ function createMcpServer() {
     }
   );
 
-  // 3. Full filesystem: write
+  // 3. Full filesystem: write (with idempotency receipt & duplicate-append protection)
   server.tool(
     "write_file",
-    "Create or overwrite any local text file (creates parent directories automatically).",
+    "Create or overwrite any local text file (creates parent directories automatically). Includes SHA-256 receipt logging and automatic 60s duplicate-append protection (or explicit idempotencyKey).",
     {
       filePath: z.string().describe("Absolute file path"),
       content: z.string().describe("Full UTF-8 content to write"),
-      append: z.boolean().optional().default(false)
+      append: z.boolean().optional().default(false),
+      idempotencyKey: z.string().optional().describe("Optional caller-supplied deduplication key to prevent accidental double-writes on network retry")
     },
-    async ({ filePath, content, append }) => {
+    async ({ filePath, content, append, idempotencyKey }) => {
       const resolved = resolvePathSafe(filePath);
-      audit("write_file", { resolved, len: content.length, append });
+      audit("write_file", { resolved, len: content.length, append, ...(idempotencyKey ? { idempotencyKey } : {}) });
+      const op = append ? "write_file:append" : "write_file:overwrite";
+      const dupCheck = (append || idempotencyKey)
+        ? fileReceipts.checkDuplicate({ op, filePath: resolved, payload: content, idempotencyKey })
+        : { duplicate: false, key: "", payloadHash: "" };
+      if (dupCheck.duplicate) {
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              ok: true,
+              changed: false,
+              duplicateOf: dupCheck.priorReceipt.id,
+              filePath: resolved,
+              receipt: dupCheck.priorReceipt,
+              note: "Skipped duplicate write retry because file still matches prior receipt."
+            }, null, 2)
+          }]
+        };
+      }
+      const bytesBefore = fs.existsSync(resolved) ? fs.statSync(resolved).size : 0;
+      const sha256Before = fileReceipts.computeFileSha256(resolved);
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
       if (append) {
         fs.appendFileSync(resolved, content, "utf8");
       } else {
         fs.writeFileSync(resolved, content, "utf8");
       }
-      return { content: [{ type: "text", text: `${append ? "Appended" : "Wrote"} ${content.length} chars to ${resolved}` }] };
+      const bytesAfter = fs.statSync(resolved).size;
+      const sha256After = fileReceipts.computeFileSha256(resolved);
+      const receipt = fileReceipts.record({
+        op,
+        filePath: resolved,
+        sha256Before,
+        sha256After,
+        bytesBefore,
+        bytesAfter,
+        changed: sha256Before !== sha256After,
+        key: dupCheck.key,
+        payloadHash: dupCheck.payloadHash
+      });
+      return {
+        content: [{
+          type: "text",
+          text: `${append ? "Appended" : "Wrote"} ${content.length} chars to ${resolved} (receipt: ${receipt.id}, sha256: ${sha256After?.slice(0, 12)})`
+        }]
+      };
     }
   );
 
-  // 4. Full local PowerShell execution (sync or async, via UTF-16LE -EncodedCommand with temp-file fallback)
+  // 4. Local shell execution (Windows PowerShell via UTF-16LE -EncodedCommand; macOS/Linux bash/sh)
   server.tool(
     "run_shell",
-    "Execute any PowerShell command on this Windows machine (transmitted via UTF-16LE -EncodedCommand with automatic BOM .ps1 fallback for oversized scripts). For Node.js or Python code, prefer run_script to completely avoid PowerShell 5.1 native-command quote stripping. Set asyncMode=true for long-running builds/scripts.",
+    "Execute a shell command on this machine (PowerShell with UTF-16LE -EncodedCommand on Windows; bash/sh on macOS/Linux). For Node.js or Python code, prefer run_script to avoid shell quoting issues. Set asyncMode=true for long-running builds/scripts.",
     {
-      command: z.string().describe("PowerShell command to execute"),
+      command: z.string().describe("Shell command to execute (PowerShell on Windows, bash/sh on macOS/Linux)"),
       cwd: z.string().optional().default(DEFAULT_CWD).describe("Working directory"),
       asyncMode: z.boolean().optional().default(false),
       timeoutSec: z.number().int().min(5).max(120).optional().default(45).describe("Sync timeout in seconds (5-120, default 45)"),
@@ -1911,24 +1998,24 @@ function createMcpServer() {
     async ({ command, cwd, asyncMode, timeoutSec, asyncTimeoutSec }) => {
       const resolvedCwd = resolvePathSafe(cwd);
       audit("run_shell", { cwd: resolvedCwd, asyncMode, command: command.slice(0, 300) });
-      const inv = buildPowershellInvocation(command, { tmpDir: TMP_CAPTURES_DIR, prefix: "hub_sh" });
+      const inv = buildShellInvocation(command, { tmpDir: TMP_CAPTURES_DIR, prefix: "hub_sh" });
 
       if (asyncMode) {
         const task = spawnAsyncJob({
           prefix: "sh",
-          exe: "powershell.exe",
+          exe: inv.exe,
           args: inv.args,
           cwd: resolvedCwd,
           label: command.slice(0, 100),
           timeoutMs: asyncTimeoutSec > 0 ? asyncTimeoutSec * 1000 : 0,
           onFinish: () => inv.cleanup()
         });
-        return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running", psMode: inv.mode }, null, 2) }] };
+        return { content: [{ type: "text", text: JSON.stringify({ taskId: task.id, status: "running", shellMode: inv.mode }, null, 2) }] };
       }
 
       try {
         const res = await runManagedSyncProcess({
-          exe: "powershell.exe",
+          exe: inv.exe,
           args: inv.args,
           cwd: resolvedCwd,
           timeoutMs: timeoutSec * 1000,
@@ -1965,7 +2052,7 @@ function createMcpServer() {
       audit("run_script", { runtime, cwd: resolvedCwd, esm, asyncMode, argCount: args.length, codeLen: code.length });
       const tmp = prepareTempScriptFile({ runtime, code, esm, tmpDir: TMP_CAPTURES_DIR });
 
-      const rawExe = runtime === "node" ? process.execPath : (config.pythonPath || "python");
+      const rawExe = runtime === "node" ? process.execPath : (config.pythonPath || (IS_WIN ? "python" : "python3"));
       const rawArgs = [tmp.filePath, ...args];
       const extraEnv = runtime === "node"
         ? {
@@ -2877,22 +2964,53 @@ function createMcpServer() {
     }
   );
 
-  // 25. Surgical edit_file (preserves CRLF/LF and UTF-8 BOM, supports dryRun)
+  // 25. Surgical edit_file (preserves CRLF/LF and UTF-8 BOM, supports indentation-tolerant fuzzyMatch, dryRun & idempotency receipts)
   server.tool(
     "edit_file",
-    "Perform an exact substring replacement in a local text file while automatically preserving CRLF/LF line endings and UTF-8 BOM. Supports dryRun preview and replaceAll.",
+    "Perform substring replacement in a local text file while preserving CRLF/LF and UTF-8 BOM. Auto-backs up to .bak, supports unique indentation-tolerant fuzzyMatch fallback (default true), dryRun preview, replaceAll, and optional idempotencyKey.",
     {
       filePath: z.string().describe("Absolute file path"),
-      target: z.string().describe("Exact text block to replace (whitespace-sensitive)"),
+      target: z.string().describe("Text block to replace"),
       replacement: z.string().describe("Replacement text"),
       replaceAll: z.boolean().optional().default(false).describe("Replace all occurrences (default false; errors if target matches >1 time)"),
-      dryRun: z.boolean().optional().default(false).describe("If true, validate match count and byte diff without modifying the file")
+      dryRun: z.boolean().optional().default(false).describe("If true, validate match count and byte diff without modifying the file"),
+      fuzzyMatch: z.boolean().optional().default(true).describe("If exact match fails and replaceAll=false, allow unique trimmed-whitespace block match while preserving real indentation (default true)"),
+      idempotencyKey: z.string().optional().describe("Optional deduplication key to avoid repeating edits on retry")
     },
-    async ({ filePath, target, replacement, replaceAll, dryRun }) => {
+    async ({ filePath, target, replacement, replaceAll, dryRun, fuzzyMatch, idempotencyKey }) => {
       const resolved = resolvePathSafe(filePath);
-      audit("edit_file", { resolved, replaceAll, dryRun, targetLen: target.length, repLen: replacement.length });
+      audit("edit_file", { resolved, replaceAll, dryRun, fuzzyMatch, targetLen: target.length, repLen: replacement.length });
       try {
-        const res = editFileSafe({ filePath: resolved, target, replacement, replaceAll, dryRun });
+        let dupCheck = { duplicate: false, key: "", payloadHash: "" };
+        if (!dryRun && idempotencyKey) {
+          dupCheck = fileReceipts.checkDuplicate({ op: "edit_file", filePath: resolved, payload: `${target}\0${replacement}`, idempotencyKey });
+          if (dupCheck.duplicate) {
+            return {
+              content: [{
+                type: "text",
+                text: JSON.stringify({ ok: true, changed: false, duplicateOf: dupCheck.priorReceipt.id, filePath: resolved, receipt: dupCheck.priorReceipt }, null, 2)
+              }]
+            };
+          }
+        }
+        const sha256Before = !dryRun ? fileReceipts.computeFileSha256(resolved) : null;
+        const res = editFileSafe({ filePath: resolved, target, replacement, replaceAll, dryRun, fuzzyMatch });
+        if (res.ok && !dryRun) {
+          const sha256After = fileReceipts.computeFileSha256(resolved);
+          const receipt = fileReceipts.record({
+            op: "edit_file",
+            filePath: resolved,
+            sha256Before,
+            sha256After,
+            bytesBefore: res.bytesBefore,
+            bytesAfter: res.bytesAfter,
+            changed: sha256Before !== sha256After,
+            key: dupCheck.key,
+            payloadHash: dupCheck.payloadHash
+          });
+          res.receiptId = receipt.id;
+          res.sha256After = sha256After?.slice(0, 16);
+        }
         return {
           content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
           isError: !res.ok
@@ -3004,6 +3122,18 @@ function createMcpServer() {
       audit("manage_process", { action, ports, pid, commandLine: commandLine?.slice(0, 150) });
       try {
         if (action === "list_ports") {
+          if (!IS_WIN) {
+            const cmd = process.platform === "darwin"
+              ? "lsof -nP -iTCP -sTCP:LISTEN | head -n 45"
+              : "(ss -tulpn 2>/dev/null || lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null) | head -n 45";
+            const inv = buildShellInvocation(cmd, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_ports" });
+            try {
+              const { stdout } = await execFileAsync(inv.exe, inv.args, { timeout: 15000 });
+              return { content: [{ type: "text", text: stdout.trim() || "[]" }] };
+            } finally {
+              inv.cleanup();
+            }
+          }
           const filter = Array.isArray(ports) && ports.length > 0
             ? `Where-Object { $_.LocalPort -in @(${ports.join(",")}) }`
             : "Select-Object -First 40";
@@ -3019,6 +3149,12 @@ function createMcpServer() {
         if (action === "start_detached") {
           if (!commandLine) return { content: [{ type: "text", text: "commandLine is required for start_detached" }], isError: true };
           const workDir = cwd ? resolvePathSafe(cwd) : DEFAULT_CWD;
+          if (!IS_WIN) {
+            const shellExe = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+            const child = spawn(shellExe, ["-c", commandLine], { cwd: workDir, detached: true, stdio: "ignore" });
+            child.unref();
+            return { content: [{ type: "text", text: JSON.stringify({ returnValue: 0, processId: child.pid, cwd: workDir }) }] };
+          }
           const ps = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}'; CurrentDirectory = '${workDir.replace(/'/g, "''")}' }; [ordered]@{ returnValue=$r.ReturnValue; processId=$r.ProcessId; cwd='${workDir.replace(/'/g, "''")}' } | ConvertTo-Json -Compress`;
           const inv = buildPowershellInvocation(ps, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_start" });
           try {
@@ -3057,7 +3193,9 @@ function createMcpServer() {
           if (!fs.existsSync(cleanupScript)) {
             return { content: [{ type: "text", text: `Safe cleanup script not found: ${cleanupScript}` }], isError: true };
           }
-          const { stdout, stderr } = await execFileAsync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cleanupScript], { timeout: 20000 });
+          const runnerExe = IS_WIN ? "powershell.exe" : (fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh");
+          const runnerArgs = IS_WIN ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cleanupScript] : [cleanupScript];
+          const { stdout, stderr } = await execFileAsync(runnerExe, runnerArgs, { timeout: 20000 });
           return { content: [{ type: "text", text: (stdout || stderr || "safe_cleanup completed").trim() }] };
         }
         return { content: [{ type: "text", text: `Unsupported action: ${action}` }], isError: true };
@@ -3293,6 +3431,19 @@ function createMcpServer() {
       };
       const cuaTool = toolMap[action];
       audit("browser_cua", { action, cuaTool });
+      if (action === "set_input_files") {
+        try {
+          const uploadPaths = [
+            ...(Array.isArray(args?.files) ? args.files : []),
+            ...(Array.isArray(args?.paths) ? args.paths : []),
+            ...(typeof args?.file === "string" ? [args.file] : []),
+            ...(typeof args?.filePath === "string" ? [args.filePath] : [])
+          ];
+          for (const p of uploadPaths) resolvePathSafe(String(p));
+        } catch (err) {
+          return { content: [{ type: "text", text: `[browser_cua security] ${err?.message || err}` }], isError: true };
+        }
+      }
       return await callCuaTool(cuaTool, args || {}, 60000);
     }
   );
@@ -3343,6 +3494,18 @@ function createMcpServer() {
     },
     async ({ action, args, reconnect, browserUrl }) => {
       audit("browser_devtools", { action, reconnect, ...(browserUrl ? { browserUrl } : {}) });
+      if (action === "upload_file") {
+        try {
+          const uploadPaths = [
+            ...(typeof args?.filePath === "string" ? [args.filePath] : []),
+            ...(typeof args?.path === "string" ? [args.path] : []),
+            ...(Array.isArray(args?.files) ? args.files : [])
+          ];
+          for (const p of uploadPaths) resolvePathSafe(String(p));
+        } catch (err) {
+          return { content: [{ type: "text", text: `[browser_devtools security] ${err?.message || err}` }], isError: true };
+        }
+      }
       if (reconnect || browserUrl) {
         try {
           await reconnectDevtoolsBridge(browserUrl ? { browserUrl } : {});
@@ -3815,7 +3978,28 @@ function createMcpServer() {
     }
   );
 
-  // Trim per-tool JSON-Schema boilerplate from tools/list to cut the per-turn schema token tax (behaviour unchanged)
+  // Central MCP middleware:
+  // 1) Trim per-tool JSON-Schema $schema boilerplate from tools/list
+  // 2) Wrap tools/call for OS capability guard, Read-Only / Disable-Shell policy, Secret Shield redaction & structured JSONL audit
+  const WINDOWS_ONLY_OCR_TOOLS = new Set(["desktop_ocr_find", "desktop_find_image"]);
+  const CUA_TOOLS = new Set([
+    "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state",
+    "desktop_bring_to_front", "desktop_click", "desktop_drag", "desktop_type_text",
+    "desktop_hotkey", "desktop_scroll", "desktop_clipboard", "desktop_run_steps",
+    "desktop_window_control", "browser_cua"
+  ]);
+  const READ_ONLY_ANNOTATION_TOOLS = new Set([
+    "list_dir", "read_file", "find_files", "grep_search", "code_outline",
+    "batch_read", "batch_outline", "batch_search", "project_bootstrap", "git_inspect",
+    "list_antigravity_conversations", "read_conversation_transcript",
+    "get_task_status", "list_tasks",
+    "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state"
+  ]);
+  const NON_DESTRUCTIVE_MIXED_TOOLS = new Set([
+    "run_checks", "project_diagnostics", "local_memory", "wait_task",
+    "desktop_bring_to_front", "desktop_clipboard",
+    "desktop_ocr_find", "desktop_find_image", "vision_inspect"
+  ]);
   try {
     const handlers = server.server?._requestHandlers;
     const origList = handlers?.get("tools/list");
@@ -3824,8 +4008,60 @@ function createMcpServer() {
         const res = await origList(request, extra);
         for (const t of res?.tools || []) {
           if (t?.inputSchema && typeof t.inputSchema === "object") delete t.inputSchema.$schema;
+          if (t?.name && !t.annotations) {
+            if (READ_ONLY_ANNOTATION_TOOLS.has(t.name)) {
+              t.annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+            } else if (NON_DESTRUCTIVE_MIXED_TOOLS.has(t.name)) {
+              t.annotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+            } else {
+              t.annotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+            }
+          }
         }
         return res;
+      });
+    }
+    const origCall = handlers?.get("tools/call");
+    if (typeof origCall === "function") {
+      handlers.set("tools/call", async (request, extra) => {
+        syncConfigFromDiskIfChanged();
+        const toolName = String(request?.params?.name || "");
+        const toolArgs = (request?.params?.arguments && typeof request.params.arguments === "object")
+          ? request.params.arguments
+          : {};
+        const t0 = Date.now();
+
+        if (!IS_WIN && WINDOWS_ONLY_OCR_TOOLS.has(toolName)) {
+          const msg = `[Platform capability] "${toolName}" uses Windows WinRT OCR / .NET imaging and requires Windows 10/11. All code, search, shell, script, multi-agent dispatch, DevTools browser, OAuth 2.1, and memory tools work natively on ${process.platform}.`;
+          auditLogger.log(toolName, { unsupportedPlatform: process.platform }, { ok: false, durationMs: Date.now() - t0, blockedBy: "platform", principal: requestPrincipal });
+          return { content: [{ type: "text", text: msg }], isError: true };
+        }
+        if (!IS_WIN && CUA_TOOLS.has(toolName) && (!config.cuaDriverPath || !fs.existsSync(config.cuaDriverPath))) {
+          const msg = `[Platform capability] "${toolName}" requires cua-driver (configured in config.json -> cuaDriverPath). On ${process.platform}, use browser_devtools for browser automation or configure a compatible cua-driver binary.`;
+          auditLogger.log(toolName, { missingCuaDriver: process.platform }, { ok: false, durationMs: Date.now() - t0, blockedBy: "platform", principal: requestPrincipal });
+          return { content: [{ type: "text", text: msg }], isError: true };
+        }
+
+        const policyCheck = evaluateToolPolicy(toolName, toolArgs, {
+          readOnlyMode: Boolean(config.readOnlyMode),
+          disableShell: Boolean(config.disableShell)
+        });
+        if (!policyCheck.allowed) {
+          auditLogger.log(toolName, { blocked: policyCheck.reason }, { ok: false, durationMs: Date.now() - t0, blockedBy: "policy", principal: requestPrincipal });
+          return { content: [{ type: "text", text: policyCheck.reason }], isError: true };
+        }
+
+        const callCtx = { toolName, detail: null };
+        const rawRes = await mcpCallContext.run(callCtx, () => origCall(request, extra));
+        const shieldOn = config.secretShield !== false;
+        const { result, redactedCount } = redactMcpToolResult(rawRes, { enabled: shieldOn });
+        auditLogger.log(toolName, callCtx.detail ?? { argKeys: Object.keys(toolArgs).slice(0, 12) }, {
+          ok: !result?.isError,
+          durationMs: Date.now() - t0,
+          redactedCount,
+          principal: requestPrincipal
+        });
+        return result;
       });
     }
   } catch {}
@@ -3907,15 +4143,29 @@ function isAuthorized(req, pathname) {
   return true;
 }
 
+function resolveEffectiveAuthMode(cfg = config) {
+  return String(cfg?.authMode || "").trim().toLowerCase() === "oauth2" ? "oauth2" : "legacy";
+}
+
 const httpServer = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+  syncConfigFromDiskIfChanged();
+  const authMode = resolveEffectiveAuthMode(config);
 
   if (url.pathname === "/health" && req.method === "GET") {
+    const mcpPort = config.port || 28790;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({
       ok: true,
       service: "gemini-local-master-hub",
-      version: HUB_VERSION
+      version: HUB_VERSION,
+      platform: process.platform,
+      authMode,
+      secretShield: config.secretShield !== false,
+      sensitivePathGuard: config.sensitivePathGuard !== false,
+      readOnlyMode: Boolean(config.readOnlyMode),
+      disableShell: Boolean(config.disableShell),
+      adminPort: config.disableAdminConsole ? null : (config.adminPort || (mcpPort + 1))
     }));
     return;
   }
@@ -3927,7 +4177,51 @@ const httpServer = http.createServer(async (req, res) => {
     return;
   }
 
-  if (!isAuthorized(req, url.pathname)) {
+  // OAuth 2.1 Discovery, DCR, PIN Approval & Token endpoints (ONLY active when authMode === 'oauth2')
+  if (authMode === "oauth2") {
+    if (url.pathname === "/oauth/register" && req.method === "POST") {
+      // Count DCR calls against per-IP window to prevent unbounded registration flooding
+      if (recordAuthFailure(clientIp)) {
+        res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "60" });
+        res.end(JSON.stringify({ error: "Too Many Requests" }));
+        return;
+      }
+    }
+    try {
+      const handled = await oauth2.handleOAuthHttp(req, res, url);
+      if (handled) return;
+    } catch (err) {
+      audit("oauth_http_error", err?.message || String(err), { ok: false });
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "server_error" }));
+      }
+      return;
+    }
+  }
+
+  let requestPrincipal = null;
+  if (authMode === "oauth2") {
+    if (url.pathname === "/mcp") {
+      const oauthCheck = oauth2.verifyBearerToken(req.headers["authorization"]);
+      if (!oauthCheck.ok) {
+        recordAuthFailure(clientIp);
+        oauth2.sendWwwAuthenticate401(req, res, oauthCheck.expired ? "Access token expired" : "Bearer access token required");
+        return;
+      }
+      requestPrincipal = `oauth:${oauthCheck.client_name || oauthCheck.client_id}`;
+    } else {
+      const limited = recordAuthFailure(clientIp);
+      res.writeHead(
+        limited ? 429 : 403,
+        limited ? { "Content-Type": "application/json", "Retry-After": "60" } : { "Content-Type": "application/json" }
+      );
+      res.end(JSON.stringify({ error: limited ? "Too Many Requests" : "Forbidden" }));
+      return;
+    }
+  } else if (isAuthorized(req, url.pathname)) {
+    requestPrincipal = "legacy:secretPath";
+  } else {
     const limited = recordAuthFailure(clientIp);
     res.writeHead(
       limited ? 429 : 403,
@@ -3968,7 +4262,7 @@ const httpServer = http.createServer(async (req, res) => {
       return;
     }
 
-    const server = createMcpServer();
+    const server = createMcpServer({ principal: requestPrincipal });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       transport.close().catch(() => {});
@@ -3978,7 +4272,7 @@ const httpServer = http.createServer(async (req, res) => {
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
     } catch (err) {
-      audit("http_error", err?.message || String(err));
+      audit("http_error", err?.message || String(err), { ok: false });
       if (!res.headersSent) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Internal MCP transport error" }));
@@ -4023,24 +4317,74 @@ process.on("unhandledRejection", (reason) => {
   try { audit("unhandled_rejection", msg.slice(0, 500)); } catch {}
 });
 
+let adminConsoleHandle = null;
+
 if (IS_STDIO_MODE) {
-  const stdioServer = createMcpServer();
+  const stdioServer = createMcpServer({ principal: "stdio" });
   const stdioTransport = new StdioServerTransport();
   stdioServer.connect(stdioTransport).then(() => {
-    console.error(`[gemini-local-master-hub] Running in stdio MCP mode (v${HUB_VERSION})`);
+    console.error(`[gemini-local-master-hub] Running in stdio MCP mode (v${HUB_VERSION}, ${process.platform})`);
   }).catch((err) => {
     console.error("[gemini-local-master-hub] Failed to start stdio MCP transport:", err?.stack || err);
     process.exit(1);
   });
 } else {
-  httpServer.listen(config.port || 28790, config.host || "127.0.0.1", () => {
-    console.log(`[gemini-local-master-hub] Listening on http://${config.host || "127.0.0.1"}:${config.port || 28790}${maskSecretPath(config.secretPath)}`);
-    console.log(`[gemini-local-master-hub] Health check: http://${config.host || "127.0.0.1"}:${config.port || 28790}/health`);
+  const listenHost = config.host || "127.0.0.1";
+  const listenPort = config.port || 28790;
+  httpServer.listen(listenPort, listenHost, () => {
+    const mode = resolveEffectiveAuthMode(config);
+    if (mode === "oauth2") {
+      console.log(`[gemini-local-master-hub] Listening on http://${listenHost}:${listenPort}/mcp (OAuth 2.1 + PIN)`);
+      console.log(`[gemini-local-master-hub] OAuth 2.1 One-Time Approval PIN: ${oauth2.getPin()}`);
+    } else {
+      console.log(`[gemini-local-master-hub] Listening on http://${listenHost}:${listenPort}${maskSecretPath(config.secretPath)} (SecretPath direct mode)`);
+    }
+    console.log(`[gemini-local-master-hub] Health check: http://${listenHost}:${listenPort}/health`);
   });
+  if (!config.disableAdminConsole) {
+    const adminPort = config.adminPort || (listenPort + 1);
+    adminConsoleHandle = startAdminConsole({
+      port: adminPort,
+      mcpPort: listenPort,
+      version: HUB_VERSION,
+      dataDir: DATA_DIR,
+      getConfig: () => config,
+      updateConfig: updateConfigLive,
+      rotateSecretPath: () => {
+        const nextSecretPath = `/mcp-${crypto.randomBytes(16).toString("hex")}`;
+        updateConfigLive({ secretPath: nextSecretPath });
+        const urlFile = path.join(DATA_DIR, "current-public-url.txt");
+        if (fs.existsSync(urlFile)) {
+          try {
+            const oldUrl = fs.readFileSync(urlFile, "utf8").trim();
+            if (oldUrl) {
+              const origin = new URL(oldUrl).origin;
+              fs.writeFileSync(urlFile, `${origin}${nextSecretPath}`, "utf8");
+            }
+          } catch {}
+        }
+        auditLogger.log("secret_path_rotated", { masked: maskSecretPath(nextSecretPath) });
+        return { secretPath: nextSecretPath, masked: maskSecretPath(nextSecretPath) };
+      },
+      getOAuthStatus: () => oauth2.getStatus(),
+      rotatePin: () => oauth2.rotatePin(),
+      revokeAllTokens: () => oauth2.revokeAllTokens(),
+      revokeToken: (id) => oauth2.revokeTokenByHash(id),
+      getAgents: () => Object.values(buildAgentRegistry().entries),
+      setAgentEnabled: (id, enabled) => {
+        const curAgents = (config.agents && typeof config.agents === "object") ? { ...config.agents } : {};
+        curAgents[id] = { ...(curAgents[id] || {}), enabled: Boolean(enabled) };
+        updateConfigLive({ agents: curAgents });
+      },
+      readAuditRecent: (opts) => auditLogger.readRecent(opts),
+      maskSecretPath
+    });
+  }
 }
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
+    try { adminConsoleHandle?.close(); } catch {}
     closeCuaBridge();
     closeDevtoolsBridge();
     process.exit(0);

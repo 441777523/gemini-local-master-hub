@@ -1,6 +1,6 @@
 ---
 name: setup-gemini-hub
-description: Install, configure, and verify Gemini Local Master Hub on Windows — giving Gemini Desktop full local file/PowerShell access, user-selectable multi-agent dispatch (Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI / custom CLIs via dispatch_agent), cua-driver 0.73.1+ GUI control, zero-dependency WinRT OCR & .NET template matching, and a permanent Cloudflare Named Tunnel running on the real interactive desktop.
+description: Install, configure, and verify Gemini Local Master Hub v1.7.0 (Windows / macOS / Linux) — giving Gemini Web/Desktop & MCP clients full local file/shell access, Tailscale Funnel or Cloudflare Tunnel permanent HTTPS, binary SecretPath (with 1-click lock rotation) or strict OAuth 2.1 + PIN auth, loopback Admin Console (:28791), Secret Shield & Sensitive Path Guard, user-selectable multi-agent dispatch, cua-driver 0.73.1+ GUI control, and WinRT OCR / .NET template matching.
 ---
 
 # Setup Gemini Local Master Hub
@@ -40,13 +40,16 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
 4. **Configure Antigravity Models (Optional & Freely Changeable)**:
    - If the user has `agy.exe` installed, run `agy models` to list available Antigravity model IDs and **ask the user** which models they want for `agyStandardModel` (routine coding/edits/GUI automation) and `agyHeavyModel` (complex multi-file features/bug fixes) in `hub/config.json`.
    - Inform the user that leaving them blank uses their local `agy.exe` default model, and they can **change models at any time** either by editing `hub/config.json` or by specifying a model directly in chat (`model` parameter).
-5. **Optional — Configure Permanent Cloudflare Named Tunnel** (recommended over temporary `trycloudflare.com` URLs):
-   ```powershell
-   cloudflared tunnel login
-   cloudflared tunnel create gemini-hub
-   cloudflared tunnel route dns gemini-hub mcp.<user-domain>
-   ```
-   Copy `hub/tunnel-config.example.yml` → `hub/tunnel-config.yml`, fill in the tunnel UUID, credentials JSON path, and hostname, and set `publicDomain` in `hub/config.json`. Always keep `--protocol http2` in `run-all.mjs` for stability.
+5. **Choose Permanent Tunnel & Auth Mode**:
+   - **Zero-Domain Permanent HTTPS (Tailscale Funnel — recommended if user has no domain)**: run `scripts/setup.ps1 -TunnelMode tailscale-funnel` (or `node hub/run-all.mjs --tailscale` / `./scripts/start.sh --tailscale` on macOS/Linux) after `tailscale login`.
+   - **Cloudflare Named Tunnel (if user owns a domain)**:
+     ```powershell
+     cloudflared tunnel login
+     cloudflared tunnel create gemini-hub
+     cloudflared tunnel route dns gemini-hub mcp.<user-domain>
+     ```
+     Copy `hub/tunnel-config.example.yml` → `hub/tunnel-config.yml`, fill in the tunnel UUID, credentials JSON path, and hostname, and set `publicDomain` in `hub/config.json`. Always keep `--protocol http2` in `run-all.mjs` for stability.
+   - **Binary Auth Mode & Studio Admin Console (`http://127.0.0.1:28791`)**: Defaults to `authMode: "legacy"` (**Quick Direct URL `SecretPath`** — best for Gemini Web/Desktop with zero `.well-known` conflicts; rotate anytime with one click in Admin UI). Switch to `authMode: "oauth2"` (**OAuth 2.1 + One-Time PIN** on `/mcp`) for Claude/ChatGPT/high-security workflows. Manage everything visually at `http://127.0.0.1:28791` (or `scripts/start-ui.bat` / `./scripts/start.sh --open-ui`).
 6. **CRITICAL — Start on the Real Interactive Desktop (`WinSta0\Default`)**:
    - **DO NOT** start `run-all.mjs` directly from a sandboxed agent shell (`exebox-*` isolated desktop), or `desktop_list_windows` will return `0 windows` and `desktop_get_desktop_state` will fail with `BitBlt failed (0x80070006)`.
    - Instead, register and start the interactive Windows Scheduled Task:

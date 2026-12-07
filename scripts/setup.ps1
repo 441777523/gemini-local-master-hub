@@ -1,6 +1,10 @@
-param(
+﻿param(
   [string]$PublicDomain = "",
   [string]$TunnelName = "gemini-hub",
+  [ValidateSet("", "tailscale-funnel", "cloudflare-quick", "cloudflare-named", "none")]
+  [string]$TunnelMode = "",
+  [ValidateSet("legacy", "oauth2")]
+  [string]$AuthMode = "legacy",
   [string[]]$AllowedRoots = @($env:USERPROFILE),
   [string]$AgyStandardModel = "",
   [string]$AgyHeavyModel = "",
@@ -74,12 +78,20 @@ if (-not (Test-Path $ConfigPath)) {
   $cfg = [ordered]@{
     host = "127.0.0.1"
     port = 28790
+    adminPort = 28791
+    disableAdminConsole = $false
     secretPath = "/mcp-$secretHex"
     bearerToken = $tokenHex
     requireBearerHeader = $false
+    authMode = $AuthMode
+    secretShield = $true
+    sensitivePathGuard = $true
+    readOnlyMode = $false
+    disableShell = $false
     allowAllPaths = [bool]$AllowAllPaths
     allowedRoots = $AllowedRoots
     defaultWorkspaceDir = $AllowedRoots[0]
+    tunnelMode = $TunnelMode
     publicDomain = $PublicDomain
     tunnelName = $TunnelName
     tunnelProtocol = "http2"
@@ -194,4 +206,8 @@ Write-Host "`n[Tip] Antigravity Model Selection (Optional & Changeable Anytime):
 Write-Host "  Run 'agy models' to inspect available Antigravity model IDs on this machine."
 Write-Host "  Set 'agyStandardModel' (routine tasks) and 'agyHeavyModel' (complex tasks) in hub/config.json."
 Write-Host "  Leave them empty to use your local agy.exe default model — you can change them anytime in config.json or per-task in chat."
+Write-Host "`n[Tip] Zero-Domain Permanent HTTPS (Tailscale Funnel) & Admin Console:" -ForegroundColor Cyan
+Write-Host "  - Admin Console (local-only UI): http://127.0.0.1:28791 (manage folders, OAuth 2.1 PIN, Secret Shield, agents & audit log)"
+Write-Host "  - Tailscale Funnel (no domain needed): node hub/run-all.mjs --tailscale --open-ui"
+Write-Host "  - OAuth 2.1 endpoint for Gemini Web Custom Connector: https://<your-host>/mcp (leave Client ID & Secret blank)"
 Write-Host "`nDone! Run 'node scripts/verify.mjs' after starting the daemon to verify all tools."

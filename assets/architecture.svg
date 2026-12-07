@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v1.6.0 架构总览">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v1.7.0 架构总览">
   <defs>
     <linearGradient id="hubGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#1E3A8A"/>
@@ -51,12 +51,12 @@
   <rect x="492" y="55" width="128" height="22" rx="11" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
   <text x="556" y="70" text-anchor="middle" class="mono badge-txt" fill="#1E40AF">Streamable HTTP</text>
 
-  <!-- Cloudflare Tunnel card -->
+  <!-- Tunnel & Auth card -->
   <g filter="url(#cardShadow)">
     <rect x="640" y="30" width="448" height="82" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-    <text x="660" y="57" class="sans title">Cloudflare Named Tunnel（HTTP/2 断网自动重连）</text>
-    <text x="660" y="79" class="mono line-sm" fill="#92400E">https://mcp.example.com/mcp-高熵随机密钥</text>
-    <text x="660" y="98" class="sans sub">常量时间鉴权 · 按源 IP 限流 · 可选 Bearer 双重校验 · 守护进程指数退避</text>
+    <text x="660" y="57" class="sans title">Tailscale Funnel / Cloudflare Tunnel（零域名固定 HTTPS）</text>
+    <text x="660" y="79" class="mono line-sm" fill="#92400E">默认 SecretPath 一键换锁 · 可选严格 OAuth 2.1 + 本地 PIN</text>
+    <text x="660" y="98" class="sans sub">常量时间鉴权 · 按源 IP 限流 · 防伪造头 · 守护进程退避重连</text>
   </g>
 
   <!-- Vertical connectors into Hub -->
@@ -79,11 +79,17 @@
       <path d="M21 7 C22.2 15.2 26.8 19.8 35 21 C26.8 22.2 22.2 26.8 21 35 C19.8 26.8 15.2 22.2 7 21 C15.2 19.8 19.8 15.2 21 7 Z" fill="url(#sparkGrad)"/>
     </g>
     <text x="110" y="182" class="sans hero-title">Gemini Local Master Hub</text>
-    <rect x="342" y="164" width="66" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.2"/>
-    <text x="375" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v1.6.0</text>
-    <rect x="416" y="164" width="76" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
-    <text x="454" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">48 个工具</text>
-    <text x="110" y="206" class="sans hero-sub">Node.js 本地常驻服务 · 运行于 WinSta0\Default 真实交互桌面 · 零 Python/OpenCV/ripgrep 硬依赖 · 改码自动备份可一键回滚</text>
+    <rect x="342" y="164" width="64" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.2"/>
+    <text x="374" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v1.7.0</text>
+    <rect x="414" y="164" width="76" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
+    <text x="452" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">48 个工具</text>
+    <rect x="498" y="164" width="140" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="568" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Win / macOS / Linux</text>
+    <rect x="646" y="164" width="144" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="718" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Studio 控制台 :28791</text>
+    <rect x="798" y="164" width="150" height="22" rx="11" fill="#10B981" fill-opacity="0.34" stroke="#A7F3D0" stroke-opacity="0.65" stroke-width="1"/>
+    <text x="873" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Secret Shield + 审计</text>
+    <text x="110" y="206" class="sans hero-sub">跨平台 Node.js MCP · 敏感目录红线 · 只读/禁 Shell 热开关 · 17 只读注解 · 模糊改码回执 · 三端防休眠锁</text>
   </g>
 
   <!-- Distribution bus from Hub to Module Cards -->
@@ -111,7 +117,7 @@
 
     <text x="48" y="324" class="mono line">project_bootstrap · list_dir · code_outline · batch_outline</text>
     <text x="48" y="347" class="mono line">read_file (&gt;10MB 流式) · batch_read (公平配额) · write_file</text>
-    <text x="48" y="370" class="mono line">edit_file / batch_edit (自动备份回滚) · find_files · grep/batch_search</text>
+    <text x="48" y="370" class="mono line">edit_file / batch_edit (模糊容错+回执) · find_files · grep/batch_search</text>
     <text x="48" y="393" class="mono line">fs_manage (回收站+restore_backup) · git_inspect · git_action</text>
     <text x="48" y="412" class="sans line-sm">亮点：检测到本机 rg.exe 自动加速检索 · project_diagnostics (tsc/eslint/node)</text>
   </g>

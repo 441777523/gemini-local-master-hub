@@ -3,6 +3,9 @@ node_modules/
 
 # Local secrets & runtime configs (NEVER commit)
 hub/config.json
+hub/config.json.tmp
+hub/oauth-state.json
+hub/oauth-state.json.tmp
 hub/tunnel-config.yml
 hub/current-public-url.txt
 hub/start-hub-daemon.cmd
@@ -13,6 +16,9 @@ hub/start-hub-daemon.vbs
 
 # Runtime logs, tasks, and temporary screenshots
 hub/audit.log
+hub/audit.jsonl
+hub/audit.jsonl.*
+hub/file-receipts.jsonl
 hub/*.log
 hub/tasks/
 hub/tmp_captures/

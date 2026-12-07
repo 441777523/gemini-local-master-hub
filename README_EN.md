@@ -8,11 +8,11 @@
 
 [中文文档](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [llms.txt](./llms.txt)
 
-> **Turn Gemini Web, Gemini Desktop, mobile browsers, and any stdio MCP client into a full local Windows master controller (48 tools) — featuring a pluggable user-selectable `dispatch_agent` (Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI / custom CLIs), native shell-free `run_script` (Node.js/Python), full `cua-driver 0.73.1+` & 33-action Chrome DevTools bridges, fair-quota batch tools, bounded shared memory, local WinRT OCR & Vision inspect (`v1.6.0`).**
+> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (48 tools, `v1.7.0`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 
-**Gemini Local Master Hub** wraps your local Windows filesystem, native Node/Python script runner, UTF-8 PowerShell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** exposed safely through a permanent **Cloudflare Named Tunnel**.
+**Gemini Local Master Hub (`v1.7.0`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
 
 ---
 
@@ -26,7 +26,14 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## What's New in `v1.6.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v1.7.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **Cross-Platform (Windows / macOS / Linux)** — Shell (`PowerShell` / `bash`), `run_script`, `manage_process`, `dispatch_agent`, Chrome DevTools, OAuth 2.1, Admin Console, and `scripts/start.sh` / `setup.sh` / `start-ui.bat` now run natively across all 3 OSes (Windows-only WinRT OCR / Win32 GUI degrade gracefully).
+- **Zero-Domain Permanent HTTPS (`--tailscale`)** — Built-in **Tailscale Funnel** integration gives you a free permanent `https://<node>.<tailnet>.ts.net/mcp` URL without owning a domain, alongside Cloudflare Named/Quick Tunnel and `--local`.
+- **Clean Binary Auth Mode + Standard MCP Annotations + Defense-in-Depth Security** — Defaults to zero-handshake **Quick Direct URL (`SecretPath`)** with zero `.well-known` discovery conflicts and **One-Click Rotate SecretPath**; toggle to strict **OAuth 2.1 + Local One-Time PIN** (RFC 9728/8414/7591 DCR + PKCE `S256` + `scrypt` PIN + 30-day tokens + 5-minute concurrent refresh grace window) anytime. All 48 tools carry standard MCP `annotations` (`17` read-only tools tagged `readOnlyHint: true`), protected by **Secret Shield** auto-redaction (source-code safe), **Sensitive Path Hard Blacklist** (`.ssh`, `.aws`, AI CLI creds, `config.json`, browser upload guards, dangling symlinks), live **Read-Only / Disable-Shell** kill-switches, and single-row **JSONL Audit Log**.
+- **Local-Only Studio Admin Console (`http://127.0.0.1:28791`)** — Strict loopback/no-proxy/CSRF Studio UI with mode-linked cards (hiding inactive auth links/PINs), one-click SecretPath rotation, PIN rotation & emergency Revoke All Tokens, live security switches, native OS folder picker, one-click `dispatch_agent` toggles, and live audit inspection.
+- **Reliability Polish** — Indentation-preserving fuzzy matching + `closestMatchHint` in `edit_file`/`batch_edit`, cross-platform wake lock (`SetThreadExecutionState` / `caffeinate` / `systemd-inhibit`), and SHA-256 idempotent write receipts (`file-receipts.jsonl`).
+
+## What's New in `v1.6.0`
 - **`dispatch_agent` (Tool #48)** — dispatch to the local CLI agents *you* enable in `config.json -> agents` (built-in presets: `claude`, `codex`, `cline`, `opencode`, `aider`, `dsh`, `agy`, `gemini`; any custom CLI via `command` + `args` template). `setup.ps1 -ScanAgents [-EnableAgents claude,dsh]` detects and applies your choice; the setup skill asks you which agents to enable. Also lists/reads local `SKILL.md` skills.
 - **Gemini CLI fixed** — Google OAuth login supported (`geminiCliAuthMode: auto|oauth|api_key`), global `.cmd` shims unwrapped to `node gemini.js`, configurable default model.
 - **Full bridge parity** — `browser_cua` file upload / pointer; all 33 `browser_devtools` actions (upload_file, hover, Lighthouse, performance traces…); `desktop_window_control` diagnostics (`health_report`, `verify_state`, cursor, zoom…).
@@ -60,7 +67,7 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ## Architecture Overview
 
-![Gemini Local Master Hub v1.6.0 Architecture Overview](./assets/architecture_en.svg)
+![Gemini Local Master Hub v1.7.0 Architecture Overview](./assets/architecture_en.svg)
 
 ---
 
@@ -76,29 +83,38 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## Quick Start (Windows 10/11)
+## Quick Start (Windows / macOS / Linux)
 
 ### Option A — Instant stdio MCP
-```powershell
+```bash
 npx -y gemini-local-master-hub --stdio
 ```
 
-### Option B — Full HTTP MCP + Cloudflare Tunnel (Gemini Web / Desktop / Mobile)
+### Option B — Full HTTP MCP + Tailscale Funnel / Cloudflare Tunnel + Studio Admin UI (`:28791`)
 1. **Prerequisites**:
    - [Node.js 20+](https://nodejs.org/)
-   - Standalone **`cua-driver 0.73.1+`** (`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`)
-   - [`cloudflared.exe`](https://github.com/cloudflare/cloudflared/releases) placed in `hub/bin/cloudflared.exe` (or on `PATH`)
+   - **Tunnel (pick one)**: [Tailscale](https://tailscale.com/) (`--tailscale` for free permanent `*.ts.net` HTTPS, zero domain required) OR [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) (Quick/Named Tunnel)
+   - *(Windows GUI optional)* Standalone **`cua-driver 0.73.1+`** (`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`)
    - *(Optional)* `GEMINI_API_KEY` (or separate `visionGeminiApiKey` / `geminiCliApiKey` in `hub/config.json`)
 2. **Clone & Initialize**:
    ```powershell
+   # Windows
    git clone https://github.com/441777523/gemini-local-master-hub.git
    cd gemini-local-master-hub
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -AllowedRoots @("D:\projects") -RegisterTask
+   # Zero-domain permanent HTTPS + Studio Admin UI:
+   node .\hub\run-all.mjs --tailscale --open-ui
    ```
-   > `setup.ps1` generates a BOM-free `hub/config.json` with a random `secretPath` and scans which local CLI agents are installed. Choose the ones Gemini may dispatch work to with `-EnableAgents claude,dsh` (or edit `hub/config.json -> agents`). You can optionally configure `agyStandardModel` / `agyHeavyModel` (run `agy models` to list IDs) and change them anytime.
+   ```bash
+   # macOS / Linux
+   git clone https://github.com/441777523/gemini-local-master-hub.git
+   cd gemini-local-master-hub
+   ./scripts/setup.sh && ./scripts/start.sh --tailscale --open-ui
+   ```
+   > `setup.ps1` / `setup.sh` generates a BOM-free `hub/config.json` defaulting to **Quick Direct URL (`SecretPath`)** with zero `.well-known` discovery conflicts. Open **`http://127.0.0.1:28791`** anytime to rotate the SecretPath lock in one click, toggle strict **OAuth 2.1 + PIN**, pick workspace folders, flip Read-Only / No-Shell switches, or enable local CLI agents (`claude`, `codex`, `dsh`, `gemini`…).
 3. **Verify End-to-End**:
-   ```powershell
-   node .\scripts\verify.mjs
+   ```bash
+   node ./scripts/verify.mjs
    ```
 4. **Connect to Gemini & Enable "Always Allow"**:
    - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Connected Apps (Custom apps) → Add Custom App** and paste the URL from `hub/current-public-url.txt`.

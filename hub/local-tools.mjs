@@ -42,6 +42,9 @@ function killTreeSyncOrAsync(pid, child) {
       });
     });
   }
+  if (pid && process.platform !== "win32") {
+    try { process.kill(-pid, "SIGKILL"); } catch {}
+  }
   try { child?.kill("SIGKILL"); } catch {}
   return Promise.resolve();
 }
@@ -142,7 +145,74 @@ function saveEditBackup(filePath, origBuf) {
     return null;
   }
 }
-export function editFileSafe({ filePath, target, replacement, replaceAll = false, dryRun = false }) {
+function findUniqueTrimmedBlockMatch(normRaw, normTarget) {
+  const rawLines = normRaw.split("\n");
+  const targetLines = normTarget.split("\n");
+  const trimmedTarget = targetLines.map((l) => l.trim());
+  // Guard: require at least one meaningful non-empty line to avoid matching blank lines
+  if (!trimmedTarget.some((l) => l.length > 0)) return { matches: [] };
+  const matches = [];
+  for (let i = 0; i <= rawLines.length - targetLines.length; i++) {
+    let ok = true;
+    for (let j = 0; j < targetLines.length; j++) {
+      if (rawLines[i + j].trim() !== trimmedTarget[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) matches.push(i);
+    if (matches.length > 1) break;
+  }
+  return { matches, rawLines, targetLines };
+}
+
+function applyIndentationShift(replacementText, fileFirstLine, targetFirstLine) {
+  const fileIndent = (fileFirstLine.match(/^([ \t]*)/) || ["", ""])[1];
+  const targetIndent = (targetFirstLine.match(/^([ \t]*)/) || ["", ""])[1];
+  if (fileIndent === targetIndent) return replacementText;
+  const lines = replacementText.split("\n");
+  const nonEmptyIndents = lines.filter((l) => l.trim().length > 0).map((l) => (l.match(/^([ \t]*)/) || ["", ""])[1]);
+  // Find longest common leading whitespace prefix across all non-empty replacement lines
+  let commonRepIndent = nonEmptyIndents[0] || "";
+  for (let i = 1; i < nonEmptyIndents.length; i++) {
+    const cur = nonEmptyIndents[i];
+    let k = 0;
+    while (k < commonRepIndent.length && k < cur.length && commonRepIndent[k] === cur[k]) k++;
+    commonRepIndent = commonRepIndent.slice(0, k);
+  }
+  const baseToStrip = (targetIndent && nonEmptyIndents.every((ind) => ind.startsWith(targetIndent)))
+    ? targetIndent
+    : commonRepIndent;
+  return lines.map((line) => {
+    if (!line.trim()) return line;
+    const stripped = baseToStrip && line.startsWith(baseToStrip) ? line.slice(baseToStrip.length) : line;
+    return fileIndent + stripped;
+  }).join("\n");
+}
+
+function findClosestLineHint(normRaw, normTarget) {
+  const rawLines = normRaw.split("\n");
+  const firstMeaningful = normTarget.split("\n").map((l) => l.trim()).find((l) => l.length >= 4);
+  if (!firstMeaningful) return null;
+  const targetTokens = new Set(firstMeaningful.toLowerCase().split(/[^a-z0-9_]+/).filter((t) => t.length >= 2));
+  if (targetTokens.size === 0) return null;
+  let best = { line: 0, score: 0, preview: "" };
+  for (let i = 0; i < rawLines.length; i++) {
+    const trimmed = rawLines[i].trim();
+    if (!trimmed) continue;
+    const lineTokens = trimmed.toLowerCase().split(/[^a-z0-9_]+/).filter((t) => t.length >= 2);
+    if (!lineTokens.length) continue;
+    let overlap = 0;
+    for (const tk of lineTokens) if (targetTokens.has(tk)) overlap++;
+    const score = overlap / Math.max(targetTokens.size, lineTokens.length);
+    if (score > best.score) {
+      best = { line: i + 1, score: Number(score.toFixed(2)), preview: trimmed.slice(0, 140) };
+    }
+  }
+  return best.score >= 0.35 ? best : null;
+}
+
+export function editFileSafe({ filePath, target, replacement, replaceAll = false, dryRun = false, fuzzyMatch = true }) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`File not found: ${filePath}`);
   }
@@ -167,27 +237,65 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     pos = idx + normTarget.length;
   }
 
+  let matchMode = "exact";
+  let nextNorm = null;
+  let replacedCount = 0;
+
   if (count === 0) {
-    return { ok: false, error: "Target text not found in file.", matchCount: 0 };
-  }
-  if (count > 1 && !replaceAll) {
+    if (fuzzyMatch && !replaceAll) {
+      const fz = findUniqueTrimmedBlockMatch(normRaw, normTarget);
+      if (fz.matches.length === 1) {
+        const startIdx = fz.matches[0];
+        const nonEmptyOffset = fz.targetLines.findIndex((l) => l.trim().length > 0);
+        const refIdx = nonEmptyOffset >= 0 ? nonEmptyOffset : 0;
+        const shiftedRep = applyIndentationShift(
+          normReplacement,
+          fz.rawLines[startIdx + refIdx] || "",
+          fz.targetLines[refIdx] || ""
+        );
+        const updatedLines = [
+          ...fz.rawLines.slice(0, startIdx),
+          ...shiftedRep.split("\n"),
+          ...fz.rawLines.slice(startIdx + fz.targetLines.length)
+        ];
+        nextNorm = updatedLines.join("\n");
+        matchMode = "fuzzy-whitespace";
+        replacedCount = 1;
+      } else if (fz.matches.length > 1) {
+        return {
+          ok: false,
+          error: "Target not found verbatim, and whitespace-tolerant match was ambiguous (>1 locations). Provide more surrounding context.",
+          matchCount: 0
+        };
+      }
+    }
+    if (nextNorm === null) {
+      const hint = findClosestLineHint(normRaw, normTarget);
+      return {
+        ok: false,
+        error: "Target text not found in file.",
+        matchCount: 0,
+        ...(hint ? { closestMatchHint: hint } : {})
+      };
+    }
+  } else if (count > 1 && !replaceAll) {
     return {
       ok: false,
       error: `Target matched ${count} times. Provide more surrounding context or set replaceAll=true.`,
       matchCount: count
     };
+  } else {
+    nextNorm = replaceAll
+      ? normRaw.split(normTarget).join(normReplacement)
+      : normRaw.replace(normTarget, () => normReplacement);
+    replacedCount = replaceAll ? count : 1;
   }
-
-  const nextNorm = replaceAll
-    ? normRaw.split(normTarget).join(normReplacement)
-    : normRaw.replace(normTarget, () => normReplacement);
 
   const restored = isCrlf ? nextNorm.replace(/\n/g, "\r\n") : nextNorm;
   const outBuf = hasBom
     ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(restored, "utf8")])
     : Buffer.from(restored, "utf8");
 
-  const replacedCount = replaceAll ? count : 1;
   let backupPath = null;
   if (!dryRun) {
     backupPath = saveEditBackup(filePath, buf);
@@ -197,6 +305,7 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     ok: true,
     dryRun,
     filePath,
+    matchMode,
     replacedCount,
     preservedEol: isCrlf ? "CRLF" : "LF",
     preservedBom: hasBom,
@@ -419,10 +528,13 @@ export function grepSearchSafe({
   return { rootDir, query, matchCount: matches.length, filesSearched, truncated, ...(limitReason ? { limitReason } : {}), matches };
 }
 
-// Helper: detect Windows system proxy if HTTPS_PROXY isn't explicitly set
+// Helper: detect system proxy if HTTPS_PROXY isn't explicitly set (Windows registry on win32; env on macOS/Linux)
 export async function detectProxyUrl() {
   if (process.env.HTTPS_PROXY) return process.env.HTTPS_PROXY;
   if (process.env.HTTP_PROXY) return process.env.HTTP_PROXY;
+  if (process.env.https_proxy) return process.env.https_proxy;
+  if (process.env.http_proxy) return process.env.http_proxy;
+  if (process.platform !== "win32") return "";
   try {
     const { stdout } = await execFileAsync("powershell.exe", [
       "-NoProfile",
@@ -456,11 +568,21 @@ export async function detectProxyUrl() {
   }
 }
 
-// Helper: get image dimensions, optionally crop region, and downscale to maxDim via .NET System.Drawing
+// Helper: get image dimensions, optionally crop region, and downscale to maxDim (Windows .NET, macOS sips, or raw fallback)
 async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = null) {
   fs.mkdirSync(tmpDir, { recursive: true });
   const outPath = path.join(tmpDir, `vis_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.jpg`);
   const hasCrop = Boolean(crop && Number.isFinite(crop.width) && Number.isFinite(crop.height) && crop.width > 0 && crop.height > 0);
+  if (process.platform !== "win32") {
+    if (process.platform === "darwin") {
+      try {
+        await execFileAsync("sips", ["-s", "format", "jpeg", "-Z", String(Math.max(256, maxDim)), inputPath, "--out", outPath], { timeout: 15000 });
+        return { jpegPath: outPath, origW: 0, origH: 0, sentW: 0, sentH: 0, cropApplied: null };
+      } catch {}
+    }
+    fs.copyFileSync(inputPath, outPath);
+    return { jpegPath: outPath, origW: 0, origH: 0, sentW: 0, sentH: 0, cropApplied: null };
+  }
   const cx = hasCrop ? Math.max(0, Math.round(Number(crop.x) || 0)) : 0;
   const cy = hasCrop ? Math.max(0, Math.round(Number(crop.y) || 0)) : 0;
   const cw = hasCrop ? Math.max(1, Math.round(Number(crop.width))) : 0;
@@ -878,17 +1000,41 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
     const normRep = (e.replacement ?? "").replace(/\r\n/g, "\n");
     const parts = st.norm.split(normTarget);
     const matchCount = parts.length - 1;
+    let matchMode = "exact";
 
     if (matchCount === 0) {
-      throw new Error(`Edit #${i + 1} (${st.filePath}): target text not found. Atomic batch aborted (no files modified).`);
-    }
-    if (matchCount > 1 && !e.replaceAll) {
+      if (e.fuzzyMatch !== false && !e.replaceAll) {
+        const fz = findUniqueTrimmedBlockMatch(st.norm, normTarget);
+        if (fz.matches.length === 1) {
+          const startIdx = fz.matches[0];
+          const nonEmptyOffset = fz.targetLines.findIndex((l) => l.trim().length > 0);
+          const refIdx = nonEmptyOffset >= 0 ? nonEmptyOffset : 0;
+          const shiftedRep = applyIndentationShift(
+            normRep,
+            fz.rawLines[startIdx + refIdx] || "",
+            fz.targetLines[refIdx] || ""
+          );
+          st.norm = [
+            ...fz.rawLines.slice(0, startIdx),
+            ...shiftedRep.split("\n"),
+            ...fz.rawLines.slice(startIdx + fz.targetLines.length)
+          ].join("\n");
+          matchMode = "fuzzy-whitespace";
+        } else {
+          const hint = findClosestLineHint(st.norm, normTarget);
+          const hintMsg = hint ? ` Closest line #${hint.line} (${Math.round(hint.score * 100)}%): ${hint.preview}` : "";
+          throw new Error(`Edit #${i + 1} (${st.filePath}): target text not found.${hintMsg} Atomic batch aborted (no files modified).`);
+        }
+      } else {
+        throw new Error(`Edit #${i + 1} (${st.filePath}): target text not found. Atomic batch aborted (no files modified).`);
+      }
+    } else if (matchCount > 1 && !e.replaceAll) {
       throw new Error(`Edit #${i + 1} (${st.filePath}): target matched ${matchCount} times; set replaceAll=true or provide more context. Atomic batch aborted.`);
+    } else {
+      st.norm = e.replaceAll ? parts.join(normRep) : (parts[0] + normRep + parts.slice(1).join(normTarget));
     }
-
-    st.norm = e.replaceAll ? parts.join(normRep) : (parts[0] + normRep + parts.slice(1).join(normTarget));
     st.editCount += 1;
-    plan.push({ index: i + 1, filePath: st.filePath, replacedCount: e.replaceAll ? matchCount : 1 });
+    plan.push({ index: i + 1, filePath: st.filePath, matchMode, replacedCount: e.replaceAll ? matchCount : 1 });
   }
 
   // Stage 2: commit all validated files with rollback if any write fails
@@ -1531,6 +1677,37 @@ export function buildPowershellInvocation(command, { tmpDir, prefix = "hub_ps" }
   };
 }
 
+export function buildShellInvocation(command, { tmpDir, prefix = "hub_sh" } = {}) {
+  if (process.platform === "win32") {
+    const ps = buildPowershellInvocation(command, { tmpDir, prefix });
+    return { exe: "powershell.exe", ...ps };
+  }
+  const shellExe = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+  const cmdStr = String(command || "");
+  if (cmdStr.length <= 24000) {
+    return {
+      exe: shellExe,
+      args: ["-c", cmdStr],
+      tmpFile: null,
+      mode: "posix-inline",
+      cleanup: () => {}
+    };
+  }
+  const dir = tmpDir || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpFile = path.join(dir, `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.sh`);
+  fs.writeFileSync(tmpFile, cmdStr, "utf8");
+  return {
+    exe: shellExe,
+    args: [tmpFile],
+    tmpFile,
+    mode: "posix-file",
+    cleanup: () => {
+      try { fs.rmSync(tmpFile, { force: true }); } catch {}
+    }
+  };
+}
+
 export function prepareTempScriptFile({ runtime, code, esm = false, tmpDir }) {
   const dir = tmpDir || os.tmpdir();
   fs.mkdirSync(dir, { recursive: true });
@@ -1551,10 +1728,10 @@ export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45, 
       const name = chk.name || `check_${idx + 1}`;
       const cwd = resolvePathSafe(chk.cwd || defaultCwd || process.cwd());
       const t0 = Date.now();
-      const inv = buildPowershellInvocation(chk.command, { prefix: `hub_chk_${idx}` });
+      const inv = buildShellInvocation(chk.command, { prefix: `hub_chk_${idx}` });
       try {
         const { stdout, stderr } = await execManagedProcess(
-          "powershell.exe",
+          inv.exe,
           inv.args,
           { cwd, timeoutMs: (chk.timeoutSec || timeoutSec) * 1000, maxOutputBytes: 2 * 1024 * 1024 }
         );
@@ -1738,6 +1915,11 @@ export function resolveRipgrepPath(configured = "") {
       if (hit) RG_PATH_CACHE = hit;
     }
   } catch {}
+  if (!RG_PATH_CACHE && process.platform !== "win32") {
+    for (const p of ["/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg"]) {
+      if (fs.existsSync(p)) { RG_PATH_CACHE = p; break; }
+    }
+  }
   return RG_PATH_CACHE;
 }
 

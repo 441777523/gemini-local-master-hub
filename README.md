@@ -12,7 +12,7 @@
 
 平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到硬盘里的代码、跑不了脚本与 PowerShell、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
 
-**Gemini Local Master Hub（v1.6.0）** 同时支持**永久固定公网 HTTPS 隧道（Streamable HTTP + Cloudflare Named Tunnel）**与标准 **`--stdio` MCP 传输**，把全套本机开发工具链、原生脚本执行器、双栈浏览器、Windows 桌面键鼠驱动、本地视觉识别、共享记忆库以及本机 CLI 智能体统一封装为标准 MCP 服务（共 **48 个工具**），直接接入 Gemini 的 `Custom apps` 或任意 MCP 客户端：
+**Gemini Local Master Hub（v1.7.0）** 现已全面支持 **Windows / macOS / Linux 三端原生运行**，内置 **Tailscale Funnel（无需买域名免费固定 `*.ts.net` HTTPS）** + **Cloudflare Named/Quick Tunnel** + 标准 **`--stdio`**，采用干净的**二选一 HTTP 鉴权架构（默认 `SecretPath` 快速直连并支持一键换锁，可一键切换严格 `OAuth 2.1 + 一次性本地 PIN` 门禁）**，附带 **17 个标准只读工具 `readOnlyHint` 注解**、**Secret Shield 自动脱敏**、**敏感目录红线黑名单**与**独立本地端口 Studio 控制台（`:28791`）**，将 48 个本地工程、脚本、双栈浏览器、桌面 GUI、视觉 OCR 与多智能体中控工具统一接入 Gemini `Custom apps` 或任意 MCP 客户端：
 - **单兵作战 = 本机反重力**：直接拥有与本地 IDE Agent 对齐的代码读写、公平配额批量检索/大纲/改码、免 Shell Node/Python 脚本执行、并发校验、双栈浏览器调试、桌面自动化与视觉定位能力；
 - **多端协同 = 中控大脑**：遇到超大型多文件工程或长耗时任务，用 `dispatch_agent` 一键异步派活给**你自己选定接入**的本机智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI，或任意自定义 CLI），支持多任务并发等待（`wait_task` `any/all`）、增量日志追踪、共享 `MEMORY.md` 记忆并做验收。
 
@@ -60,11 +60,12 @@
 
 ---
 
-## 更新日志（已同步至 v1.6.0，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
+## 更新日志（已同步至 v1.7.0，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
 
 | 版本 | 新增 / 修复核心项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v1.6.0**（最新） | **48 工具：可插拔 `dispatch_agent` + 用户自选接入 + 全桥接补齐**：<br>1. **新增 `dispatch_agent`**：派活给你自己启用的本机智能体（内置 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 模板 + 任意自定义 CLI），`setup.ps1 -ScanAgents` 扫描、`-EnableAgents` 勾选，安装技能会让 AI 先问你要接哪些；附带本机 `SKILL.md` 技能发现；<br>2. **修复 Gemini CLI**：支持 Google OAuth 登录（不再强制 API Key）、全局 `.cmd` 自动解包、默认模型可配；<br>3. **全桥接补齐**：`browser_cua` 网页上传文件/悬停、`browser_devtools` 全 33 动作、`desktop_window_control` 驱动体检/光标/缩放；<br>4. **输出与改码更安全**：消灭 `#< CLIXML` 乱码、超长输出保头尾并全文落盘、`local_memory` 读取限量、`edit_file` 自动备份 + `fs_manage restore_backup` 一键回滚、`grep_search` 自动用 ripgrep 加速。 | 实现「Gemini 当总指挥、电脑里装了哪个 AI 就能派给哪个」的初衷；修掉 Gemini CLI 派活 80% 失败、大输出被静默砍头、读记忆一次吃掉 1 万+ token 等实测痛点。 |
+| **v1.7.0**（最新） | **跨平台 + 无域名固定穿透 + 二选一鉴权（一键换锁 / OAuth 2.1）+ 本地 Studio 控制台**：<br>1. **跨平台（Windows / macOS / Linux）**：Shell（PowerShell / bash）、`run_script`、`manage_process`、`dispatch_agent`、DevTools 与启动脚本（`scripts/start.sh` / `setup.sh` / `start-ui.bat`）三端通用；<br>2. **原生 Tailscale Funnel（`--tailscale`）**：不用买域名也能获得永久固定 `*.ts.net` HTTPS 端点 + 外网 `/health` 自检；<br>3. **干净的二选一鉴权 + 标准只读注解 + 多层安全防线**：默认 **快速直连链接（`SecretPath`）** 零 `.well-known` 探测冲突且支持**控制台一键换锁**；可一键切换严格 **OAuth 2.1 + 本地一次性 PIN**（RFC 9728/8414/7591 + PKCE S256 + 30 天 Token + 5 分钟并发刷新宽限期）；全 48 工具补齐 MCP `annotations`（17 只读工具标 `readOnlyHint: true`）；内置 **Secret Shield**（精准脱敏不伤源码）、**敏感目录黑名单**（拦截 `.ssh`/`.aws`/AI CLI 凭证/`config.json`/浏览器上传逃逸与悬空软链）、实时 **只读/禁 Shell** 策略与单行 **JSONL 审计**；<br>4. **独立本地端口 Studio 控制台（`http://127.0.0.1:28791`）**：严禁代理穿透，模式卡片联动防复制错链接，支持一键换锁、换 PIN、紧急全撤权、系统弹窗选目录、热切安全开关、一键勾选 8 大本地 Agent 与实时查审计；<br>5. **工程稳定性加餐**：`edit_file`/`batch_edit` 保留层级缩进的模糊容错匹配与近似行提示、三端防休眠唤醒锁、SHA-256 写入幂等防重复回执。 | 彻底解决“没域名重启就换地址”、Gemini 关联应用探测 `.well-known` 弹窗冲突、公网接入安全感不足、命令行改配置麻烦、云端重试双写日志以及非 Windows 用户用不了的痛点。 |
+| **v1.6.0** | **48 工具：可插拔 `dispatch_agent` + 用户自选接入 + 全桥接补齐**：<br>1. **新增 `dispatch_agent`**：派活给你自己启用的本机智能体（内置 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 模板 + 任意自定义 CLI），`setup.ps1 -ScanAgents` 扫描、`-EnableAgents` 勾选，安装技能会让 AI 先问你要接哪些；附带本机 `SKILL.md` 技能发现；<br>2. **修复 Gemini CLI**：支持 Google OAuth 登录（不再强制 API Key）、全局 `.cmd` 自动解包、默认模型可配；<br>3. **全桥接补齐**：`browser_cua` 网页上传文件/悬停、`browser_devtools` 全 33 动作、`desktop_window_control` 驱动体检/光标/缩放；<br>4. **输出与改码更安全**：消灭 `#< CLIXML` 乱码、超长输出保头尾并全文落盘、`local_memory` 读取限量、`edit_file` 自动备份 + `fs_manage restore_backup` 一键回滚、`grep_search` 自动用 ripgrep 加速。 | 实现「Gemini 当总指挥、电脑里装了哪个 AI 就能派给哪个」的初衷；修掉 Gemini CLI 派活 80% 失败、大输出被静默砍头、读记忆一次吃掉 1 万+ token 等实测痛点。 |
 | **v1.5.0** | **47 工具 + 20 余项实测缺陷根治与全面安全加固**：<br>1. **新增 `run_script`**（原生免 Shell 跑 Node.js CJS/ESM 与 Python 脚本）；`run_shell`/`run_checks` 升级 UTF-16LE `-EncodedCommand`（超 28KB 自动落 UTF-8 BOM `.ps1`）与超时杀进程树；<br>2. **双栈桥接彻底修通**：`cua-bridge` / `devtools-bridge` 保留并按需呈现 `structuredContent`；`desktop_clipboard` 修复读回空文本假成功并接通 `image_path`/`file_path` 写入；`browser_devtools` 自动附着 `9222` + 独立 Chrome Profile + 撞锁自动 `--isolated` 重试；<br>3. **队列、批量与多任务升级**：`list_tasks` 改为按时间降序 + 状态/前缀过滤；`wait_task` 支持 `taskIds[]`（`any`/`all`）多任务等待；`batch_read`/`batch_outline`/`batch_search` 升级水漫公平配额；<br>4. **派活与构建生命周期重构**：`dispatch_antigravity` 模型后缀去 `--effort` 冲突、Win10 自动切 `accept-edits` 并注入本地代理；`dispatch_gemini_cli` 支持独立 Key 与超时熔断；`cocos_build` 增加单工程互斥锁、环境净化、产物变更**假成功拦截**、挂死收割与严格串行后处理；<br>5. **安全与稳定性加固**：`resolvePathSafe` 拦截符号链接逃逸；`vision_inspect` 改用 `curl -K` 隐藏 API Key；`batch_edit` Windows 大小写归并+回滚；`fs_manage` 覆写移动防丢；`git_action` 禁交互提示+白名单加固；`manage_process` 端口恒数组+防自杀；大文件流式读与 6h 定时清理。 | 经过 47 工具全量真机断言实测，彻底消除剪贴板假成功、DevTools Profile 撞锁崩溃、PS 5.1 吞引号、任务列表隐身、构建假成功与挂死、批量大文件饿死后续条目等高频生产痛点。 |
 | **v1.4.1** | **标准 `--stdio` 传输 & 注册表就绪** | 新增 `--stdio` MCP 模式、`GEMINI_HUB_DATA_DIR` 数据目录隔离、`npx` 入口、`Dockerfile`、`server.json` / `glama.json` / `smithery.yaml`，并加固鉴权限流与守护进程指数退避。 |
 | **v1.4.0** | **46 工具完全体 + 双栈浏览器 + 批量效率包 + 自动更新提醒** | 新增 `browser_cua`、`browser_devtools`、`batch_search`、`run_checks`、`project_bootstrap`、`batch_outline`、`wait_task`、`fs_manage`、`git_action`、`project_diagnostics`、`desktop_window_control`；升级 UTF-8 PowerShell、`vision_inspect` 区域裁剪与 GitHub Release 自动更新提醒。 |
@@ -77,7 +78,7 @@
 
 ## 架构总览
 
-![Gemini Local Master Hub v1.6.0 架构总览](./assets/architecture.svg)
+![Gemini Local Master Hub v1.7.0 架构总览](./assets/architecture.svg)
 
 ---
 
@@ -181,18 +182,30 @@ npx -y gemini-local-master-hub --stdio
    > **提示（自由配置 Antigravity 模型）**：可在 `hub/config.json` 按需配置 `agyStandardModel` 和 `agyHeavyModel`（运行 `agy models` 查看本机可用模型 ID）；留空则跟随本机 `agy.exe` 默认模型，**也可在每次派活时通过 `model` 参数随时切换**。
    >
    > **提示（自选派活智能体）**：`setup.ps1` 会扫描你电脑里装了哪些 CLI 智能体（结果写入 `hub/agents-detected.json`），默认**一个都不自动开启**；想让 Gemini 派活给谁就运行 `.\scripts\setup.ps1 -ScanAgents -EnableAgents claude,dsh`（或直接改 `hub/config.json -> agents.<id>.enabled`），随时可 `-DisableAgents` 关掉。
-3. **（推荐）升级为永久固定域名**：
-   ```powershell
-   cloudflared tunnel login
-   cloudflared tunnel create gemini-hub
-   cloudflared tunnel route dns gemini-hub mcp.yourdomain.com
-   ```
-   复制 `hub/tunnel-config.example.yml` 为 `hub/tunnel-config.yml` 并填入你的 Tunnel UUID 与域名，在 `hub/config.json` 中设置 `"publicDomain": "mcp.yourdomain.com"`，然后重启计划任务 `GeminiLocalMasterHub`。
-4. **端到端验收**：
+3. **（推荐）选择永久公网固定地址（两种方式任选其一）**：
+   - **方案 1 — Tailscale Funnel（无需买域名，免费永久 `*.ts.net`）**：安装并登录 [Tailscale](https://tailscale.com/) 后，直接运行：
+     ```powershell
+     # Windows
+     node .\hub\run-all.mjs --tailscale --open-ui
+     # macOS / Linux
+     ./scripts/setup.sh && ./scripts/start.sh --tailscale --open-ui
+     ```
+   - **方案 2 — Cloudflare Named Tunnel（已有自有域名）**：
+     ```powershell
+     cloudflared tunnel login
+     cloudflared tunnel create gemini-hub
+     cloudflared tunnel route dns gemini-hub mcp.yourdomain.com
+     ```
+     复制 `hub/tunnel-config.example.yml` 为 `hub/tunnel-config.yml` 并填入你的 Tunnel UUID 与域名，在 `hub/config.json` 中设置 `"publicDomain": "mcp.yourdomain.com"`，然后重启计划任务 `GeminiLocalMasterHub`。
+4. **打开本地 Studio 控制台（仅限本机 `http://127.0.0.1:28791`）**：
+   - 双击 `scripts/start-ui.bat`（或浏览器访问 `http://127.0.0.1:28791`）即可可视化管理：
+     - **二选一鉴权模式**：默认 **快速直连链接（`SecretPath`，推荐 Gemini 使用）**，支持**一键换锁**即时吊销旧链接；如需高安全门禁或接入 Claude/ChatGPT，可一键切换为 **OAuth 2.1 + 一次性本地 PIN** 并支持随时一键全撤权；
+     - 实时切换 **只读模式 / 禁 Shell / Secret Shield / 敏感目录红线**、弹窗选项目白名单目录、一键勾选接入本机 8 大 AI Agent 及实时查阅 JSONL 审计日志。
+5. **端到端验收**：
    ```powershell
    node .\scripts\verify.mjs
    ```
-5. **接入 Gemini 并设置「始终允许」（避免频繁弹窗）**：
+6. **接入 Gemini 并设置「始终允许」（避免频繁弹窗）**：
    - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → 关联应用（Apps / Custom apps）→ 添加自定义应用**
    - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
    - **开启「始终允许」步骤**：

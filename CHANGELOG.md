@@ -4,6 +4,24 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [1.7.0] - 2026-12-08
+
+### Highlights
+- **Cross-Platform Native Support (Windows / macOS / Linux)**: Core engineering, search, shell (`PowerShell` on Windows, `bash`/`sh` on macOS/Linux), `run_script` (`node`/`python3`), `manage_process`, `dispatch_agent`, `browser_devtools`, OAuth 2.1, Secret Shield, Admin Console, and Tailscale Funnel now run natively across Windows, macOS, and Linux (`scripts/start.sh`, `scripts/setup.sh`, `scripts/start-ui.bat`). Windows-only WinRT OCR / Win32 GUI tools degrade gracefully with explicit capability notices.
+- **Zero-Domain Permanent HTTPS via Tailscale Funnel**: `hub/run-all.mjs` natively integrates `tailscale funnel` (`--tailscale` / `tunnelMode: "tailscale-funnel"`) for a free permanent `https://<node>.<tailnet>.ts.net` endpoint without owning a domain, plus external HTTPS `/health` self-checks and `ENOENT` install hints.
+- **Clean Binary Auth Mode (`SecretPath` Default vs Strict `OAuth 2.1 + PIN`) (`hub/oauth2.mjs`)**:
+  - **Default — Quick Direct URL (`authMode: "legacy"`)**: Zero-handshake high-entropy `SecretPath` URL with zero `.well-known` discovery exposure (preventing Gemini Connected Apps permission popups from probing OAuth metadata) plus **One-Click Rotate SecretPath** (`POST /api/secret-path/rotate`) that instantly invalidates the old URL and activates a new cryptographic path without restarting.
+  - **Optional — Strict OAuth 2.1 + Local One-Time PIN (`authMode: "oauth2"`)**: Full clean-room RFC 9728 / RFC 8414 / RFC 7591 Dynamic Client Registration + PKCE `S256` (strict 43–128 char base64url validation on GET/POST) + one-time `scrypt`-hashed local owner PIN approval page (auto-rotates after approval, 5-failure lockout). Issues 30-day access tokens and 90-day non-rotating refresh tokens with a 5-minute superseded-token grace window (eliminating cloud multi-worker 401 refresh races), stores only hashes on disk (`0600`), guards against `X-Forwarded-Host` poisoning, and disables legacy `SecretPath` when active.
+- **Standard MCP Tool Annotations (`readOnlyHint`)**: All 48 tools now declare MCP standard `annotations` (`17` strictly read-only tools tagged `readOnlyHint: true`, `31` write/execution tools tagged `readOnlyHint: false`) so clients like Gemini Desktop accurately classify read vs write permissions.
+- **Secret Shield, Sensitive Path Guard & Structured JSONL Audit (`hub/security-core.mjs`)**:
+  - **Secret Shield**: Automatically redacts API keys, GitHub/npm/AWS/Stripe/Slack/Hub tokens, JWTs, Bearer headers, credentialed URLs, PEM private keys, `secretPath`, and `.env` / quoted high-entropy secrets in all MCP outputs and audit logs without mangling normal JS/Python code identifiers.
+  - **Sensitive Path Guard**: Hard-blocks `.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker/config.json`, `.npmrc`, `.netrc`, `.git-credentials`, `.codex/auth.json`, `.gemini/oauth_creds.json`, `.claude/.credentials.json`, OS Keychains/Credential Manager, Chrome/Edge/Firefox credential DBs, and hub internal secret files (`config.json`, `oauth-state.json`, `tunnel-config.yml`, `current-public-url.txt`) — including dangling symlink traversal and browser file-upload path guards (`browser_cua(set_input_files)` / `browser_devtools(upload_file)`).
+  - **Live Runtime Policy & JSONL Audit**: Real-time `readOnlyMode` and `disableShell` kill-switches across all 48 exact tool names (including `git_action`, `batch_edit.verify`, `click=true` vision actions, `wait_task.sendInput`, `desktop_type_text`, `cancel_task`, `desktop_run_steps`, `desktop_clipboard`), plus single-row per-call JSONL audit logging (`audit.jsonl`) via `AsyncLocalStorage` and 2s mtime-based `config.json` hot-reload.
+- **Standalone Local-Only Admin Console (`hub/admin-console.mjs`)**: Loopback-isolated Studio Web UI on `http://127.0.0.1:28791` (rejects proxy headers, validates loopback `Host` and CSRF token, zero inline JS quote injection) with bilingual ZH/EN UI, mode-linked cards (hiding inactive auth URLs/PINs), **One-Click Rotate SecretPath**, OAuth PIN rotation & emergency Revoke All Tokens, live security switches, native OS folder picker, one-click `dispatch_agent` toggles, and live audit log viewer.
+- **Reliability Polish**: Indentation-preserving fuzzy whitespace fallback + `closestMatchHint` in `edit_file` / `batch_edit`, cross-platform wake lock (`SetThreadExecutionState` / `caffeinate` / `systemd-inhibit`), SHA-256 idempotent write receipts (`file-receipts.jsonl`, 60s duplicate-append guard), and updated `Dockerfile` including all new modules.
+
+---
+
 ## [1.6.0] - 2026-12-07
 
 ### Highlights
