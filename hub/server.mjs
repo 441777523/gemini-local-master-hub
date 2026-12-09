@@ -2732,7 +2732,7 @@ function createMcpServer(requestContext = {}) {
     "desktop_run_steps",
     "Execute multiple GUI actions (click, type_text, press_key, hotkey, scroll, set_value, etc.) in ONE round-trip with optional end-of-batch UIA observation. Strongly recommended for multi-step sequences to avoid public-network round-trip latency.",
     {
-      steps: z.array(z.record(z.any())).min(1).max(32).describe("Ordered action steps, e.g. [{tool:'click', args:{role:'button', name:'Send'}}, {tool:'press_key', args:{key:'return'}}]"),
+      steps: z.array(z.record(z.string(), z.any())).min(1).max(32).describe("Ordered action steps, e.g. [{tool:'click', args:{role:'button', name:'Send'}}, {tool:'press_key', args:{key:'return'}}]"),
       app: z.string().optional().describe("Default app name for steps"),
       window: z.string().optional().describe("Default window title substring"),
       pid: z.number().int().optional().describe("Default pid"),
@@ -2740,7 +2740,7 @@ function createMcpServer(requestContext = {}) {
       delay_ms: z.number().int().min(0).max(2000).optional().default(0),
       delivery_mode: z.enum(["background", "foreground"]).optional(),
       foreground_fallback: z.boolean().optional().default(true).describe("Auto-retry in foreground if a step is refused in background (default true)"),
-      observe: z.record(z.any()).optional().describe("Optional get_window_state args to observe result after batch, e.g. {include_screenshot:false}")
+      observe: z.record(z.string(), z.any()).optional().describe("Optional get_window_state args to observe result after batch, e.g. {include_screenshot:false}")
     },
     async (args) => {
       audit("desktop_run_steps", { stepCount: args.steps.length, app: args.app, pid: args.pid });
@@ -3413,7 +3413,7 @@ function createMcpServer(requestContext = {}) {
         "pointer",
         "motion_policy"
       ]).describe("cua-driver browser action"),
-      args: z.record(z.any()).optional().default({}).describe("Action arguments passed directly to cua-driver (e.g. {pid, window_id, strategy:{kind:'existing_profile'}} for prepare; {target_id, tab_id, url} for navigate; {target_id, tab_id, files:[...]} for set_input_files).")
+      args: z.record(z.string(), z.any()).optional().default({}).describe("Action arguments passed directly to cua-driver (e.g. {pid, window_id, strategy:{kind:'existing_profile'}} for prepare; {target_id, tab_id, url} for navigate; {target_id, tab_id, files:[...]} for set_input_files).")
     },
     async ({ action, args }) => {
       const toolMap = {
@@ -3488,7 +3488,7 @@ function createMcpServer(requestContext = {}) {
         "screencast_start",
         "screencast_stop"
       ]).describe("chrome-devtools-mcp tool name"),
-      args: z.record(z.any()).optional().default({}).describe("Tool arguments passed directly to chrome-devtools-mcp"),
+      args: z.record(z.string(), z.any()).optional().default({}).describe("Tool arguments passed directly to chrome-devtools-mcp"),
       reconnect: z.boolean().optional().default(false).describe("Reset and re-probe/re-attach the DevTools bridge before running action"),
       browserUrl: z.string().optional().describe("Optional Chrome remote debugging URL override when reconnect=true")
     },
@@ -3864,7 +3864,7 @@ function createMcpServer(requestContext = {}) {
         "replay_trajectory",
         "run_script"
       ]),
-      args: z.record(z.any()).optional().default({}).describe("Arguments passed directly to cua-driver")
+      args: z.record(z.string(), z.any()).optional().default({}).describe("Arguments passed directly to cua-driver")
     },
     async ({ action, args }) => {
       audit("desktop_window_control", { action });
