@@ -22,5 +22,5 @@ Gemini Local Master Hub is designed strictly for **personal single-machine use**
 If you discover a security vulnerability (such as path traversal, auth bypass, secret leakage, or command injection):
 
 1. **Do NOT open a public GitHub issue** with exploit details.
-2. Please use **GitHub Private Vulnerability Reporting** under the repository's **Security → Advisories → Report a vulnerability** tab (preferred), or contact the maintainer privately via GitHub (`@441777523`).
+2. Please use **[GitHub Private Vulnerability Reporting](https://github.com/441777523/gemini-local-master-hub/security/advisories/new)** under the repository's **Security → Advisories → Report a vulnerability** tab (preferred), or contact the maintainer privately via [GitHub (`@441777523`)](https://github.com/441777523).
 3. Include affected version, OS, reproduction steps, and potential impact. We aim to acknowledge reports within **72 hours** and release a fix promptly.
