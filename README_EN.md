@@ -1,18 +1,54 @@
+<div align="center">
+
+<img src="./assets/logo.svg" width="84" height="84" alt="Gemini Local Master Hub Logo" />
+
 # Gemini Local Master Hub
 
-[![GitHub Stars](https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github)](https://github.com/441777523/gemini-local-master-hub/stargazers)
-[![GitHub Downloads](https://img.shields.io/github/downloads/441777523/gemini-local-master-hub/total?style=flat-square&label=Downloads&color=blue)](https://github.com/441777523/gemini-local-master-hub/releases)
-[![Views](https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square)](https://github.com/441777523/gemini-local-master-hub)
-[![Release](https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square)](https://github.com/441777523/gemini-local-master-hub/releases)
-[![Gemini Local Master Hub MCP on mcprush](https://mcprush.com/badge/gemini-local-master-hub-mcp/score.svg)](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)
+**Turn Gemini Web & Desktop into an Antigravity-Grade Local Coding Agent & Cross-Platform Master Hub**
 
-[中文文档](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [llms.txt](./llms.txt)
+*Windows / macOS / Linux · 48 Local Tools · Zero-Domain Tailscale Funnel · Studio Admin UI · Multi-Agent Orchestrator*
+
+<p>
+  <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
+  <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/dt/gemini-local-master-hub?style=flat-square&logo=npm&label=npm%20Downloads&color=cb3837" alt="npm Downloads" /></a>
+  <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/v/gemini-local-master-hub?style=flat-square&logo=npm&label=npm&color=007ec6" alt="npm Version" /></a>
+  <a href="https://github.com/441777523/gemini-local-master-hub/releases"><img src="https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square&color=2563eb" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/441777523/gemini-local-master-hub?style=flat-square&color=16a34a" alt="License" /></a>
+  <a href="https://github.com/441777523/gemini-local-master-hub"><img src="https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square" alt="Views" /></a>
+</p>
+
+<p>
+  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.441777523/gemini-local-master-hub"><img src="https://img.shields.io/badge/MCP%20Registry-Official%20Listed-6366f1?style=flat-square&logo=modelcontextprotocol&logoColor=white" alt="Official MCP Registry" /></a>
+  <a href="https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge"><img src="https://mcprush.com/badge/gemini-local-master-hub-mcp/score.svg" alt="Gemini Local Master Hub MCP on mcprush" /></a>
+  <a href="https://glama.ai/mcp/servers/441777523/gemini-local-master-hub"><img src="https://img.shields.io/badge/Glama-Claimed%20%7C%20License%20A%20%7C%20TDQS%20B-22c55e?style=flat-square" alt="Glama Listed" /></a>
+  <a href="https://github.com/Piebald-AI/awesome-gemini-cli"><img src="https://img.shields.io/badge/Awesome-Gemini%20CLI-8b5cf6?style=flat-square&logo=googlegemini&logoColor=white" alt="Awesome Gemini CLI" /></a>
+  <a href="https://github.com/TensorBlock/awesome-mcp-servers"><img src="https://img.shields.io/badge/Awesome-MCP%20Servers-0ea5e9?style=flat-square" alt="Awesome MCP Servers" /></a>
+</p>
+
+<p>
+  <a href="./README.md">中文文档</a> · <strong>English</strong> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./SECURITY.md">Security</a> · <a href="./llms.txt">llms.txt</a>
+</p>
+
+</div>
+
+---
 
 > **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (48 tools, `v1.7.0`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 
 **Gemini Local Master Hub (`v1.7.0`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
+
+---
+
+## Featured In & Independent Audits
+
+| Platform / Directory | Status & Rating | Highlights |
+| :--- | :--- | :--- |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.7.0` |
+| **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
+| **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
+| **Curated Awesome Lists & Directories** | **4 Awesome Lists + Multi-Directory** | Merged into [Piebald-AI/awesome-gemini-cli](https://github.com/Piebald-AI/awesome-gemini-cli), [TensorBlock/awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers), [MobinX/awesome-mcp-list](https://github.com/MobinX/awesome-mcp-list), and [Sagargupta16/awesome-mcp-servers](https://github.com/Sagargupta16/awesome-mcp-servers); indexed on Glama, mcprush, FindMCP & AgentAtlas |
 
 ---
 
@@ -54,14 +90,14 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 ---
 
 ## Why Gemini Local Master Hub?
-- **Triple-Mode Deployment**: Ready-to-install **Antigravity Plugin** (`skills/setup-gemini-hub/SKILL.md`), standalone **Cloudflare Tunnel HTTP MCP server**, or instant **`npx --stdio`** server.
-- **Zero Heavy Dependencies**: Pure Node.js + built-in Windows capabilities — **no Python, no OpenCV, no ripgrep required** (optional Python runtime supported automatically by `run_script`).
+- **Triple-Mode, Cross-Platform Deployment**: Runs natively on **Windows / macOS / Linux** as a ready-to-install **Antigravity Plugin** (`skills/setup-gemini-hub/SKILL.md`), a standalone **Tailscale Funnel / Cloudflare Tunnel HTTP MCP server**, or an instant **`npx --stdio`** server.
+- **Zero Heavy Dependencies**: Pure Node.js core (+ built-in Windows GUI/WinRT OCR/C# template matching on Windows) — **no Python, no OpenCV, no ripgrep required** (optional Python & ripgrep are auto-detected when installed).
 - **Context & Quota Friendly**:
   - `code_outline` & `batch_outline` extract structure with line numbers (saves 80–90% context);
   - Water-filling `batch_read` / `batch_outline` / `batch_search` prevent large early items from starving later ones;
   - Zero-API-cost local log compaction in `get_task_status` (preserves head, error lines, tail, and `git status`);
-  - `dispatch_antigravity` **never hardcodes models** — choose any model per task or configure `agyStandardModel` / `agyHeavyModel` in `hub/config.json`.
-- **Resilient & Safe**: Auto-reconnecting Cloudflare Tunnel daemon (`run-all.mjs`, `5s → 60s` backoff + full process tree cleanup), zero OAuth scraping, zero reverse-proxying, symlink-safe `allowedRoots`, timing-safe high-entropy `secretPath` with spoof-resistant per-IP 403 rate limiting, and minimal public `/health`.
+  - `dispatch_agent` & `dispatch_antigravity` **never hardcode models** — choose any enabled local CLI agent or model per task.
+- **Resilient & Defense-in-Depth**: Auto-reconnecting **Tailscale Funnel / Cloudflare Tunnel** daemon (`run-all.mjs`, `5s → 60s` backoff + full process tree cleanup), zero OAuth scraping, zero reverse-proxying, symlink-safe `allowedRoots`, **SecretPath (1-click rotate) / OAuth 2.1 + PIN**, **Secret Shield**, **Sensitive Path Guard**, and loopback-only **Studio Admin Console (`:28791`)**.
 
 ---
 

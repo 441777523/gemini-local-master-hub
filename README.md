@@ -1,20 +1,54 @@
+<div align="center">
+
+<img src="./assets/logo.svg" width="84" height="84" alt="Gemini Local Master Hub Logo" />
+
 # Gemini Local Master Hub
 
-[![GitHub Stars](https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github)](https://github.com/441777523/gemini-local-master-hub/stargazers)
-[![GitHub Downloads](https://img.shields.io/github/downloads/441777523/gemini-local-master-hub/total?style=flat-square&label=Downloads&color=blue)](https://github.com/441777523/gemini-local-master-hub/releases)
-[![Views](https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square)](https://github.com/441777523/gemini-local-master-hub)
-[![Release](https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square)](https://github.com/441777523/gemini-local-master-hub/releases)
-[![Gemini Local Master Hub MCP on mcprush](https://mcprush.com/badge/gemini-local-master-hub-mcp/score.svg)](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)
+**把 Gemini 网页版 / 桌面端直接变成「本机 Antigravity（反重力）级全能开发代理 + 跨平台电脑中控大脑」**
 
-**中文** | [English](./README_EN.md) | [更新日志](./CHANGELOG.md) | [llms.txt](./llms.txt)
+*Windows / macOS / Linux 原生运行 · 48 个本地工具 · 零域名 Tailscale Funnel · Studio 控制台 · 多智能体总指挥*
 
-> **把 Gemini 网页版 / 桌面端直接变成「本机 Antigravity（反重力）级全能开发代理 + Windows 电脑中控大脑」——48 个本地工具，既能自己写代码、跑 Node/Python 脚本、控双栈浏览器与桌面软件，也能当总指挥把活派给你电脑里自己选定的任意 AI 智能体。**
+<p>
+  <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
+  <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/dt/gemini-local-master-hub?style=flat-square&logo=npm&label=npm%20Downloads&color=cb3837" alt="npm Downloads" /></a>
+  <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/v/gemini-local-master-hub?style=flat-square&logo=npm&label=npm&color=007ec6" alt="npm Version" /></a>
+  <a href="https://github.com/441777523/gemini-local-master-hub/releases"><img src="https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square&color=2563eb" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/441777523/gemini-local-master-hub?style=flat-square&color=16a34a" alt="License" /></a>
+  <a href="https://github.com/441777523/gemini-local-master-hub"><img src="https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square" alt="Views" /></a>
+</p>
+
+<p>
+  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.441777523/gemini-local-master-hub"><img src="https://img.shields.io/badge/MCP%20Registry-Official%20Listed-6366f1?style=flat-square&logo=modelcontextprotocol&logoColor=white" alt="Official MCP Registry" /></a>
+  <a href="https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge"><img src="https://mcprush.com/badge/gemini-local-master-hub-mcp/score.svg" alt="Gemini Local Master Hub MCP on mcprush" /></a>
+  <a href="https://glama.ai/mcp/servers/441777523/gemini-local-master-hub"><img src="https://img.shields.io/badge/Glama-Claimed%20%7C%20License%20A%20%7C%20TDQS%20B-22c55e?style=flat-square" alt="Glama Listed" /></a>
+  <a href="https://github.com/Piebald-AI/awesome-gemini-cli"><img src="https://img.shields.io/badge/Awesome-Gemini%20CLI-8b5cf6?style=flat-square&logo=googlegemini&logoColor=white" alt="Awesome Gemini CLI" /></a>
+  <a href="https://github.com/TensorBlock/awesome-mcp-servers"><img src="https://img.shields.io/badge/Awesome-MCP%20Servers-0ea5e9?style=flat-square" alt="Awesome MCP Servers" /></a>
+</p>
+
+<p>
+  <strong>中文</strong> · <a href="./README_EN.md">English</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./SECURITY.md">安全策略</a> · <a href="./llms.txt">llms.txt</a>
+</p>
+
+</div>
+
+---
+
+> **48 个本地工具一次打通：既能自己写代码、跑 Node/Python 脚本、控双栈浏览器与桌面软件，也能当总指挥把复杂任务派给你电脑里自己选定的任意 AI 智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI）。**
 
 平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到硬盘里的代码、跑不了脚本与 PowerShell、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
 
 **Gemini Local Master Hub（v1.7.0）** 现已全面支持 **Windows / macOS / Linux 三端原生运行**，内置 **Tailscale Funnel（无需买域名免费固定 `*.ts.net` HTTPS）** + **Cloudflare Named/Quick Tunnel** + 标准 **`--stdio`**，采用干净的**二选一 HTTP 鉴权架构（默认 `SecretPath` 快速直连并支持一键换锁，可一键切换严格 `OAuth 2.1 + 一次性本地 PIN` 门禁）**，附带 **17 个标准只读工具 `readOnlyHint` 注解**、**Secret Shield 自动脱敏**、**敏感目录红线黑名单**与**独立本地端口 Studio 控制台（`:28791`）**，将 48 个本地工程、脚本、双栈浏览器、桌面 GUI、视觉 OCR 与多智能体中控工具统一接入 Gemini `Custom apps` 或任意 MCP 客户端：
 - **单兵作战 = 本机反重力**：直接拥有与本地 IDE Agent 对齐的代码读写、公平配额批量检索/大纲/改码、免 Shell Node/Python 脚本执行、并发校验、双栈浏览器调试、桌面自动化与视觉定位能力；
 - **多端协同 = 中控大脑**：遇到超大型多文件工程或长耗时任务，用 `dispatch_agent` 一键异步派活给**你自己选定接入**的本机智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI，或任意自定义 CLI），支持多任务并发等待（`wait_task` `any/all`）、增量日志追踪、共享 `MEMORY.md` 记忆并做验收。
+
+### 官方收录与第三方安全/质量评级
+
+| 权威平台 / 榜单 | 收录与评级状态 | 实测亮点 |
+| :--- | :--- | :--- |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **官方总注册表已认证（`active`）** | 官方命名空间 `io.github.441777523/gemini-local-master-hub` 已同步至 `v1.7.0`，供全球 MCP 客户端与目录索引 |
+| **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`**（最高安全等级） | 本地高权限系统操控类 MCP 仍通过安全审计获评 **`A`**，且支持本地免登录直用（`high access, no sign-in`） |
+| **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **作者认证（Claimed）· License `A` · TDQS `B` (`3.2/5.0`)** | 容器自动探测已通过：开源合规 **`A`**、功能完备度 **`4/5`**、命名规范性 **`4/5`**、质量 **`B`**、维护 **`B`** |
+| **GitHub Awesome 精选榜与生态目录** | **4 个 Awesome 榜正式合入 + 多站收录** | 已收录于 [Piebald-AI/awesome-gemini-cli](https://github.com/Piebald-AI/awesome-gemini-cli)、[TensorBlock/awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers)、[MobinX/awesome-mcp-list](https://github.com/MobinX/awesome-mcp-list)、[Sagargupta16/awesome-mcp-servers](https://github.com/Sagargupta16/awesome-mcp-servers)，以及 Glama / mcprush / FindMCP / AgentAtlas |
 
 ### 支持哪些客户端？
 - **Gemini 网页版（Web）**：✅ 完整支持（`gemini.google.com`）
@@ -54,9 +88,9 @@
    - 启动及每 6 小时定时执行 `pruneHubStorage` 自动裁剪日志、历史任务与 14 天前回收站；守护进程 `run-all.mjs` 内置 `5s → 60s` 指数退避重启与进程树清理。
 
 ### 为什么选它？
-- **一库三用**：既是标准 **Antigravity 插件**，也是可独立部署的 **Cloudflare Tunnel Streamable HTTP 服务**，同时支持标准 **`npx --stdio`** 模式；
-- **零重型环境依赖**：无需装 Python / OpenCV / ripgrep 即可运行全部核心能力（若本机有 Python，则 `run_script` 自动支持 Python）；
-- **安全合规**：零 OAuth 凭证窃取、零逆向反代；默认锁定 `allowedRoots` 目录白名单（含 `realpathSync` 符号链接/Junction 逃逸拦截）+ 高熵随机 `secretPath`（常量时间比对 + 防伪造头按 IP 限流）+ 密钥零命令行暴露 + Git 参数白名单 + 删除进回收站备份。
+- **一库多用、三端通吃**：原生支持 **Windows / macOS / Linux**，既是标准 **Antigravity 插件**，也是自带 **Tailscale Funnel（零域名免费固定 `*.ts.net`）** / **Cloudflare Tunnel** 的 Streamable HTTP 服务，同时支持标准 **`npx --stdio`** 模式；
+- **零重型环境依赖**：无需装 Python / OpenCV / ripgrep 即可运行全部核心能力（若本机有 Python / ripgrep，自动启用加速与 Python 脚本支持）；
+- **企业级安全防线 + 本地可视化控制台**：零 OAuth 凭证窃取、零逆向反代；默认锁定 `allowedRoots` 目录白名单（含 `realpathSync` 符号链接/Junction 逃逸拦截）+ **二选一鉴权（一键换锁 `SecretPath` / 严格 `OAuth 2.1 + 一次性 PIN`）** + **Secret Shield 自动脱敏** + **敏感目录硬黑名单** + **仅限本机 `:28791` Studio 控制台** + 删除进回收站备份。
 
 ---
 
@@ -155,7 +189,7 @@
 
 ### 方式一：作为 Antigravity 插件使用
 将本仓库安装为 Antigravity 插件后，直接对智能体说：
-> 「帮我按 `setup-gemini-hub` 技能在这台 Windows 上安装并验收 Gemini Local Master Hub」
+> 「帮我按 `setup-gemini-hub` 技能在这台电脑上安装并验收 Gemini Local Master Hub」
 
 ### 方式二：标准 stdio 模式（无需隧道）
 适用于支持本地 stdio MCP 的桌面客户端或 IDE：
@@ -167,8 +201,8 @@ npx -y gemini-local-master-hub --stdio
 
 1. **前置软件**：
    - 安装 [Node.js 20+](https://nodejs.org/)
-   - 安装独立版 **`cua-driver 0.73.1+`**（默认路径 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`）
-   - 下载 [`cloudflared.exe`](https://github.com/cloudflare/cloudflared/releases) 放到 `hub/bin/cloudflared.exe`（或加入 `PATH`）
+   - **公网穿透（二选一）**：安装 [Tailscale](https://tailscale.com/)（`--tailscale` 零域名免费永久 `*.ts.net` HTTPS），或下载 [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) 放到 `hub/bin/cloudflared.exe`（或加入 `PATH`）
+   - （Windows 桌面 GUI 可选）安装独立版 **`cua-driver 0.73.1+`**（默认路径 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`；macOS / Linux 核心代码、脚本、DevTools 与多智能体功能无需安装）
    - （可选）如需使用 `vision_inspect` 或 `dispatch_gemini_cli`，配置用户环境变量 `GEMINI_API_KEY`（或分别在 `hub/config.json` 配置 `visionGeminiApiKey` / `geminiCliApiKey` 隔离配额）
    - （可选）如需在 `run_script` 中使用 Python，可配置 `hub/config.json` 的 `pythonPath`（留空则自动查找系统 `python`）
 2. **克隆并一键初始化**：

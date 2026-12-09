@@ -5,13 +5,13 @@ description: Install, configure, and verify Gemini Local Master Hub v1.7.0 (Wind
 
 # Setup Gemini Local Master Hub
 
-Use this skill when the user wants to install, configure, troubleshoot, or verify **Gemini Local Master Hub** on Windows so that **Gemini Desktop (Custom Apps)** can control their local PC and dispatch work to local CLI agents.
+Use this skill when the user wants to install, configure, troubleshoot, or verify **Gemini Local Master Hub** (Windows / macOS / Linux) so that **Gemini Web / Desktop (Custom Apps)** or any MCP client can control their local computer and dispatch work to local CLI agents.
 
 ## Prerequisites to Check First
 
 1. **Node.js 20+**: verify with `node -v`.
-2. **cua-driver 0.73.1+**: verify `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe --version` and `cua-driver doctor`. If missing or `< 0.71.0`, guide/install the standalone `cua-driver` release first (older `0.36.x` builds break Windows UIAutomation and lack `run_steps`; `0.73.1+` unlocks `browser_set_input_files`, `health_report`, literal typing and screenshot clipping).
-3. **cloudflared**: ensure `cloudflared.exe` is in `hub/bin/cloudflared.exe` or on `PATH`.
+2. **Tunnel (pick one for remote HTTP MCP)**: [Tailscale](https://tailscale.com/) (`--tailscale` for free permanent `*.ts.net` HTTPS, zero domain required) OR `cloudflared` (`hub/bin/cloudflared.exe` or on `PATH`). Not required for `--stdio` or `--local`.
+3. **cua-driver 0.73.1+ (Windows GUI / CUA browser optional)**: on Windows, verify `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe --version` and `cua-driver doctor`. If missing or `< 0.71.0`, guide/install the standalone `cua-driver` release first (older `0.36.x` builds break Windows UIAutomation and lack `run_steps`; `0.73.1+` unlocks `browser_set_input_files`, `health_report`, literal typing and screenshot clipping). On macOS / Linux, core code, shell, DevTools browser, OAuth 2.1, Admin UI, and multi-agent dispatch work without `cua-driver`.
 
 ## Step-by-Step Installation
 
