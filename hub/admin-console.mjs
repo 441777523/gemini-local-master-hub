@@ -61,7 +61,10 @@ function pickNativeFolder() {
         "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Write-Output $d.SelectedPath }"
       ].join(" ");
       execFile("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], { windowsHide: false, timeout: 120000 }, (err, stdout) => {
-        if (err) return resolve({ cancelled: true, error: err.message });
+        if (err) {
+          console.error("[admin-console] Native folder picker failed:", err?.message || err);
+          return resolve({ cancelled: true, error: "Native folder picker failed" });
+        }
         const picked = String(stdout || "").trim();
         resolve(picked ? { cancelled: false, path: picked } : { cancelled: true });
       });
@@ -764,7 +767,16 @@ export function startAdminConsole({
 
       writeJson(res, 404, { error: "Not Found" });
     } catch (err) {
-      writeJson(res, 500, { error: err?.message || String(err) });
+      if (err?.message === "Body too large") {
+        writeJson(res, 413, { error: "Body too large" });
+        return;
+      }
+      if (err instanceof SyntaxError) {
+        writeJson(res, 400, { error: "Invalid JSON body" });
+        return;
+      }
+      console.error("[admin-console] Request handler error:", err?.message || err);
+      writeJson(res, 500, { error: "Internal server error" });
     }
   });
 

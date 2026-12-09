@@ -44,10 +44,9 @@ function safeEq(a, b) {
 }
 
 function generateFormattedPin() {
-  const bytes = crypto.randomBytes(12);
   let raw = "";
   for (let i = 0; i < 12; i++) {
-    raw += PIN_ALPHABET[bytes[i] % PIN_ALPHABET.length];
+    raw += PIN_ALPHABET[crypto.randomInt(0, PIN_ALPHABET.length)];
   }
   return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
 }
@@ -292,10 +291,13 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
 
   function verifyBearerToken(authHeader) {
     const raw = String(authHeader || "");
-    const m = raw.match(/^Bearer\s+(.+)$/i);
-    if (!m) return { ok: false };
-    const token = m[1].trim();
-    if (!token) return { ok: false };
+    if (raw.length < 8 || raw.slice(0, 6).toLowerCase() !== "bearer") {
+      return { ok: false };
+    }
+    const afterScheme = raw.slice(6);
+    if (afterScheme[0].trim() !== "") return { ok: false };
+    const token = afterScheme.trim();
+    if (!token || token.includes("\n") || token.includes("\r")) return { ok: false };
     const hash = sha256Hex(token);
     const rec = state.tokens[hash];
     if (!rec) return { ok: false };

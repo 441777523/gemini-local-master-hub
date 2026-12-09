@@ -98,7 +98,10 @@ function resetClient() {
 }
 
 async function probeChromeDebugUrl(browserUrl, timeoutMs = 500) {
-  const base = String(browserUrl || "").replace(/\/+$/, "");
+  const rawUrl = String(browserUrl || "");
+  let end = rawUrl.length;
+  while (end > 0 && rawUrl[end - 1] === "/") end--;
+  const base = rawUrl.slice(0, end);
   if (!/^https?:\/\//i.test(base)) return null;
   try {
     const res = await fetch(`${base}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -245,7 +248,18 @@ function stripUndefined(obj) {
 }
 
 function isProfileLockError(text) {
-  return /already running.*(?:chrome-profile|user-?data-?dir|profile)|Use --isolated/i.test(String(text || ""));
+  const lower = String(text || "").toLowerCase();
+  if (lower.includes("use --isolated")) return true;
+  const idx = lower.indexOf("already running");
+  if (idx === -1) return false;
+  const tail = lower.slice(idx + "already running".length);
+  return (
+    tail.includes("profile") ||
+    tail.includes("user-data-dir") ||
+    tail.includes("userdatadir") ||
+    tail.includes("user-datadir") ||
+    tail.includes("userdata-dir")
+  );
 }
 
 export async function callDevtoolsTool(toolName, rawArgs = {}, timeoutMs = 60000) {

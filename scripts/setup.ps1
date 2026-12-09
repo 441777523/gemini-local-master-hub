@@ -60,7 +60,7 @@ function Invoke-AgentScan {
 Write-Host "[1/4] Installing Node.js dependencies in $HubDir..."
 if (-not $ScanAgents) {
   Push-Location $HubDir
-  npm install --no-fund --no-audit
+  npm ci --omit=dev --no-fund --no-audit
   Pop-Location
 } else {
   Write-Host "  (skipped: -ScanAgents)"

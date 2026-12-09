@@ -12,7 +12,7 @@ fi
 
 if [ ! -d "${HUB_DIR}/node_modules" ]; then
   echo "[setup] Installing hub dependencies..."
-  (cd "${HUB_DIR}" && npm install --omit=dev)
+  (cd "${HUB_DIR}" && npm ci --omit=dev)
 fi
 
 if [ $# -gt 0 ]; then

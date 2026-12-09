@@ -210,7 +210,11 @@ export function redactMcpToolResult(result, { enabled = true } = {}) {
 
 function normPathForCompare(p) {
   const resolved = path.resolve(String(p || ""));
-  const cleaned = resolved.replace(/[\\/]+$/, "") || resolved;
+  let end = resolved.length;
+  while (end > 0 && (resolved[end - 1] === "/" || resolved[end - 1] === "\\")) {
+    end--;
+  }
+  const cleaned = end > 0 ? resolved.slice(0, end) : resolved;
   return CASE_INSENSITIVE ? cleaned.toLowerCase() : cleaned;
 }
 

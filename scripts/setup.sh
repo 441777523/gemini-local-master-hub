@@ -16,7 +16,7 @@ fi
 echo "[OK] Node.js: $(node -v)"
 
 echo "[1/3] Installing npm dependencies..."
-(cd "${HUB_DIR}" && npm install --omit=dev)
+(cd "${HUB_DIR}" && npm ci --omit=dev)
 
 echo "[2/3] Scanning locally installed CLI agents..."
 node -e '
