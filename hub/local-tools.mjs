@@ -1542,7 +1542,28 @@ export function looksLikeRegexPattern(query) {
   const hasAlternation = /[^\\|]\|[^|]/.test(q);
   const hasEscapedMeta = /\\[.sdwbSDWB()[\]+*?^$]/.test(q);
   const hasCharClass = /(^|[^\\])\[[^\]\s]{2,}\]/.test(q);
-  const hasGroup = /(^|[^\\])\([^)]*\|[^)]*\)/.test(q);
+  let hasGroup = false;
+  let inGroup = false;
+  let sawPipeInGroup = false;
+  for (let i = 0; i < q.length; i++) {
+    const ch = q[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      inGroup = true;
+      sawPipeInGroup = false;
+    } else if (ch === "|" && inGroup) {
+      sawPipeInGroup = true;
+    } else if (ch === ")" && inGroup) {
+      if (sawPipeInGroup) {
+        hasGroup = true;
+        break;
+      }
+      inGroup = false;
+    }
+  }
   if (!hasAlternation && !hasEscapedMeta && !hasCharClass && !hasGroup) return false;
   try {
     new RegExp(q);

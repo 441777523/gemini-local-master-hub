@@ -5,8 +5,18 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 
 export function execFileAsync(exe, args, opts = {}) {
+  const execOpts = {
+    maxBuffer: opts?.maxBuffer ?? 16 * 1024 * 1024,
+    windowsHide: true,
+    shell: false
+  };
+  if (opts?.timeout !== undefined) execOpts.timeout = opts.timeout;
+  if (opts?.cwd !== undefined) execOpts.cwd = opts.cwd;
+  if (opts?.env !== undefined) execOpts.env = opts.env;
+  if (opts?.encoding !== undefined) execOpts.encoding = opts.encoding;
+  if (opts?.signal !== undefined) execOpts.signal = opts.signal;
   return new Promise((resolve, reject) => {
-    execFile(exe, args, { maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...opts }, (err, stdout, stderr) => {
+    execFile(exe, args, execOpts, (err, stdout, stderr) => {
       if (err) {
         err.stdout = stdout;
         err.stderr = stderr;
