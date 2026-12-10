@@ -11,6 +11,7 @@ export function registerDesktopTools(server, ctx) {
     audit,
     resolvePathSafe,
     execFileAsync,
+    execPowershellAsync,
     callCuaTool,
     captureToTempPng,
     clickWithFallback,
@@ -303,8 +304,7 @@ export function registerDesktopTools(server, ctx) {
       try {
         tmpPng = imagePath ? resolvePathSafe(imagePath) : await captureToTempPng({ pid, window_id });
         const scriptPath = path.join(ROOT_DIR, "winrt-ocr.ps1");
-        const { stdout } = await execFileAsync(
-          "powershell.exe",
+        const { stdout } = await execPowershellAsync(
           ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ImagePath", tmpPng, "-Query", query || ""],
           { timeout: 20000 }
         );
@@ -356,8 +356,7 @@ export function registerDesktopTools(server, ctx) {
       try {
         tmpPng = await captureToTempPng({ pid, window_id });
         const scriptPath = path.join(ROOT_DIR, "template-match.ps1");
-        const { stdout } = await execFileAsync(
-          "powershell.exe",
+        const { stdout } = await execPowershellAsync(
           [
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
             "-ScreenPath", tmpPng, "-TemplatePath", resolvedTemplate,

@@ -15,6 +15,7 @@ export function registerSystemTools(server, ctx) {
     audit,
     resolvePathSafe,
     execFileAsync,
+    execPowershellAsync,
     killProcessTree,
     buildPowershellInvocation,
     buildShellInvocation,
@@ -134,16 +135,18 @@ export function registerSystemTools(server, ctx) {
       try {
         if (action === "list_ports") {
           if (!IS_WIN) {
-            const cmd = process.platform === "darwin"
-              ? "lsof -nP -iTCP -sTCP:LISTEN | head -n 45"
-              : "(ss -tulpn 2>/dev/null || lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null) | head -n 45";
-            const inv = buildShellInvocation(cmd, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_ports" });
-            try {
-              const { stdout } = await execFileAsync(inv.exe, inv.args, { timeout: 15000 });
-              return { content: [{ type: "text", text: stdout.trim() || "[]" }] };
-            } finally {
-              inv.cleanup();
+            let stdout = "";
+            if (process.platform === "darwin") {
+              ({ stdout } = await execFileAsync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], { timeout: 15000 }));
+            } else {
+              try {
+                ({ stdout } = await execFileAsync("ss", ["-tulpn"], { timeout: 15000 }));
+              } catch {
+                ({ stdout } = await execFileAsync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], { timeout: 15000 }));
+              }
             }
+            const out = stdout.split(/\r?\n/).slice(0, 45).join("\n").trim();
+            return { content: [{ type: "text", text: out || "[]" }] };
           }
           const filter = Array.isArray(ports) && ports.length > 0
             ? `Where-Object { $_.LocalPort -in @(${ports.join(",")}) } | `
@@ -151,7 +154,7 @@ export function registerSystemTools(server, ctx) {
           const ps = `$seen = @{}; $arr = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ${filter}Sort-Object LocalPort, LocalAddress | ForEach-Object { $k = "$($_.LocalPort):$($_.OwningProcess):$($_.LocalAddress)"; if (-not $seen.ContainsKey($k)) { $seen[$k] = $true; $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; [ordered]@{ localAddress=[string]$_.LocalAddress; port=[int]$_.LocalPort; pid=[int]$_.OwningProcess; name=$p.ProcessName } } } | Select-Object -First 40); ConvertTo-Json -InputObject $arr -Compress`;
           const inv = buildPowershellInvocation(ps, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_ports" });
           try {
-            const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
+            const { stdout } = await execPowershellAsync(inv.args, { timeout: 15000 });
             return { content: [{ type: "text", text: stdout.trim() || "[]" }] };
           } finally {
             inv.cleanup();
@@ -166,10 +169,13 @@ export function registerSystemTools(server, ctx) {
             child.unref();
             return { content: [{ type: "text", text: JSON.stringify({ returnValue: 0, processId: child.pid, cwd: workDir }) }] };
           }
-          const ps = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}'; CurrentDirectory = '${workDir.replace(/'/g, "''")}' }; [ordered]@{ returnValue=$r.ReturnValue; processId=$r.ProcessId; cwd='${workDir.replace(/'/g, "''")}' } | ConvertTo-Json -Compress`;
+          const ps = "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:HUB_DETACH_CMD; CurrentDirectory = $env:HUB_DETACH_CWD }; [ordered]@{ returnValue=$r.ReturnValue; processId=$r.ProcessId; cwd=$env:HUB_DETACH_CWD } | ConvertTo-Json -Compress";
           const inv = buildPowershellInvocation(ps, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_start" });
           try {
-            const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
+            const { stdout } = await execPowershellAsync(inv.args, {
+              timeout: 15000,
+              env: { ...process.env, HUB_DETACH_CMD: commandLine, HUB_DETACH_CWD: workDir }
+            });
             const rawText = stdout.trim();
             let parsed = null;
             try { parsed = JSON.parse(rawText); } catch {}

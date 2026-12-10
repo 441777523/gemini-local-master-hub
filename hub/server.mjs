@@ -67,6 +67,7 @@ import { registerSystemTools } from "./tools/system-tools.mjs";
 import { registerAgentTaskTools } from "./tools/agent-task-tools.mjs";
 import { registerPipelineTools } from "./tools/pipeline-tools.mjs";
 import { registerTerminalTools } from "./tools/terminal-tools.mjs";
+import { execPowershellAsync } from "./lib/exec-utils.mjs";
 import { createTerminalSessionManager } from "./lib/terminal-sessions.mjs";
 import {
   suggestClosestTools,
@@ -2030,6 +2031,7 @@ function createMcpServer(requestContext = {}) {
     resolvePathSafe,
     notifyDesktop,
     execFileAsync,
+    execPowershellAsync,
     killProcessTree,
     buildPowershellInvocation,
     buildShellInvocation,
