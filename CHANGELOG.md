@@ -4,6 +4,18 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [1.8.0] - 2026-12-10
+
+### Added
+- **External `stdio` MCP Aggregator (`mcp_hub`, `hub/mcp-hub.mjs`)**: Aggregates third-party local `stdio` MCP servers (`scan` IDE configs, `list_servers`, `search`, `call`, `reconnect`) with `catalog` / `direct` exposure modes, 600s idle reaper, 3-crash circuit breaker, sensitive env stripping, and Secret Shield output redaction (48 KB cap).
+- **Optimistic `expectedSha256` Lock, `rollbackOnFail` & Batch Checkpoints**: `edit_file` & `batch_edit` support `expectedSha256` conflict detection; `batch_edit` supports `rollbackOnFail: true` when `verify` fails; all edits record atomic checkpoints (`fs_manage` `list_checkpoints` / `restore_checkpoint` + Admin Console `/api/checkpoints`).
+- **3-Tier Security Profiles (`power` / `standard` / `readonly`) & Emergency `pauseWrites` (`423 Locked`)**: `standard` allows code edits and `run_checks` while blocking arbitrary `run_shell`/`run_script`/`dispatch_*`; `pauseWrites` immediately halts all remote mutations/executions.
+- **Framework-Aware Log Compaction (`compactLogSafe`)**: Detects `pytest`, `node --test`, `tsc`, `go test`, `cargo`, and `vitest`/`jest` output patterns.
+- **Cross-Platform Offline OCR & SSE `notifications/progress` Keepalive**: `desktop_ocr_find(imagePath=...)` runs Apple Vision (`darwin`) or `tesseract` (`linux`) offline; `wait_task` emits `notifications/progress` heartbeats when `progressToken` is provided.
+- **Automated CI Test Suite (`tests/hub.test.mjs`, `.github/workflows/ci.yml`)**: Runs `node --check` and `node --test` across Ubuntu and Windows.
+
+---
+
 ## [1.7.2] - 2026-12-10
 
 ### Fixed

@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: hub/package-lock.json
+      - name: Install hub dependencies
+        working-directory: hub
+        run: npm ci --omit=dev
+      - name: Syntax check
+        run: |
+          node --check hub/server.mjs
+          node --check hub/run-all.mjs
+          node --check hub/local-tools.mjs
+          node --check hub/security-core.mjs
+          node --check hub/oauth2.mjs
+          node --check hub/admin-console.mjs
+          node --check hub/mcp-hub.mjs
+          node --check scripts/verify.mjs
+      - name: Run unit tests
+        run: node --test tests/*.test.mjs

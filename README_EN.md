@@ -35,11 +35,11 @@
 
 ---
 
-> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (48 tools, `v1.7.2`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
+> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (49 tools, `v1.8.0`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 
-**Gemini Local Master Hub (`v1.7.2`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
+**Gemini Local Master Hub (`v1.8.0`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
 
 ---
 
@@ -47,7 +47,7 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 | Platform / Directory | Status & Rating | Highlights |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.7.2` |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.8.0` |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **Live Automated Supply-Chain Audit (CodeQL + Dependabot)** | **`10/10`** across `Vulnerabilities`, `SAST`, `Security-Policy`, `Token-Permissions`, `Dependency-Update-Tool`, `Binary-Artifacts`, `Dangerous-Workflow`, and `License` |
@@ -65,7 +65,13 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## What's New in `v1.7.2` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v1.8.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **External `stdio` MCP Aggregator (`mcp_hub`, Tool #49)** — Scans local IDE MCP configs and bridges external `stdio` servers in `catalog` (`search` + `call`) or `direct` mode with 600s idle reaping, crash circuit-breaking, env secret stripping, and Secret Shield redaction.
+- **Edit Safety & Checkpoints** — `expectedSha256` optimistic lock, `rollbackOnFail` on `batch_edit(verify)`, framework-aware `compactLogSafe`, and automatic edit Checkpoints (`fs_manage` & Admin Console `/api/checkpoints`).
+- **3-Tier Profiles & `pauseWrites` (`423 Locked`)** — `power` / `standard` / `readonly` profiles plus instant emergency write-pause kill-switch.
+- **Offline Cross-Platform OCR, SSE Progress Keepalive & CI Test Suite** — `desktop_ocr_find(imagePath=...)` supports Apple Vision (`darwin`) & `tesseract` (`linux`), `wait_task` emits `notifications/progress` heartbeats, and `tests/hub.test.mjs` runs on Ubuntu & Windows CI.
+
+## What's New in `v1.7.2`
 - **Multi-Instance Task & Atomic Batch-Edit Safety** — `loadTask`/`reconcileTaskIfDead` re-reads disk before marking `orphaned` (preventing stale caches from overwriting `done`), and `batchEditSafe` commits via same-dir temp files + pre-registered rollback entries.
 - **Restart-Safe Dedupe, Batch `wait_task`, Sync Spill & Cross-Platform `verify.mjs`** — Hydrates `file-receipts.jsonl` on startup; batch `wait_task` treats `missingIds` as `allFinished: false` and honors `offsets[taskId]`/`stdoutOffset`; sync spill awaits stream finish and reports `spillComplete`; `scripts/verify.mjs` skips Windows-only GUI/OCR checks on Linux/macOS servers.
 

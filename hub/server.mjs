@@ -36,8 +36,10 @@ import {
   prepareTempScriptFile,
   configureEditBackupDir,
   resolveRipgrepPath,
-  grepSearchRipgrep
+  grepSearchRipgrep,
+  createCheckpointStore
 } from "./local-tools.mjs";
+import { createMcpHubManager, scanLocalMcpConfigs } from "./mcp-hub.mjs";
 import {
   redactMcpToolResult,
   resolvePathWithSecurity,
@@ -50,7 +52,7 @@ import { startAdminConsole } from "./admin-console.mjs";
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.resolve(import.meta.dirname);
-let HUB_VERSION = "1.7.2";
+let HUB_VERSION = "1.8.0";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -173,7 +175,7 @@ function loadOrCreateConfig() {
   return cfg;
 }
 
-const config = loadOrCreateConfig();
+let config = loadOrCreateConfig();
 let lastConfigMtimeMs = 0;
 let lastConfigStatCheckMs = 0;
 try { lastConfigMtimeMs = fs.statSync(CONFIG_PATH).mtimeMs; } catch {}
@@ -199,6 +201,11 @@ const auditLogger = createAuditLogger({
   getSecretShieldEnabled: () => config.secretShield !== false
 });
 const fileReceipts = createFileReceiptLedger({ dataDir: DATA_DIR });
+const checkpointStore = createCheckpointStore({ dataDir: DATA_DIR });
+const mcpHub = createMcpHubManager({
+  getServersConfig: () => config.externalMcpServers || {},
+  redactText: (s) => redactSecrets(s, { enabled: config.secretShield !== false }).text
+});
 const mcpCallContext = new AsyncLocalStorage();
 const oauth2 = createOAuth2Manager({
   dataDir: DATA_DIR,
@@ -2826,13 +2833,41 @@ function createMcpServer(requestContext = {}) {
       window_id: z.number().int().optional().describe("Target window HWND"),
       click: z.boolean().optional().default(false).describe("If true and a match is found, immediately click match[matchIndex]"),
       matchIndex: z.number().int().min(0).optional().default(0).describe("Which match index to click when multiple matches exist (default 0)"),
-      delivery_mode: z.enum(["background", "foreground"]).optional().describe("Click delivery mode when click=true (auto-falls back to foreground if background_unavailable)")
+      delivery_mode: z.enum(["background", "foreground"]).optional().describe("Click delivery mode when click=true (auto-falls back to foreground if background_unavailable)"),
+      imagePath: z.string().optional().describe("Optional local image file path to OCR directly (supports offline tesseract/Apple Vision OCR on Linux/macOS)")
     },
-    async ({ query, pid, window_id, click, matchIndex, delivery_mode }) => {
-      audit("desktop_ocr_find", { query, pid, window_id, click, matchIndex });
+    async ({ query, pid, window_id, click, matchIndex, delivery_mode, imagePath }) => {
+      audit("desktop_ocr_find", { query, pid, window_id, click, matchIndex, hasImagePath: Boolean(imagePath) });
+      if (!IS_WIN && imagePath) {
+        try {
+          const resolvedImg = resolvePathSafe(imagePath);
+          let text = "";
+          let engine = "tesseract";
+          if (process.platform === "darwin") {
+            const swiftCode = `import Foundation\nimport Vision\nimport AppKit\nguard let img = NSImage(contentsOfFile: CommandLine.arguments[1]), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { exit(2) }\nlet req = VNRecognizeTextRequest()\nreq.recognitionLevel = .accurate\ntry VNImageRequestHandler(cgImage: cg).perform([req])\nfor obs in req.results ?? [] { if let top = obs.topCandidates(1).first { print(top.string) } }`;
+            try {
+              const res = await execFileAsync("swift", ["-e", swiftCode, resolvedImg], { timeout: 25000 });
+              text = res.stdout || "";
+              engine = "apple-vision";
+            } catch {
+              const res = await execFileAsync("tesseract", [resolvedImg, "stdout"], { timeout: 20000 });
+              text = res.stdout || "";
+            }
+          } else {
+            const res = await execFileAsync("tesseract", [resolvedImg, "stdout"], { timeout: 20000 });
+            text = res.stdout || "";
+          }
+          const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          const qTerms = String(query || "").split("|").map((s) => s.trim().toLowerCase()).filter(Boolean);
+          const matches = qTerms.length ? lines.filter((l) => qTerms.some((t) => l.toLowerCase().includes(t))).map((l) => ({ text: l })) : [];
+          return { content: [{ type: "text", text: JSON.stringify({ ok: true, engine, lineCount: lines.length, lines, matches }, null, 2) }] };
+        } catch (err) {
+          return { content: [{ type: "text", text: `[desktop_ocr_find offline OCR error] ${err?.message || err}` }], isError: true };
+        }
+      }
       let tmpPng = null;
       try {
-        tmpPng = await captureToTempPng({ pid, window_id });
+        tmpPng = imagePath ? resolvePathSafe(imagePath) : await captureToTempPng({ pid, window_id });
         const scriptPath = path.join(ROOT_DIR, "winrt-ocr.ps1");
         const { stdout } = await execFileAsync(
           "powershell.exe",
@@ -2859,7 +2894,7 @@ function createMcpServer(requestContext = {}) {
           isError: true
         };
       } finally {
-        if (tmpPng) fs.rmSync(tmpPng, { force: true });
+        if (tmpPng && !imagePath) fs.rmSync(tmpPng, { force: true });
       }
     }
   );
@@ -3020,9 +3055,10 @@ function createMcpServer(requestContext = {}) {
       replaceAll: z.boolean().optional().default(false).describe("Replace all occurrences (default false; errors if target matches >1 time)"),
       dryRun: z.boolean().optional().default(false).describe("If true, validate match count and byte diff without modifying the file"),
       fuzzyMatch: z.boolean().optional().default(true).describe("If exact match fails and replaceAll=false, allow unique trimmed-whitespace block match while preserving real indentation (default true)"),
+      expectedSha256: z.string().optional().describe("Optional expected SHA-256 hex of the file before editing (aborts with conflict if file changed on disk)"),
       idempotencyKey: z.string().optional().describe("Optional deduplication key to avoid repeating edits on retry")
     },
-    async ({ filePath, target, replacement, replaceAll, dryRun, fuzzyMatch, idempotencyKey }) => {
+    async ({ filePath, target, replacement, replaceAll, dryRun, fuzzyMatch, expectedSha256, idempotencyKey }) => {
       const resolved = resolvePathSafe(filePath);
       audit("edit_file", { resolved, replaceAll, dryRun, fuzzyMatch, targetLen: target.length, repLen: replacement.length });
       try {
@@ -3039,7 +3075,7 @@ function createMcpServer(requestContext = {}) {
           }
         }
         const sha256Before = !dryRun ? fileReceipts.computeFileSha256(resolved) : null;
-        const res = editFileSafe({ filePath: resolved, target, replacement, replaceAll, dryRun, fuzzyMatch });
+        const res = editFileSafe({ filePath: resolved, target, replacement, replaceAll, dryRun, fuzzyMatch, expectedSha256 });
         if (res.ok && !dryRun) {
           const sha256After = fileReceipts.computeFileSha256(resolved);
           const receipt = fileReceipts.record({
@@ -3055,6 +3091,10 @@ function createMcpServer(requestContext = {}) {
           });
           res.receiptId = receipt.id;
           res.sha256After = sha256After?.slice(0, 16);
+          if (res.backupPath) {
+            const cp = checkpointStore.recordCheckpoint({ tool: "edit_file", files: [res] });
+            res.checkpointId = cp.id;
+          }
         }
         return {
           content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
@@ -3381,17 +3421,19 @@ function createMcpServer(requestContext = {}) {
         filePath: z.string().describe("Absolute file path"),
         target: z.string().describe("Exact text block to replace"),
         replacement: z.string().describe("Replacement text"),
-        replaceAll: z.boolean().optional().default(false)
+        replaceAll: z.boolean().optional().default(false),
+        expectedSha256: z.string().optional().describe("Optional expected SHA-256 hex before editing")
       })).min(1).max(20).describe("Ordered list of edits to apply atomically"),
       dryRun: z.boolean().optional().default(false).describe("Preview validation without writing files"),
+      rollbackOnFail: z.boolean().optional().default(false).describe("If verify command exits non-zero, automatically restore all modified files from pre-edit backups"),
       verify: z.object({
         command: z.string().describe("PowerShell verification command to run after edits (e.g. 'npm test' or 'node --check server.mjs')"),
         cwd: z.string().optional().describe("Working directory for verify command"),
         timeoutSec: z.number().int().min(5).max(55).optional().default(30)
       }).optional().describe("Optional post-edit verification command (runs only when dryRun=false)")
     },
-    async ({ edits, dryRun, verify }) => {
-      audit("batch_edit", { count: edits.length, dryRun, hasVerify: Boolean(verify) });
+    async ({ edits, dryRun, rollbackOnFail, verify }) => {
+      audit("batch_edit", { count: edits.length, dryRun, hasVerify: Boolean(verify), rollbackOnFail });
       try {
         const res = batchEditSafe(edits, resolvePathSafe, { dryRun });
         if (!dryRun && verify?.command) {
@@ -3402,6 +3444,26 @@ function createMcpServer(requestContext = {}) {
             { timeoutSec: verify.timeoutSec || 30 }
           );
           res.verify = checkRes.results[0];
+          if (rollbackOnFail && res.verify && !res.verify.passed) {
+            const restoredFiles = [];
+            for (const f of res.files || []) {
+              if (f.backupPath && fs.existsSync(f.backupPath)) {
+                const origBuf = fs.readFileSync(f.backupPath);
+                const tmp = `${f.filePath}.rb-${process.pid}-${Date.now()}`;
+                fs.writeFileSync(tmp, origBuf);
+                fs.renameSync(tmp, f.filePath);
+                restoredFiles.push(f.filePath);
+              }
+            }
+            res.ok = false;
+            res.rolledBack = true;
+            res.restoredFiles = restoredFiles;
+            return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }], isError: true };
+          }
+        }
+        if (!dryRun && res.ok && res.files?.length) {
+          const cp = checkpointStore.recordCheckpoint({ tool: "batch_edit", files: res.files });
+          res.checkpointId = cp.id;
         }
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
@@ -3584,7 +3646,7 @@ function createMcpServer(requestContext = {}) {
       })).optional().describe("Optional per-task incremental offsets keyed by taskId for taskIds[] batch polling"),
       sendInput: z.string().optional().describe("Optional text to write to a single running task's stdin before waiting (include \\n if needed)")
     },
-    async ({ taskId, taskIds, waitMode, maxWaitSec, pollMs, raw, stdoutOffset, stderrOffset, offsets, sendInput }) => {
+    async ({ taskId, taskIds, waitMode, maxWaitSec, pollMs, raw, stdoutOffset, stderrOffset, offsets, sendInput }, extra) => {
       const hasMulti = Array.isArray(taskIds) && taskIds.length > 0;
       if (!taskId && !hasMulti) {
         return { content: [{ type: "text", text: "Either taskId or taskIds[] is required." }], isError: true };
@@ -3608,6 +3670,15 @@ function createMcpServer(requestContext = {}) {
         };
 
         while (!isDone(snapshots) && Date.now() < deadline) {
+          if (extra?._meta?.progressToken !== undefined && typeof extra?.sendNotification === "function") {
+            const elapsed = Math.round((Date.now() - started) / 1000);
+            try {
+              await extra.sendNotification({
+                method: "notifications/progress",
+                params: { progressToken: extra._meta.progressToken, progress: elapsed, total: maxWaitSec, message: `Waiting for ${mergedIds.length} task(s)... (${elapsed}s)` }
+              });
+            } catch {}
+          }
           await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(50, deadline - Date.now()))));
           snapshots = readAll();
         }
@@ -3735,17 +3806,26 @@ function createMcpServer(requestContext = {}) {
   // 39. Safe filesystem management (move / copy / delete with trash backup / mkdir)
   server.tool(
     "fs_manage",
-    "Safely move, copy, delete (to hub trash by default), mkdir, or restore_backup (undo an edit_file/batch_edit using the returned backupPath as sourcePath).",
+    "Safely move, copy, delete (to hub trash by default), mkdir, restore_backup, or list_checkpoints / restore_checkpoint.",
     {
-      action: z.enum(["move", "copy", "delete", "mkdir", "restore_backup"]),
-      sourcePath: z.string().describe("Absolute source path (directory for mkdir; backupPath for restore_backup)"),
+      action: z.enum(["move", "copy", "delete", "mkdir", "restore_backup", "list_checkpoints", "restore_checkpoint"]),
+      sourcePath: z.string().optional().describe("Absolute source path (directory for mkdir; backupPath for restore_backup)"),
       destPath: z.string().optional().describe("Destination (required for move/copy; optional for restore_backup, defaults to original file)"),
+      checkpointId: z.string().optional().describe("Checkpoint ID for action='restore_checkpoint'"),
       overwrite: z.boolean().optional().default(false),
       backupOnDelete: z.boolean().optional().default(true).describe("When action='delete', move to hub trash directory instead of permanent unlink")
     },
-    async ({ action, sourcePath, destPath, overwrite, backupOnDelete }) => {
-      audit("fs_manage", { action, sourcePath, destPath, overwrite, backupOnDelete });
+    async ({ action, sourcePath, destPath, checkpointId, overwrite, backupOnDelete }) => {
+      audit("fs_manage", { action, sourcePath, destPath, checkpointId, overwrite, backupOnDelete });
       try {
+        if (action === "list_checkpoints") {
+          return { content: [{ type: "text", text: JSON.stringify({ checkpoints: checkpointStore.listCheckpoints({ limit: 20 }) }, null, 2) }] };
+        }
+        if (action === "restore_checkpoint") {
+          const cpRes = checkpointStore.restoreCheckpoint(checkpointId);
+          return { content: [{ type: "text", text: JSON.stringify(cpRes, null, 2) }] };
+        }
+        if (!sourcePath) throw new Error("sourcePath is required for this fs_manage action.");
         const res = fsManageSafe({
           action,
           sourcePath,
@@ -3758,6 +3838,45 @@ function createMcpServer(requestContext = {}) {
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[fs_manage error] ${err?.message || err}` }], isError: true };
+      }
+    }
+  );
+
+  // 40. External stdio MCP Hub Aggregator (Catalog / Direct / Scan)
+  server.tool(
+    "mcp_hub",
+    "Aggregate external local stdio MCP servers configured in config.json -> externalMcpServers. Supports 'list_servers', 'scan' (discover IDE MCPs), 'search' (find tools in catalog mode), 'call' (invoke an external MCP tool), and 'reconnect'.",
+    {
+      action: z.enum(["list_servers", "scan", "search", "call", "reconnect"]).default("list_servers"),
+      query: z.string().optional().describe("Search query for action='search'"),
+      server: z.string().optional().describe("External MCP server ID (required for action='call', optional for 'search'/'reconnect')"),
+      tool: z.string().optional().describe("Tool name on external MCP server (required for action='call')"),
+      arguments: z.record(z.string(), z.any()).optional().describe("Arguments object for action='call'"),
+      limit: z.number().int().min(1).max(50).optional().default(20)
+    },
+    async ({ action, query, server: srvId, tool, arguments: toolArgs, limit }) => {
+      audit("mcp_hub", { action, server: srvId || null, tool: tool || null, query: query?.slice(0, 60) });
+      try {
+        if (action === "list_servers") {
+          return { content: [{ type: "text", text: JSON.stringify({ servers: mcpHub.listServers() }, null, 2) }] };
+        }
+        if (action === "scan") {
+          return { content: [{ type: "text", text: JSON.stringify({ discovered: scanLocalMcpConfigs() }, null, 2) }] };
+        }
+        if (action === "search") {
+          const res = await mcpHub.searchTools({ query, server: srvId, limit });
+          return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+        }
+        if (action === "call") {
+          return await mcpHub.callTool({ server: srvId, tool, arguments: toolArgs });
+        }
+        if (action === "reconnect") {
+          const res = await mcpHub.reconnect(srvId);
+          return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+        }
+        throw new Error(`Unsupported mcp_hub action: ${action}`);
+      } catch (err) {
+        return { content: [{ type: "text", text: `[mcp_hub error] ${err?.message || err}` }], isError: true };
       }
     }
   );
@@ -4054,7 +4173,7 @@ function createMcpServer(requestContext = {}) {
     "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state"
   ]);
   const NON_DESTRUCTIVE_MIXED_TOOLS = new Set([
-    "run_checks", "project_diagnostics", "local_memory", "wait_task",
+    "run_checks", "project_diagnostics", "local_memory", "wait_task", "mcp_hub",
     "desktop_bring_to_front", "desktop_clipboard",
     "desktop_ocr_find", "desktop_find_image", "vision_inspect"
   ]);
@@ -4089,7 +4208,7 @@ function createMcpServer(requestContext = {}) {
           : {};
         const t0 = Date.now();
 
-        if (!IS_WIN && WINDOWS_ONLY_OCR_TOOLS.has(toolName)) {
+        if (!IS_WIN && WINDOWS_ONLY_OCR_TOOLS.has(toolName) && !(toolName === "desktop_ocr_find" && toolArgs?.imagePath)) {
           const msg = `[Platform capability] "${toolName}" uses Windows WinRT OCR / .NET imaging and requires Windows 10/11. All code, search, shell, script, multi-agent dispatch, DevTools browser, OAuth 2.1, and memory tools work natively on ${process.platform}.`;
           auditLogger.log(toolName, { unsupportedPlatform: process.platform }, { ok: false, durationMs: Date.now() - t0, blockedBy: "platform", principal: requestPrincipal });
           return { content: [{ type: "text", text: msg }], isError: true };
@@ -4102,7 +4221,9 @@ function createMcpServer(requestContext = {}) {
 
         const policyCheck = evaluateToolPolicy(toolName, toolArgs, {
           readOnlyMode: Boolean(config.readOnlyMode),
-          disableShell: Boolean(config.disableShell)
+          disableShell: Boolean(config.disableShell),
+          securityProfile: config.securityProfile || "power",
+          pauseWrites: Boolean(config.pauseWrites)
         });
         if (!policyCheck.allowed) {
           auditLogger.log(toolName, { blocked: policyCheck.reason }, { ok: false, durationMs: Date.now() - t0, blockedBy: "policy", principal: requestPrincipal });
@@ -4223,6 +4344,8 @@ const httpServer = http.createServer(async (req, res) => {
       sensitivePathGuard: config.sensitivePathGuard !== false,
       readOnlyMode: Boolean(config.readOnlyMode),
       disableShell: Boolean(config.disableShell),
+      securityProfile: config.securityProfile || "power",
+      pauseWrites: Boolean(config.pauseWrites),
       adminPort: config.disableAdminConsole ? null : (config.adminPort || (mcpPort + 1))
     }));
     return;
@@ -4435,6 +4558,10 @@ if (IS_STDIO_MODE) {
         updateConfigLive({ agents: curAgents });
       },
       readAuditRecent: (opts) => auditLogger.readRecent(opts),
+      getCheckpoints: (limit) => checkpointStore.listCheckpoints({ limit }),
+      restoreCheckpoint: (id) => checkpointStore.restoreCheckpoint(id),
+      getMcpHubStatus: () => mcpHub.listServers(),
+      scanMcpHub: () => scanLocalMcpConfigs(),
       maskSecretPath
     });
   }
@@ -4443,6 +4570,7 @@ if (IS_STDIO_MODE) {
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     try { adminConsoleHandle?.close(); } catch {}
+    try { mcpHub.closeAll(); } catch {}
     closeCuaBridge();
     closeDevtoolsBridge();
     process.exit(0);

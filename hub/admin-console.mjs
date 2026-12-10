@@ -603,6 +603,10 @@ export function startAdminConsole({
   getAgents,
   setAgentEnabled,
   readAuditRecent,
+  getCheckpoints = () => [],
+  restoreCheckpoint = () => ({ ok: false }),
+  getMcpHubStatus = () => [],
+  scanMcpHub = () => [],
   maskSecretPath
 }) {
   const csrfToken = crypto.randomBytes(24).toString("hex");
@@ -703,7 +707,7 @@ export function startAdminConsole({
 
       if (url.pathname === "/api/policy" && req.method === "POST") {
         const body = await readJsonBody(req);
-        const allowedKeys = ["readOnlyMode", "disableShell", "secretShield", "sensitivePathGuard", "authMode", "allowAllPaths", "allowedRoots", "tunnelMode"];
+        const allowedKeys = ["readOnlyMode", "disableShell", "secretShield", "sensitivePathGuard", "authMode", "allowAllPaths", "allowedRoots", "tunnelMode", "securityProfile", "pauseWrites", "externalMcpServers"];
         const patch = {};
         for (const k of allowedKeys) {
           if (Object.prototype.hasOwnProperty.call(body, k)) {
@@ -762,6 +766,33 @@ export function startAdminConsole({
       if (url.pathname === "/api/pick-folder" && req.method === "POST") {
         const picked = await pickNativeFolder();
         writeJson(res, 200, picked);
+        return;
+      }
+
+      if (url.pathname === "/api/checkpoints" && req.method === "GET") {
+        const limit = Number(url.searchParams.get("limit") || 20);
+        writeJson(res, 200, { checkpoints: getCheckpoints(limit) });
+        return;
+      }
+
+      if (url.pathname === "/api/checkpoints/restore" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        if (!body?.id) {
+          writeJson(res, 400, { error: "Missing checkpoint id" });
+          return;
+        }
+        const restored = restoreCheckpoint(String(body.id));
+        writeJson(res, 200, restored);
+        return;
+      }
+
+      if (url.pathname === "/api/mcp-hub" && req.method === "GET") {
+        writeJson(res, 200, { servers: getMcpHubStatus() });
+        return;
+      }
+
+      if (url.pathname === "/api/mcp-hub/scan" && req.method === "POST") {
+        writeJson(res, 200, { discovered: scanMcpHub() });
         return;
       }
 

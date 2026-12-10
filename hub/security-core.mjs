@@ -434,6 +434,42 @@ const CLICK_CAPABLE_VISION_TOOLS = new Set(["desktop_ocr_find", "desktop_find_im
 export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
   const name = String(toolName || "");
   const action = String(args?.action || "").toLowerCase();
+  const profileRaw = String(policy.securityProfile || "power").toLowerCase();
+  const effectiveProfile = policy.readOnlyMode ? "readonly" : (profileRaw === "standard" || profileRaw === "readonly" ? profileRaw : "power");
+
+  const isWriteOrMutation =
+    ALWAYS_WRITE_TOOLS.has(name) ||
+    (name === "manage_process" && MUTATING_MANAGE_PROCESS_ACTIONS.has(action)) ||
+    (name === "dispatch_agent" && (action === "run" || !action)) ||
+    (CLICK_CAPABLE_VISION_TOOLS.has(name) && args?.click === true) ||
+    (name === "wait_task" && args?.sendInput !== undefined && args?.sendInput !== "") ||
+    (name === "fs_manage" && MUTATING_FS_ACTIONS.has(action)) ||
+    (name === "local_memory" && MUTATING_MEMORY_ACTIONS.has(action)) ||
+    (name === "hub_maintenance" && MUTATING_MAINTENANCE_ACTIONS.has(action)) ||
+    (name === "desktop_window_control" && MUTATING_DESKTOP_WINDOW_ACTIONS.has(action)) ||
+    (name === "desktop_clipboard" && (action === "write" || args?.text !== undefined || args?.image_path || args?.file_path)) ||
+    (name === "browser_cua" && MUTATING_BROWSER_CUA_ACTIONS.has(action)) ||
+    (name === "browser_devtools" && MUTATING_DEVTOOLS_ACTIONS.has(action));
+
+  if (policy.pauseWrites && (isWriteOrMutation || ALWAYS_SHELL_TOOLS.has(name))) {
+    return { allowed: false, reason: `Blocked by policy [423 Locked]: Writes and executions are currently paused (${name}).` };
+  }
+
+  if (effectiveProfile === "standard") {
+    const STANDARD_BLOCKED_SHELL = new Set(["run_shell", "run_script", "dispatch_antigravity", "dispatch_gemini_cli"]);
+    if (STANDARD_BLOCKED_SHELL.has(name)) {
+      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): arbitrary shell/agent execution (${name}) requires securityProfile=power.` };
+    }
+    if (name === "dispatch_agent" && (action === "run" || !action)) {
+      return { allowed: false, reason: "Blocked by policy (securityProfile=standard): dispatch_agent(run) requires securityProfile=power." };
+    }
+    if (name === "manage_process" && MUTATING_MANAGE_PROCESS_ACTIONS.has(action)) {
+      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): manage_process(${action}) requires securityProfile=power.` };
+    }
+    if (name === "desktop_window_control" && SHELL_DESKTOP_WINDOW_ACTIONS.has(action)) {
+      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): desktop_window_control(${action}) requires securityProfile=power.` };
+    }
+  }
 
   if (policy.disableShell) {
     if (ALWAYS_SHELL_TOOLS.has(name)) {
@@ -456,7 +492,7 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     }
   }
 
-  if (policy.readOnlyMode) {
+  if (effectiveProfile === "readonly") {
     if (ALWAYS_WRITE_TOOLS.has(name)) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode is active (${name}).` };
     }

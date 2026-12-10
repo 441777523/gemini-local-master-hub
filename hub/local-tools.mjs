@@ -212,11 +212,20 @@ function findClosestLineHint(normRaw, normTarget) {
   return best.score >= 0.35 ? best : null;
 }
 
-export function editFileSafe({ filePath, target, replacement, replaceAll = false, dryRun = false, fuzzyMatch = true }) {
+export function editFileSafe({ filePath, target, replacement, replaceAll = false, dryRun = false, fuzzyMatch = true, expectedSha256 = "" }) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`File not found: ${filePath}`);
   }
   const buf = fs.readFileSync(filePath);
+  const sha256Before = crypto.createHash("sha256").update(buf).digest("hex");
+  if (expectedSha256 && sha256Before !== String(expectedSha256).trim().toLowerCase()) {
+    return {
+      ok: false,
+      conflict: true,
+      error: `SHA-256 conflict on ${filePath}: expected ${expectedSha256}, actual ${sha256Before}. Re-read the file before editing.`,
+      actualSha256: sha256Before
+    };
+  }
   const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
   const raw = (hasBom ? buf.subarray(3) : buf).toString("utf8");
   const isCrlf = raw.includes("\r\n");
@@ -301,6 +310,7 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     backupPath = saveEditBackup(filePath, buf);
     fs.writeFileSync(filePath, outBuf);
   }
+  const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
   return {
     ok: true,
     dryRun,
@@ -311,6 +321,8 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     preservedBom: hasBom,
     bytesBefore: buf.length,
     bytesAfter: outBuf.length,
+    sha256Before,
+    sha256After,
     ...(backupPath ? { backupPath, undoHint: "Restore with fs_manage(action='restore_backup', sourcePath=backupPath)." } : {})
   };
 }
@@ -992,10 +1004,14 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       const rawText = (hasBom ? rawBuf.subarray(3) : rawBuf).toString("utf8");
       const usesCrlf = rawText.includes("\r\n");
       const norm = rawText.replace(/\r\n/g, "\n");
-      fileStates.set(stateKey, { filePath: resolved, origBuf: rawBuf, hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
+      const sha256Before = crypto.createHash("sha256").update(rawBuf).digest("hex");
+      fileStates.set(stateKey, { filePath: resolved, origBuf: rawBuf, sha256Before, hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
     }
 
     const st = fileStates.get(stateKey);
+    if (e.expectedSha256 && st.sha256Before !== String(e.expectedSha256).trim().toLowerCase()) {
+      throw new Error(`Edit #${i + 1} (${st.filePath}): SHA-256 conflict (expected ${e.expectedSha256}, actual ${st.sha256Before}).`);
+    }
     const normTarget = e.target.replace(/\r\n/g, "\n");
     const normRep = (e.replacement ?? "").replace(/\r\n/g, "\n");
     const parts = st.norm.split(normTarget);
@@ -1051,6 +1067,7 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
         fs.writeFileSync(tmpFile, outBuf);
         fs.renameSync(tmpFile, st.filePath);
       }
+      const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
       filesSummary.push({
         filePath: st.filePath,
         editsApplied: st.editCount,
@@ -1058,6 +1075,8 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
         preservedBom: st.hasBom,
         bytesBefore: st.bytesBefore,
         bytesAfter: outBuf.length,
+        sha256Before: st.sha256Before,
+        sha256After,
         ...(!dryRun && writtenBackups.length ? { backupPath: writtenBackups[writtenBackups.length - 1].backupPath } : {})
       });
     }
@@ -1094,7 +1113,14 @@ export function compactLogSafe(rawText, { maxChars = 6000, headLines = 30, tailL
   for (let i = 0; i < Math.min(headLines, total); i++) keepIdx.add(i);
   for (let i = Math.max(0, total - tailLines); i < total; i++) keepIdx.add(i);
 
-  const errRe = /\b(error|err!|exception|fatal|failed|failure|traceback|syntaxerror|typeerror|referenceerror|enoent|econnrefused|unhandled|exit code [1-9])\b|报错|失败|异常/i;
+  const errRe = /\b(error|err!|exception|fatal|failed|failure|traceback|syntaxerror|typeerror|referenceerror|enoent|econnrefused|unhandled|exit code [1-9])\b|^--- FAIL:|^error\[E\d+\]:|error TS\d+:|^not ok \d+|^\s*FAILED\b|报错|失败|异常/i;
+  let framework = "generic";
+  if (/=== test session starts ===|^\d+\s+(?:passed|failed)\b.*\bin\s+[0-9.]+s\b/m.test(rawText)) framework = "pytest";
+  else if (/^TAP version \d+|^# tests \d+|^not ok \d+/m.test(rawText)) framework = "node-test";
+  else if (/error TS\d+:/m.test(rawText)) framework = "tsc";
+  else if (/^--- FAIL:|^(?:ok|\?|FAIL)\s+\S+/m.test(rawText)) framework = "go-test";
+  else if (/^error\[E\d+\]:/m.test(rawText)) framework = "cargo";
+  else if (/^\s*(?:FAIL|PASS)\s+\S+/m.test(rawText)) framework = "vitest-jest";
   let errHits = 0;
   for (let i = headLines; i < Math.max(headLines, total - tailLines); i++) {
     if (errRe.test(lines[i])) {
@@ -1129,11 +1155,86 @@ export function compactLogSafe(rawText, { maxChars = 6000, headLines = 30, tailL
 
   return {
     compacted: true,
+    framework,
     originalChars: rawText.length,
     originalLines: total,
     errorLinesMatched: errHits,
     text
   };
+}
+
+export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
+  const cpDir = path.join(dataDir, "checkpoints");
+  fs.mkdirSync(cpDir, { recursive: true });
+
+  function pruneOld() {
+    try {
+      const files = fs.readdirSync(cpDir)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => ({ name: f, full: path.join(cpDir, f), mtime: fs.statSync(path.join(cpDir, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const old of files.slice(maxCheckpoints)) {
+        try { fs.rmSync(old.full, { force: true }); } catch {}
+      }
+    } catch {}
+  }
+
+  function recordCheckpoint({ tool, files = [] } = {}) {
+    const id = `cp_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const entry = {
+      id,
+      ts: new Date().toISOString(),
+      tool: String(tool || "edit"),
+      files: (files || []).map((f) => ({
+        filePath: f.filePath,
+        backupPath: f.backupPath || null,
+        sha256Before: f.sha256Before || null,
+        sha256After: f.sha256After || null,
+        bytesBefore: f.bytesBefore ?? 0,
+        bytesAfter: f.bytesAfter ?? 0
+      }))
+    };
+    fs.writeFileSync(path.join(cpDir, `${id}.json`), JSON.stringify(entry, null, 2), "utf8");
+    pruneOld();
+    return entry;
+  }
+
+  function listCheckpoints({ limit = 20 } = {}) {
+    const cap = Math.max(1, Math.min(50, Number(limit) || 20));
+    const files = fs.readdirSync(cpDir)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => ({ full: path.join(cpDir, f), mtime: fs.statSync(path.join(cpDir, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, cap);
+    const out = [];
+    for (const f of files) {
+      try { out.push(JSON.parse(fs.readFileSync(f.full, "utf8"))); } catch {}
+    }
+    return out;
+  }
+
+  function restoreCheckpoint(checkpointId) {
+    if (!checkpointId || !/^[a-zA-Z0-9_-]{3,80}$/.test(checkpointId)) {
+      throw new Error(`Invalid checkpointId: ${checkpointId}`);
+    }
+    const cpFile = path.join(cpDir, `${checkpointId}.json`);
+    if (!fs.existsSync(cpFile)) throw new Error(`Checkpoint not found: ${checkpointId}`);
+    const cp = JSON.parse(fs.readFileSync(cpFile, "utf8"));
+    const restored = [];
+    for (const f of cp.files || []) {
+      if (!f.backupPath || !fs.existsSync(f.backupPath)) {
+        throw new Error(`Backup missing for ${f.filePath}; cannot restore checkpoint ${checkpointId}`);
+      }
+      const origBuf = fs.readFileSync(f.backupPath);
+      const tmp = `${f.filePath}.cp-${process.pid}-${Date.now()}`;
+      fs.writeFileSync(tmp, origBuf);
+      fs.renameSync(tmp, f.filePath);
+      restored.push(f.filePath);
+    }
+    return { ok: true, id: checkpointId, restoredCount: restored.length, restoredFiles: restored };
+  }
+
+  return { cpDir, recordCheckpoint, listCheckpoints, restoreCheckpoint };
 }
 
 // 9. Safe shared local memory bridge (read/search MEMORY.md, guarded append with 100-line overflow to sidecar)
