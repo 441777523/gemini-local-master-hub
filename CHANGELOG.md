@@ -4,6 +4,30 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [1.7.1] - 2026-12-10
+
+### Security
+- **CodeQL SAST Alerts Resolved (0 Open CodeQL Alerts)**:
+  - Replaced modulo-biased random PIN generation in `hub/oauth2.mjs` with `crypto.randomInt()`.
+  - Eliminated ReDoS-prone regular expressions in `hub/oauth2.mjs` (`verifyBearerToken`), `hub/security-core.mjs` (`normPathForCompare`), and `hub/devtools-bridge.mjs` (`probeChromeDebugUrl`, `isProfileLockError`).
+  - Redacted raw internal error details in `hub/admin-console.mjs` HTTP 500 responses and folder-picker error payloads.
+- **Supply-Chain & Dependency CVE Fix**:
+  - Upgraded `zod` to `^4.6.6` (`4.6.7` locked) to resolve `GHSA-mrhx-c7xc-m3w5` (`npm audit`: 0 vulnerabilities) and updated `z.record(z.any())` calls in `hub/server.mjs` to `z.record(z.string(), z.any())` for Zod v3/v4 compatibility.
+  - Added `hub/package-lock.json` and switched `Dockerfile`, `scripts/setup.sh`, `scripts/start.sh`, and `scripts/setup.ps1` to `npm ci --omit=dev`.
+
+### Fixed
+- **`cancel_task` Lifecycle Integrity (`hub/server.mjs`)**: No longer writes `status: "cancelled"` before process termination; waits for the owning `close`/`finally` handler to persist terminal state and returns `isError: true, ok: false` when a task is not owned by the current hub instance (e.g., after restart). Also aligned `cocos_build` cancellation.
+- **Config Hot-Reload Key Deletion (`hub/server.mjs`)**: Replaced `Object.assign(config, fresh)` with full snapshot replacement (`config = fresh`) so keys removed from `config.json` (such as `allowAllPaths`) no longer linger in memory.
+- **Log Truncation Metadata (`hub/server.mjs`)**: `get_task_status` now exposes `firstStdoutOffset`, `firstStderrOffset`, `stdoutDroppedBeforeOffset`, and `stderrDroppedBeforeOffset`, and updates `fullLogHint` to accurately describe retained tail logs.
+- **Chunked UTF-8 Decoding (`hub/server.mjs`)**: Uses `StringDecoder("utf8")` in large-file `readFileRange` and `.setEncoding("utf8")` on child process `stdout`/`stderr` streams to prevent multi-byte CJK characters from splitting into `\uFFFD` across chunk boundaries.
+- **Explicit Named Tunnel Guard (`hub/run-all.mjs`)**: `--named` / `tunnelMode: "cloudflare-named"` now stops tunnel startup with a clear error when `tunnel-config.yml` is missing instead of silently falling back to a public Quick Tunnel.
+- **Node.js `>=20.0.0` Compatibility & Verification (`hub/run-all.mjs`, `scripts/verify.mjs`)**: Replaced `import.meta.dirname` (Node 20.11+) with `fileURLToPath(import.meta.url)`; updated `scripts/verify.mjs` to support `authMode: "oauth"` (`GEMINI_HUB_ACCESS_TOKEN`) and fail non-zero on JSON-RPC errors, `isError`, or empty tool lists.
+
+### Ecosystem
+- Listed on **ToolSDK MCP Registry** (`toolsdk-ai/toolsdk-mcp-registry` PR #1867).
+
+---
+
 ## [1.7.0] - 2026-12-08
 
 ### Highlights

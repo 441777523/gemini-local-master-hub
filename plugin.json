@@ -1,7 +1,7 @@
 {
   "name": "gemini-local-master-hub",
   "displayName": "Gemini Local Master Hub",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Cross-platform (Windows/macOS/Linux) Streamable HTTP & stdio MCP hub (48 tools): OAuth 2.1 + one-time local PIN, Secret Shield auto-redaction, Sensitive Path Guard, loopback Admin Console UI, Tailscale Funnel / Cloudflare Tunnel, pluggable dispatch_agent, indentation-tolerant fuzzy edits & write receipts, native run_script, dual-stack browser (cua-driver 0.73.1+ & 33-action Chrome DevTools), WinRT OCR & Vision inspect.",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/441777523/gemini-local-master-hub",

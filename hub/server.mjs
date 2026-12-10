@@ -50,7 +50,7 @@ import { startAdminConsole } from "./admin-console.mjs";
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.resolve(import.meta.dirname);
-let HUB_VERSION = "1.7.0";
+let HUB_VERSION = "1.7.1";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);

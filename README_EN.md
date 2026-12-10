@@ -35,11 +35,11 @@
 
 ---
 
-> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (48 tools, `v1.7.0`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
+> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (48 tools, `v1.7.1`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 
-**Gemini Local Master Hub (`v1.7.0`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
+**Gemini Local Master Hub (`v1.7.1`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
 
 ---
 
@@ -47,7 +47,7 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 | Platform / Directory | Status & Rating | Highlights |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.7.0` |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.7.1` |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **Live Automated Supply-Chain Audit (CodeQL + Dependabot)** | **`10/10`** across `Vulnerabilities`, `SAST`, `Security-Policy`, `Token-Permissions`, `Dependency-Update-Tool`, `Binary-Artifacts`, `Dangerous-Workflow`, and `License` |
@@ -65,7 +65,12 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## What's New in `v1.7.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v1.7.1` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **Zero Open CodeQL Alerts & Dependency CVE Fix** — Fixed modulo-biased PIN generation, ReDoS-prone regexes, and 500 error exposure across `oauth2.mjs`, `security-core.mjs`, `devtools-bridge.mjs`, and `admin-console.mjs`; upgraded `zod` to `^4.6.6` (`4.6.7` locked, resolving `GHSA-mrhx-c7xc-m3w5`, 0 `npm audit` vulnerabilities) with `package-lock.json` + `npm ci`.
+- **Task Cancellation & Log Integrity** — `cancel_task` (including `cocos_build`) waits for actual process termination instead of prematurely writing `cancelled` (and returns `isError: true` for unowned tasks after restart); `get_task_status` exposes `firstStdoutOffset` / `stdoutDroppedBeforeOffset` and accurate tail-log hints.
+- **Config Hot-Reload, UTF-8 Chunk Decoding & Tunnel/CLI Compatibility** — Hot-reload replaces `config` cleanly so deleted keys take effect immediately; `StringDecoder("utf8")` & `.setEncoding("utf8")` prevent split-chunk CJK `\uFFFD` corruption; `--named` stops on missing `tunnel-config.yml` instead of falling back to Quick Tunnel; `run-all.mjs` & `scripts/verify.mjs` now work across Node `>=20.0.0` with OAuth verification support; added **ToolSDK MCP Registry** listing.
+
+## What's New in `v1.7.0`
 - **Cross-Platform (Windows / macOS / Linux)** — Shell (`PowerShell` / `bash`), `run_script`, `manage_process`, `dispatch_agent`, Chrome DevTools, OAuth 2.1, Admin Console, and `scripts/start.sh` / `setup.sh` / `start-ui.bat` now run natively across all 3 OSes (Windows-only WinRT OCR / Win32 GUI degrade gracefully).
 - **Zero-Domain Permanent HTTPS (`--tailscale`)** — Built-in **Tailscale Funnel** integration gives you a free permanent `https://<node>.<tailnet>.ts.net/mcp` URL without owning a domain, alongside Cloudflare Named/Quick Tunnel and `--local`.
 - **Clean Binary Auth Mode + Standard MCP Annotations + Defense-in-Depth Security** — Defaults to zero-handshake **Quick Direct URL (`SecretPath`)** with zero `.well-known` discovery conflicts and **One-Click Rotate SecretPath**; toggle to strict **OAuth 2.1 + Local One-Time PIN** (RFC 9728/8414/7591 DCR + PKCE `S256` + `scrypt` PIN + 30-day tokens + 5-minute concurrent refresh grace window) anytime. All 48 tools carry standard MCP `annotations` (`17` read-only tools tagged `readOnlyHint: true`), protected by **Secret Shield** auto-redaction (source-code safe), **Sensitive Path Hard Blacklist** (`.ssh`, `.aws`, AI CLI creds, `config.json`, browser upload guards, dangling symlinks), live **Read-Only / Disable-Shell** kill-switches, and single-row **JSONL Audit Log**.
