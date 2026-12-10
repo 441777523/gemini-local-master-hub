@@ -15,6 +15,8 @@ import {
   createCheckpointStore
 } from "../hub/local-tools.mjs";
 import { createMcpHubManager, scanLocalMcpConfigs } from "../hub/mcp-hub.mjs";
+import { runDoctor, installAgentRule } from "../hub/doctor.mjs";
+import { notifyDesktop } from "../hub/local-tools.mjs";
 
 test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profiles", () => {
   const paused = evaluateToolPolicy("edit_file", {}, { pauseWrites: true });
@@ -151,4 +153,30 @@ test("mcpHub lists configured servers, scans configs without crashing, and redac
   assert.equal(list[0].mode, "catalog");
   assert.ok(Array.isArray(scanLocalMcpConfigs({ userHome: os.tmpdir() })));
   mgr.closeAll();
+});
+
+test("runDoctor & installAgentRule work cleanly in isolated directories", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-doc-"));
+  try {
+    const doc = await runDoctor({ dataDir: dir, rootDir: dir });
+    assert.ok(Array.isArray(doc.checks));
+    assert.ok(doc.checks.some((c) => c.name === "node" && c.level === "OK"));
+
+    const ruleRes = installAgentRule({ agent: "antigravity", mention: "TestHub", userHome: dir, scope: "global" });
+    assert.equal(ruleRes.ok, true);
+    assert.ok(fs.readFileSync(ruleRes.targetFile, "utf8").includes("@TestHub"));
+
+    const claudeRes = installAgentRule({ agent: "claude", mention: "TestHub", userHome: dir, scope: "global" });
+    assert.equal(claudeRes.ok, true);
+    installAgentRule({ agent: "claude", mention: "TestHub2", userHome: dir, scope: "global" });
+    const claudeText = fs.readFileSync(claudeRes.targetFile, "utf8");
+    assert.equal(claudeText.includes("@TestHub2"), true);
+    assert.equal((claudeText.match(/GEMINI-LOCAL-MASTER-HUB:START/g) || []).length, 1);
+
+    process.env.GEMINI_HUB_NO_NOTIFY = "1";
+    assert.equal(notifyDesktop("Test", "Msg"), false);
+    delete process.env.GEMINI_HUB_NO_NOTIFY;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

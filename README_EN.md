@@ -35,11 +35,11 @@
 
 ---
 
-> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (49 tools, `v1.8.0`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
+> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (49 tools, `v1.8.1`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
 
 Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
 
-**Gemini Local Master Hub (`v1.8.0`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
+**Gemini Local Master Hub (`v1.8.1`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
 
 ---
 
@@ -47,7 +47,7 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 | Platform / Directory | Status & Rating | Highlights |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.8.0` |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.8.1` |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **Live Automated Supply-Chain Audit (CodeQL + Dependabot)** | **`10/10`** across `Vulnerabilities`, `SAST`, `Security-Policy`, `Token-Permissions`, `Dependency-Update-Tool`, `Binary-Artifacts`, `Dangerous-Workflow`, and `License` |
@@ -65,7 +65,11 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## What's New in `v1.8.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v1.8.1` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **First-Run `doctor` & `install-rule` CLIs (`hub/doctor.mjs`)** — Run `gemini-local-master-hub doctor` to inspect Node, config, `:28790`/`:28791`, Tailscale/Cloudflare/ngrok, Chrome `9222`, and enabled agents; run `install-rule` to idempotently add hub rules for Antigravity, Claude Code, or Cursor.
+- **`ngrok` Tunnel & Desktop Notifications** — Added `--ngrok` (`ngrokDomain` + `4040` probe) and cross-platform rate-limited `notifyDesktop` (`GEMINI_HUB_NO_NOTIFY=1` opt-out).
+
+## What's New in `v1.8.0`
 - **External `stdio` MCP Aggregator (`mcp_hub`, Tool #49)** — Scans local IDE MCP configs and bridges external `stdio` servers in `catalog` (`search` + `call`) or `direct` mode with 600s idle reaping, crash circuit-breaking, env secret stripping, and Secret Shield redaction.
 - **Edit Safety & Checkpoints** — `expectedSha256` optimistic lock, `rollbackOnFail` on `batch_edit(verify)`, framework-aware `compactLogSafe`, and automatic edit Checkpoints (`fs_manage` & Admin Console `/api/checkpoints`).
 - **3-Tier Profiles & `pauseWrites` (`423 Locked`)** — `power` / `standard` / `readonly` profiles plus instant emergency write-pause kill-switch.

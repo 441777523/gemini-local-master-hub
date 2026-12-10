@@ -36,6 +36,7 @@ jobs:
           node --check hub/oauth2.mjs
           node --check hub/admin-console.mjs
           node --check hub/mcp-hub.mjs
+          node --check hub/doctor.mjs
           node --check scripts/verify.mjs
       - name: Run unit tests
         run: node --test tests/*.test.mjs

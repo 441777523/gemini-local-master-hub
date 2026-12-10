@@ -1237,6 +1237,38 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
   return { cpDir, recordCheckpoint, listCheckpoints, restoreCheckpoint };
 }
 
+let lastDesktopNotifyMs = 0;
+export function notifyDesktop(title, message, { minIntervalMs = 5000 } = {}) {
+  if (process.env.GEMINI_HUB_NO_NOTIFY === "1") return false;
+  const now = Date.now();
+  if (now - lastDesktopNotifyMs < minIntervalMs) return false;
+  lastDesktopNotifyMs = now;
+  const safeTitle = String(title || "Gemini Hub").replace(/[\r\n]+/g, " ").slice(0, 80);
+  const safeMsg = String(message || "").replace(/[\r\n]+/g, " ").slice(0, 200);
+  try {
+    if (process.platform === "win32") {
+      const ps = [
+        "Add-Type -AssemblyName System.Windows.Forms;",
+        "$n = New-Object System.Windows.Forms.NotifyIcon;",
+        "$n.Icon = [System.Drawing.SystemIcons]::Information;",
+        "$n.Visible = $true;",
+        `$n.ShowBalloonTip(4000, '${safeTitle.replace(/'/g, "''")}', '${safeMsg.replace(/'/g, "''")}', [System.Windows.Forms.ToolTipIcon]::Info);`,
+        "Start-Sleep -Seconds 4; $n.Dispose()"
+      ].join(" ");
+      execFile("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], { windowsHide: true, timeout: 8000 }, () => {});
+      return true;
+    }
+    if (process.platform === "darwin") {
+      execFile("osascript", ["-e", `display notification "${safeMsg.replace(/"/g, '\\"')}" with title "${safeTitle.replace(/"/g, '\\"')}"`], { timeout: 4000 }, () => {});
+      return true;
+    }
+    execFile("notify-send", [safeTitle, safeMsg], { timeout: 4000 }, () => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // 9. Safe shared local memory bridge (read/search MEMORY.md, guarded append with 100-line overflow to sidecar)
 function boundMemoryTail(text, { maxChars = 12000, tailLines = 0 } = {}) {
   const raw = String(text || "");

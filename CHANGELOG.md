@@ -4,6 +4,16 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [1.8.1] - 2026-12-10
+
+### Added
+- **First-Run Diagnostics (`doctor` CLI, `hub/doctor.mjs`)**: `gemini-local-master-hub doctor` (and `npm run doctor`) verifies Node.js version, `config.json` policy/auth state, local `/health` and Admin Console `:28791`, `tailscale`/`cloudflared`/`ngrok` availability, Chrome CDP `9222`, and enabled agents.
+- **One-Command Agent Rule Installer (`install-rule` CLI)**: `gemini-local-master-hub install-rule --agent antigravity|claude|cursor --mention <AppName>` idempotently writes/updates workspace or global hub usage rules (`--lang zh|en`, `--dry-run`).
+- **ngrok Tunnel Support (`--ngrok` / `--tunnel=ngrok`)**: Supports `ngrok http` with optional `cfg.ngrokDomain` and probes `127.0.0.1:4040/api/tunnels` to record the active HTTPS endpoint.
+- **Cross-Platform Desktop Notification Helper (`notifyDesktop`)**: Rate-limited OS notifications (`PowerShell` balloon / `osascript` / `notify-send`, opt-out via `GEMINI_HUB_NO_NOTIFY=1`).
+
+---
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

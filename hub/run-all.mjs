@@ -11,6 +11,40 @@ if (process.argv.includes("--stdio") || process.env.MCP_TRANSPORT === "stdio") {
   await new Promise(() => {});
 }
 
+const cliCmd = process.argv[2];
+if (cliCmd === "doctor" || cliCmd === "install-rule") {
+  const { runDoctor, installAgentRule } = await import("./doctor.mjs");
+  const rootDir = path.dirname(fileURLToPath(import.meta.url));
+  const userHome = process.env.USERPROFILE || process.env.HOME || os.homedir() || "";
+  const isNpmPkg = rootDir.split(path.sep).includes("node_modules");
+  const dataDir = path.resolve(
+    process.env.GEMINI_HUB_DATA_DIR ||
+    (isNpmPkg && userHome ? path.join(userHome, ".gemini-local-master-hub") : rootDir)
+  );
+  if (cliCmd === "doctor") {
+    const res = await runDoctor({ dataDir, rootDir });
+    for (const c of res.checks) {
+      console.log(`[${c.level}] ${c.name}: ${c.detail}`);
+    }
+    process.exit(res.ok ? 0 : 1);
+  } else {
+    const getArg = (flag, def = "") => {
+      const idx = process.argv.indexOf(flag);
+      return idx !== -1 && idx + 1 < process.argv.length ? process.argv[idx + 1] : def;
+    };
+    const res = installAgentRule({
+      agent: getArg("--agent", "antigravity"),
+      mention: getArg("--mention", "GeminiHub"),
+      lang: getArg("--lang", "zh"),
+      scope: getArg("--scope", "global"),
+      outputPath: getArg("--output", ""),
+      dryRun: process.argv.includes("--dry-run")
+    });
+    console.log(JSON.stringify(res, null, 2));
+    process.exit(0);
+  }
+}
+
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -78,12 +112,14 @@ function resolveTunnelMode() {
   if (argv.includes("--tailscale") || argv.includes("--funnel")) return "tailscale-funnel";
   if (argv.includes("--quick")) return "cloudflare-quick";
   if (argv.includes("--named")) return "cloudflare-named";
+  if (argv.includes("--ngrok")) return "ngrok";
   const flag = argv.find((a) => a.startsWith("--tunnel="));
   if (flag) {
     const val = flag.slice("--tunnel=".length).trim().toLowerCase();
     if (val === "tailscale" || val === "funnel") return "tailscale-funnel";
     if (val === "quick") return "cloudflare-quick";
     if (val === "named") return "cloudflare-named";
+    if (val === "ngrok") return "ngrok";
     if (val === "none" || val === "local") return "none";
     return val;
   }
@@ -298,6 +334,31 @@ function startTunnel() {
     };
     child.stdout.on("data", onTsData);
     child.stderr.on("data", onTsData);
+  } else if (TUNNEL_MODE === "ngrok") {
+    const ngBin = resolveBinary(IS_WIN ? ["ngrok.exe", "ngrok"] : ["ngrok"]);
+    if (!ngBin) {
+      console.error("[hub-daemon] ngrok binary not found in PATH. Tunnel stopped; local MCP remains available.");
+      return;
+    }
+    const isOAuth = String(cfg.authMode || "").trim().toLowerCase() === "oauth2";
+    const ngArgs = ["http", String(port)];
+    if (cfg.ngrokDomain) ngArgs.push(`--domain=${cfg.ngrokDomain}`);
+    console.log(`[hub-daemon] Starting ngrok tunnel -> 127.0.0.1:${port}${cfg.ngrokDomain ? ` (${cfg.ngrokDomain})` : ""}...`);
+    child = spawn(ngBin, ngArgs, { cwd: ROOT, stdio: "ignore", windowsHide: true, detached: !IS_WIN });
+    setTimeout(async () => {
+      try {
+        const res = await fetch("http://127.0.0.1:4040/api/tunnels", { signal: AbortSignal.timeout(1500) });
+        if (res.ok) {
+          const data = await res.json();
+          const pub = data?.tunnels?.find((t) => /^https:/i.test(t.public_url))?.public_url;
+          if (pub) {
+            const activeEndpoint = isOAuth ? `${pub}/mcp` : `${pub}${cfg.secretPath}`;
+            try { fs.writeFileSync(URL_FILE, activeEndpoint, "utf8"); } catch {}
+            console.log(`[READY] ngrok MCP Endpoint: ${isOAuth ? `${pub}/mcp` : `${pub}${maskSecretPath(cfg.secretPath)}`}`);
+          }
+        }
+      } catch {}
+    }, 3000).unref();
   } else if (TUNNEL_MODE === "cloudflare-named") {
     if (!fs.existsSync(TUNNEL_CFG)) {
       console.error(`[hub-daemon] Named tunnel configuration missing: ${TUNNEL_CFG}. Tunnel stopped; local MCP remains available.`);
