@@ -333,12 +333,19 @@ export function resolvePathWithSecurity(targetPath, {
 
   const normalizedRoots = [...new Set((allowedRoots || []).flatMap((p) => {
     const abs = normPathForCompare(p);
+    const out = [abs];
+    const resolvedRoot = path.resolve(p);
     try {
-      const real = normPathForCompare(fs.realpathSync(path.resolve(p)));
-      return real === abs ? [abs] : [abs, real];
-    } catch {
-      return [abs];
+      const real = normPathForCompare(fs.realpathSync(resolvedRoot));
+      if (!out.includes(real)) out.push(real);
+    } catch {}
+    if (IS_WIN && typeof fs.realpathSync?.native === "function") {
+      try {
+        const nativeReal = normPathForCompare(fs.realpathSync.native(resolvedRoot));
+        if (!out.includes(nativeReal)) out.push(nativeReal);
+      } catch {}
     }
+    return out;
   }))];
 
   const isAllowedRoot = (candidate) => {
