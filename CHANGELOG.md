@@ -4,6 +4,15 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.1] - 2026-12-10
+
+### Documentation, Packaging & Community Sync
+- **Plain-Language Gemini-First Docs & Full CN/EN Alignment**: Refreshed `README.md`, `README_EN.md`, `llms.txt`, `SECURITY.md`, and `skills/setup-gemini-hub/SKILL.md` so Gemini Web/Desktop/Mobile stays front and center while highlighting out-of-the-box multi-cloud compatibility (Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI).
+- **Updated `v2.0.0` Architecture Diagrams**: Upgraded `assets/architecture.svg` and `assets/architecture_en.svg` to reflect all 53 tools across 9 groups, OpenAPI 3.1, declarative pipelines, persistent UTF-8 terminals, P95 Studio Console, and hardened Windows path guards.
+- **Official QQ Community Group & npm README Sync**: Added QQ community group `1103202551` across Chinese & English docs, and synced the updated README onto npm (`2.0.1`).
+
+---
+
 ## [2.0.0] - 2026-12-10
 
 ### Highlights — Universal Multi-Cloud-AI Local Master Hub (53 Tools / 9 Tool Groups)
