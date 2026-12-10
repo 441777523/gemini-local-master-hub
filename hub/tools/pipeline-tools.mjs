@@ -72,6 +72,53 @@ export function registerPipelineTools(server, ctx) {
     async ({ steps, stopOnError, returnAllSteps, maxOutputChars }, extra) => {
       audit("run_pipeline", { stepCount: steps.length, tools: steps.map((s) => s.tool).slice(0, 10) });
       const started = Date.now();
+
+      // Validate optional step aliases up front: disallow pure-numeric, duplicate, or invalid path-breaking ids
+      const seenStepIds = new Set();
+      for (let i = 0; i < steps.length; i++) {
+        const rawId = steps[i].id;
+        if (rawId === undefined || rawId === "") continue;
+        if (typeof rawId !== "string" || rawId !== rawId.trim() || /^\d+$/.test(rawId) || !/^[A-Za-z0-9_-]{1,64}$/.test(rawId) || FORBIDDEN_PATH_KEYS.has(rawId)) {
+          return {
+            content: [{
+              type: "text",
+              text: JSON.stringify({
+                ok: false,
+                error: `Invalid step id "${rawId}" at index ${i}: step aliases cannot be purely numeric (reserved for 0-based indices) and must match /^[A-Za-z0-9_-]{1,64}$/.`,
+                completedSteps: 0,
+                executedSteps: 0,
+                failedSteps: 0,
+                totalSteps: steps.length,
+                elapsedMs: Date.now() - started,
+                steps: [],
+                finalOutput: ""
+              }, null, 2)
+            }],
+            isError: true
+          };
+        }
+        if (seenStepIds.has(rawId)) {
+          return {
+            content: [{
+              type: "text",
+              text: JSON.stringify({
+                ok: false,
+                error: `Duplicate step id "${rawId}" at index ${i}: every step alias must be unique.`,
+                completedSteps: 0,
+                executedSteps: 0,
+                failedSteps: 0,
+                totalSteps: steps.length,
+                elapsedMs: Date.now() - started,
+                steps: [],
+                finalOutput: ""
+              }, null, 2)
+            }],
+            isError: true
+          };
+        }
+        seenStepIds.add(rawId);
+      }
+
       const stepMap = new Map();
       const stepSummaries = [];
       const stepFullOutputs = [];
@@ -115,11 +162,20 @@ export function registerPipelineTools(server, ctx) {
             try { parsedJson = JSON.parse(text); } catch {}
           }
         }
-        const semanticFail = Boolean(
+        const allBatchResultsFailed = Boolean(
           parsedJson &&
           typeof parsedJson === "object" &&
           !Array.isArray(parsedJson) &&
-          (parsedJson.ok === false || parsedJson.allPassed === false)
+          Array.isArray(parsedJson.results) &&
+          parsedJson.results.length > 0 &&
+          parsedJson.results.every((r) => r && typeof r === "object" && r.ok === false)
+        );
+        const semanticFail = Boolean(
+          (parsedJson &&
+            typeof parsedJson === "object" &&
+            !Array.isArray(parsedJson) &&
+            (parsedJson.ok === false || parsedJson.allPassed === false)) ||
+          allBatchResultsFailed
         );
         const ok = !res?.isError && !semanticFail;
         const rec = {
@@ -209,34 +265,45 @@ export function registerPipelineTools(server, ctx) {
         const totalDesired = totalDesiredSteps + rawFinalOutput.length;
 
         let finalBudget;
-        let stepBudgetPool;
+        const perStepAllocations = new Map();
         if (totalDesired <= remaining) {
           finalBudget = rawFinalOutput.length;
-          stepBudgetPool = totalDesiredSteps;
+          for (const idx of stepIndicesWithOutput) {
+            perStepAllocations.set(idx, stepFullOutputs[idx].length);
+          }
         } else {
           outputTruncated = true;
           if (stepIndicesWithOutput.length === 0) {
             finalBudget = remaining;
-            stepBudgetPool = 0;
           } else {
             finalBudget = Math.min(rawFinalOutput.length, Math.floor(remaining * (returnAllSteps ? 0.45 : 0.7)));
-            stepBudgetPool = Math.max(0, remaining - finalBudget);
+            let stepPool = Math.max(0, remaining - finalBudget);
+            // Max-min fair water-filling so short steps donate unused quota to longer steps
+            const sortedIdx = [...stepIndicesWithOutput].sort((a, b) => stepFullOutputs[a].length - stepFullOutputs[b].length);
+            for (let sIdx = 0; sIdx < sortedIdx.length; sIdx++) {
+              const idx = sortedIdx[sIdx];
+              const desired = stepFullOutputs[idx].length;
+              const share = Math.max(0, Math.floor(stepPool / (sortedIdx.length - sIdx)));
+              const alloc = Math.min(desired, share);
+              perStepAllocations.set(idx, alloc);
+              stepPool -= alloc;
+            }
+            if (stepPool > 0 && finalBudget < rawFinalOutput.length) {
+              finalBudget = Math.min(rawFinalOutput.length, finalBudget + stepPool);
+            }
           }
         }
-
-        const perStepCap = stepIndicesWithOutput.length > 0
-          ? Math.min(3000, Math.floor(stepBudgetPool / stepIndicesWithOutput.length))
-          : 0;
 
         const builtSteps = baseSteps.map((s, idx) => {
           const full = stepFullOutputs[idx];
           if (full === null) return s;
-          if (perStepCap <= 0) {
+          const cap = perStepAllocations.get(idx) ?? 0;
+          if (cap <= 0) {
             if (full.length > 0) outputTruncated = true;
             return s;
           }
-          if (full.length > perStepCap) outputTruncated = true;
-          return { ...s, output: clipText(full, perStepCap) };
+          if (full.length > cap) outputTruncated = true;
+          return { ...s, output: clipText(full, cap) };
         });
 
         let finalStr = clipText(rawFinalOutput, finalBudget);

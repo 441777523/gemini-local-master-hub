@@ -386,16 +386,34 @@ export async function systemInspectSafe({
         if (typeof p === "string" && p.trim()) rawList.push(p.trim());
       }
     }
-    const unique = [...new Set(rawList)].slice(0, 30);
-    if (unique.length === 0) throw new Error("filePath or filePaths[] is required for action='file_stat'");
+    if (rawList.length === 0) throw new Error("filePath or filePaths[] is required for action='file_stat'");
 
-    const items = unique.map((raw) => {
+    // Normalize & deduplicate paths before enforcing the 30-file cap (case-insensitive on Windows)
+    const isWin = process.platform === "win32";
+    const seenKeys = new Set();
+    const dedupEntries = [];
+    for (const raw of rawList) {
       let resolved;
       try {
         resolved = resolvePathSafe(raw);
       } catch (err) {
-        return { path: raw, ok: false, error: err?.message || String(err) };
+        const errKey = `err:${raw}`;
+        if (!seenKeys.has(errKey)) {
+          seenKeys.add(errKey);
+          dedupEntries.push({ ok: false, raw, error: err?.message || String(err) });
+        }
+        continue;
       }
+      const normKey = isWin ? resolved.toLowerCase() : resolved;
+      if (seenKeys.has(normKey)) continue;
+      seenKeys.add(normKey);
+      dedupEntries.push({ ok: true, resolved });
+      if (dedupEntries.length >= 30) break;
+    }
+
+    const items = dedupEntries.map((entry) => {
+      if (!entry.ok) return { path: entry.raw, ok: false, error: entry.error };
+      const resolved = entry.resolved;
       if (!fs.existsSync(resolved)) {
         return { path: resolved, ok: true, exists: false };
       }
@@ -544,11 +562,16 @@ export async function systemInspectSafe({
 
     const installed = probed.filter((t) => t.installed);
     const missing = probed.filter((t) => !t.installed).map((t) => t.name);
+    const browsersInstalledCount = extras.browsers
+      ? Object.values(extras.browsers).filter(Boolean).length
+      : undefined;
     return {
       ok: true,
       action: "toolchains",
       platform: process.platform,
       installedCount: installed.length,
+      cliInstalledCount: installed.length,
+      ...(browsersInstalledCount !== undefined ? { browsersInstalledCount } : {}),
       installed,
       missing,
       ...(Object.keys(extras).length > 0 ? { extras } : {})
@@ -602,6 +625,93 @@ export async function systemInspectSafe({
         ...p,
         commandLine: String(p.commandLine || "").slice(0, 240)
       }))
+    };
+  }
+
+  if (act === "listening_ports") {
+    if (process.platform === "win32") {
+      const ps = `
+        $procMap = @{}
+        Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $procMap[$_.Id] = $_.ProcessName }
+        $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Sort-Object LocalPort | ForEach-Object {
+          [ordered]@{
+            localAddress = [string]$_.LocalAddress
+            port = [int]$_.LocalPort
+            pid = [int]$_.OwningProcess
+            processName = [string]($procMap[[int]$_.OwningProcess])
+          }
+        })
+        ConvertTo-Json -InputObject $ports -Depth 3 -Compress
+      `;
+      const { stdout } = await runPsEncoded(ps, 10000);
+      const parsed = JSON.parse(stdout.trim() || "[]");
+      const rawPorts = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      const seenPort = new Set();
+      const ports = rawPorts.filter((p) => {
+        const k = `${p.port}:${p.pid}:${p.localAddress}`;
+        if (seenPort.has(k)) return false;
+        seenPort.add(k);
+        return matchesOrQuery(`${p.port} ${p.processName} ${p.pid} ${p.localAddress}`, query);
+      });
+      return {
+        ok: true,
+        action: "listening_ports",
+        listeningPortsTotal: ports.length,
+        listeningPorts: ports.slice(0, limit)
+      };
+    }
+    let portLines = [];
+    try {
+      let stdout = "";
+      if (process.platform === "darwin") {
+        ({ stdout } = await execFileAsync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], { timeout: 8000 }));
+      } else {
+        try {
+          ({ stdout } = await execFileAsync("ss", ["-tulpn"], { timeout: 8000 }));
+        } catch {
+          ({ stdout } = await execFileAsync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], { timeout: 8000 }));
+        }
+      }
+      portLines = stdout.split(/\r?\n/).slice(0, 60).filter((l) => l.trim() && matchesOrQuery(l, query)).slice(0, limit);
+    } catch {}
+    return { ok: true, action: "listening_ports", platform: process.platform, listeningPortsRaw: portLines };
+  }
+
+  if (act === "scheduled_tasks") {
+    if (process.platform === "win32") {
+      const ps = `
+        $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' } | ForEach-Object {
+          $a = $_.Actions | Select-Object -First 1
+          [ordered]@{
+            taskName = [string]$_.TaskName
+            taskPath = [string]$_.TaskPath
+            state = [string]$_.State
+            execute = if ($a -and $a.Execute) { [string]$a.Execute } else { '' }
+            arguments = if ($a -and $a.Arguments) { [string]$a.Arguments } else { '' }
+          }
+        })
+        ConvertTo-Json -InputObject $tasks -Depth 3 -Compress
+      `;
+      const { stdout } = await runPsEncoded(ps, 12000);
+      const parsed = JSON.parse(stdout.trim() || "[]");
+      const rawTasks = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      const tasks = rawTasks
+        .filter((t) => matchesOrQuery(`${t.taskName} ${t.taskPath} ${t.execute} ${t.arguments}`, query))
+        .map((t) => ({ ...t, arguments: String(t.arguments || "").slice(0, 180) }));
+      return {
+        ok: true,
+        action: "scheduled_tasks",
+        scheduledTasksTotal: tasks.length,
+        scheduledTasks: tasks.slice(0, limit)
+      };
+    }
+    return {
+      ok: true,
+      action: "scheduled_tasks",
+      platform: process.platform,
+      scheduledTasksTotal: 0,
+      scheduledTasks: [],
+      note: "Scheduled Tasks enumeration is supported on Windows; use cron/launchd inspection on POSIX."
     };
   }
 
@@ -745,7 +855,7 @@ export async function systemInspectSafe({
     };
   }
 
-  throw new Error(`Unsupported system_inspect action '${action}'. Supported: disk_space, dir_size, file_stat, toolchains, processes, services_and_tasks, machine_overview.`);
+  throw new Error(`Unsupported system_inspect action '${action}'. Supported: disk_space, dir_size, file_stat, toolchains, processes, listening_ports, scheduled_tasks, services_and_tasks, machine_overview.`);
 }
 
 

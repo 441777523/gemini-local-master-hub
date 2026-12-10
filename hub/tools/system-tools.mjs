@@ -303,7 +303,7 @@ export function registerSystemTools(server, ctx) {
   // 47. Read-only system, disk, file stat, toolchain, process & hardware inspector (zero shell required)
   server.tool(
     "system_inspect",
-    "Read-only system & environment inspector (zero shell required, readOnlyHint=true): check disk_space (all drives), dir_size (folder bytes + top files), file_stat (exact bytes/mtime/encoding/lines/sha256 for 1-30 files), toolchains (node/pnpm/git/python/rust/flutter/dotnet/WebView2/MSVC/browsers), processes, services_and_tasks (listening ports & scheduled tasks), or machine_overview (OS/CPU/RAM/GPU/proxy/disks).",
+    "Read-only system & environment inspector (zero shell required, readOnlyHint=true): check disk_space (all drives), dir_size (folder bytes + top files), file_stat (exact bytes/mtime/encoding/lines/sha256 for 1-30 deduplicated files), toolchains (CLI tools + WebView2/MSVC/browsers with separate cliInstalledCount & browsersInstalledCount), processes, listening_ports (fast ports-only query), scheduled_tasks (Windows tasks-only query), services_and_tasks (combined), or machine_overview (OS/CPU/RAM/GPU/proxy/disks).",
     {
       action: z.enum([
         "disk_space",
@@ -311,14 +311,16 @@ export function registerSystemTools(server, ctx) {
         "file_stat",
         "toolchains",
         "processes",
+        "listening_ports",
+        "scheduled_tasks",
         "services_and_tasks",
         "machine_overview"
       ]).describe("Read-only inspection action"),
       dirPath: z.string().optional().describe("Target directory absolute path (required for action='dir_size')"),
       filePath: z.string().optional().describe("Single file absolute path (for action='file_stat')"),
       filePaths: z.array(z.string()).max(30).optional().describe("Up to 30 file absolute paths (for action='file_stat')"),
-      query: z.string().optional().describe("Optional case-insensitive substring/OR filter ('a|b') for toolchains, processes, or services_and_tasks"),
-      maxResults: z.number().int().min(1).max(150).optional().default(50).describe("Max entries returned for processes / services_and_tasks"),
+      query: z.string().optional().describe("Optional case-insensitive substring/OR filter ('a|b') for toolchains, processes, listening_ports, scheduled_tasks, or services_and_tasks"),
+      maxResults: z.number().int().min(1).max(150).optional().default(50).describe("Max entries returned for processes / listening_ports / scheduled_tasks / services_and_tasks"),
       includeSha256: z.boolean().optional().default(false).describe("Include SHA-256 hash for files <=20MB (for action='file_stat')")
     },
     async ({ action, dirPath, filePath, filePaths, query, maxResults, includeSha256 }) => {

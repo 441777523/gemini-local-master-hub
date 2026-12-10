@@ -44,6 +44,7 @@ import {
 } from "../hub/lib/openapi-bridge.mjs";
 import { createTerminalSessionManager } from "../hub/lib/terminal-sessions.mjs";
 import { registerPipelineTools } from "../hub/tools/pipeline-tools.mjs";
+import { systemInspectSafe } from "../hub/lib/system-inspect.mjs";
 
 test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profiles", () => {
   const paused = evaluateToolPolicy("edit_file", {}, { pauseWrites: true });
@@ -1307,6 +1308,127 @@ test("v2.0.4 regressions: 0444 read-only edit+restore_backup, strict run_pipelin
     assert.equal(srvJson.version, pkgVer, "server.json version must match hub/package.json");
     assert.equal(srvJson.packages?.[0]?.version, pkgVer, "server.json packages[0].version must match hub/package.json");
     assert.equal(plugVer, pkgVer, "plugin.json version must match hub/package.json");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("v2.0.5 regressions: pipeline alias validation, batch all-failed stop, fair water-filling budget, file_stat dedup, split ports/tasks & toolchain counts", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-v205-"));
+  try {
+    let pipelineHandler = null;
+    const fakeServer = {
+      tool: (name, _desc, _schema, handler) => {
+        if (name === "run_pipeline") pipelineHandler = handler;
+      }
+    };
+    let ranStep2 = false;
+    registerPipelineTools(fakeServer, {
+      audit: () => {},
+      invokeInternalTool: async (toolName, args) => {
+        if (toolName === "batch_read") {
+          const br = batchReadSafe(args.items, (p) => p);
+          return { content: [{ type: "text", text: JSON.stringify(br) }] };
+        }
+        if (toolName === "mark_step2") {
+          ranStep2 = true;
+          return { content: [{ type: "text", text: '{"ok":true}' }] };
+        }
+        if (toolName === "emit_len") {
+          return { content: [{ type: "text", text: "X".repeat(args.len) }] };
+        }
+        return { content: [{ type: "text", text: '{"ok":true}' }] };
+      }
+    });
+
+    // 1. Numeric step alias ("0") and duplicate aliases rejected up front before executing any step
+    const numAlias = await pipelineHandler({
+      steps: [
+        { tool: "emit_len", arguments: { len: 10 } },
+        { id: "0", tool: "emit_len", arguments: { len: 10 } }
+      ],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    }, {});
+    assert.equal(Boolean(numAlias.isError), true);
+    assert.match(numAlias.content[0].text, /purely numeric/i);
+
+    const dupAlias = await pipelineHandler({
+      steps: [
+        { id: "dup", tool: "emit_len", arguments: { len: 10 } },
+        { id: "dup", tool: "emit_len", arguments: { len: 10 } }
+      ],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    }, {});
+    assert.equal(Boolean(dupAlias.isError), true);
+    assert.match(dupAlias.content[0].text, /Duplicate step id/i);
+
+    // 2. batch_read where every item fails halts pipeline when stopOnError=true
+    ranStep2 = false;
+    const batchFail = await pipelineHandler({
+      steps: [
+        { id: "br", tool: "batch_read", arguments: { items: [{ filePath: path.join(dir, "does-not-exist.txt") }] } },
+        { id: "after", tool: "mark_step2", arguments: {} }
+      ],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    }, {});
+    assert.equal(Boolean(batchFail.isError), true, "All-failed batch_read must fail pipeline");
+    assert.equal(ranStep2, false, "Step after all-failed batch_read must not execute");
+    const batchFailJson = JSON.parse(batchFail.content[0].text);
+    assert.equal(batchFailJson.ok, false);
+    assert.equal(batchFailJson.completedSteps, 0);
+    assert.equal(batchFailJson.executedSteps, 1);
+
+    // 3. Plenty of budget (24000): 720-char step + 104-char step MUST NOT truncate step 0 to 412
+    const fairRes = await pipelineHandler({
+      steps: [
+        { id: "long_step", tool: "emit_len", arguments: { len: 720 } },
+        { id: "short_step", tool: "emit_len", arguments: { len: 104 } }
+      ],
+      stopOnError: true,
+      returnAllSteps: true,
+      maxOutputChars: 24000
+    }, {});
+    assert.equal(Boolean(fairRes.isError), false);
+    const fairJson = JSON.parse(fairRes.content[0].text);
+    assert.equal(fairJson.steps[0].output.length, 720, "Long step must keep full 720 chars when budget is ample");
+    assert.equal(fairJson.steps[1].output.length, 104);
+    assert.equal(Boolean(fairJson.outputTruncated), false);
+
+    // 4. system_inspect file_stat deduplicates normalized paths (and case-folded paths on Windows)
+    const sampleFile = path.join(dir, "package.json");
+    fs.writeFileSync(sampleFile, '{"name":"demo"}\n', "utf8");
+    const dupPaths = process.platform === "win32"
+      ? [sampleFile, path.join(dir, "PACKAGE.JSON"), path.join(dir, ".", "package.json")]
+      : [sampleFile, path.join(dir, ".", "package.json")];
+    const statRes = await systemInspectSafe({
+      action: "file_stat",
+      filePaths: dupPaths,
+      resolvePathSafe: (p) => path.resolve(p)
+    });
+    assert.equal(statRes.ok, true);
+    assert.equal(statRes.items.length, 1, "Duplicate/case-variant paths to the same file must collapse to 1 item");
+
+    // 5. Split listening_ports & scheduled_tasks actions work independently
+    const lp = await systemInspectSafe({ action: "listening_ports", maxResults: 3, resolvePathSafe: (p) => path.resolve(p) });
+    assert.equal(lp.ok, true);
+    assert.equal(lp.action, "listening_ports");
+    const st = await systemInspectSafe({ action: "scheduled_tasks", maxResults: 3, resolvePathSafe: (p) => path.resolve(p) });
+    assert.equal(st.ok, true);
+    assert.equal(st.action, "scheduled_tasks");
+
+    // 6. toolchains exposes cliInstalledCount (and browsersInstalledCount on Windows when browsers queried)
+    const tc = await systemInspectSafe({ action: "toolchains", query: "edge", resolvePathSafe: (p) => path.resolve(p) });
+    assert.equal(tc.ok, true);
+    assert.equal(tc.cliInstalledCount, tc.installedCount);
+    if (process.platform === "win32") {
+      assert.equal(typeof tc.browsersInstalledCount, "number");
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

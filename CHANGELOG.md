@@ -4,6 +4,18 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.5] - 2026-12-10
+
+### Bug Fixes & Performance Improvements (Live Windows Dot Audit)
+- **Reject Numeric & Duplicate Step Aliases in `run_pipeline` (`hub/tools/pipeline-tools.mjs`)**: Up-front validation now rejects purely numeric `id`s (like `"0"`, which previously shadowed index `0` and caused subsequent `{{steps.0...}}` references to read the wrong file) as well as duplicate or invalid aliases.
+- **Stop `run_pipeline` When All `batch_*` Sub-Items Fail (`hub/tools/pipeline-tools.mjs`)**: Semantic failure detection now catches batch responses (`batch_read`, `batch_outline`, `batch_search`) whose non-empty `results` array has every item with `ok === false`, halting immediately under `stopOnError: true`.
+- **Fair Water-Filling Output Budget in `run_pipeline` (`hub/tools/pipeline-tools.mjs`)**: Eliminated premature average-dividing truncation when total output easily fits inside `maxOutputChars`, and switched over-budget trimming to max-min fair water-filling so short steps donate unused quota to longer steps.
+- **Normalized Path Deduplication in `system_inspect(file_stat)` (`hub/lib/system-inspect.mjs`)**: Normalizes and deduplicates resolved paths (case-insensitively on Windows) before applying the 30-file cap so `package.json` and `PACKAGE.JSON` are never hashed or counted twice.
+- **Dedicated Fast `listening_ports` & `scheduled_tasks` Actions (`hub/lib/system-inspect.mjs`, `hub/tools/system-tools.mjs`)**: Split ports and scheduled tasks into standalone read-only `system_inspect` actions (keeping `services_and_tasks` for compatibility) to avoid enumerating Windows Scheduled Tasks when only checking ports.
+- **Clear CLI vs Browser Counts in `system_inspect(toolchains)` (`hub/lib/system-inspect.mjs`)**: Added `cliInstalledCount` and `browsersInstalledCount` alongside backward-compatible `installedCount`. Expanded CI test suite to **27 test suites**.
+
+---
+
 ## [2.0.4] - 2026-12-10
 
 ### Bug Fixes & Release Hygiene (v2.0.3 Cloud Linux Audit)
