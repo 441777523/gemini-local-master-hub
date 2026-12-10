@@ -135,23 +135,67 @@ export function atomicWriteFilePreserveMode(targetPath, dataBuf, mode = null) {
 }
 
 export function saveEditBackup(filePath, origBuf) {
+  let p = null;
   try {
     fs.mkdirSync(EDIT_BACKUP_DIR, { recursive: true });
     const safeBase = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 48);
-    const p = path.join(EDIT_BACKUP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.bak`);
+    p = path.join(EDIT_BACKUP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.bak`);
     let originalMode = null;
     try {
       originalMode = fs.statSync(filePath).mode & 0o777;
     } catch {}
+    const sha256 = crypto.createHash("sha256").update(origBuf).digest("hex");
     fs.writeFileSync(p, origBuf);
     fs.writeFileSync(`${p}.json`, JSON.stringify({
       originalPath: filePath,
       ...(originalMode !== null ? { originalMode } : {}),
       savedAt: new Date().toISOString(),
-      bytes: origBuf.length
+      bytes: origBuf.length,
+      sha256
     }));
     return p;
-  } catch {
-    return null;
+  } catch (err) {
+    if (p) {
+      try { fs.rmSync(p, { force: true }); } catch {}
+      try { fs.rmSync(`${p}.json`, { force: true }); } catch {}
+    }
+    throw new Error(`Failed to create edit backup for ${filePath}: ${err?.message || err}`);
   }
+}
+
+export function readAndVerifyEditBackup(backupPath, { expectedSha256 = null, requireHash = true } = {}) {
+  if (!backupPath || !fs.existsSync(backupPath)) {
+    throw new Error(`Backup not found: ${backupPath}`);
+  }
+  const buf = fs.readFileSync(backupPath);
+  const actualSha256 = crypto.createHash("sha256").update(buf).digest("hex");
+  let meta = null;
+  const metaPath = `${backupPath}.json`;
+  if (fs.existsSync(metaPath)) {
+    try {
+      meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    } catch (err) {
+      throw new Error(`Corrupted backup metadata (${metaPath}): ${err?.message || err}`);
+    }
+  }
+  const hasMetaSha = Boolean(meta && typeof meta.sha256 === "string" && meta.sha256);
+  if (requireHash && !expectedSha256 && !hasMetaSha) {
+    throw new Error(`Backup integrity check failed for ${backupPath}: missing sha256 metadata (cannot verify backup integrity)`);
+  }
+  if (meta && typeof meta.bytes === "number" && buf.length !== meta.bytes) {
+    throw new Error(`Backup integrity check failed for ${backupPath}: byte length mismatch (expected ${meta.bytes}, got ${buf.length})`);
+  }
+  if (hasMetaSha && actualSha256 !== meta.sha256) {
+    throw new Error(`Backup integrity check failed for ${backupPath}: sha256 mismatch (expected ${meta.sha256.slice(0, 12)}, got ${actualSha256.slice(0, 12)})`);
+  }
+  if (expectedSha256 && actualSha256 !== expectedSha256) {
+    throw new Error(`Backup integrity check failed for ${backupPath}: sha256 does not match pre-edit hash (expected ${expectedSha256.slice(0, 12)}, got ${actualSha256.slice(0, 12)})`);
+  }
+  return {
+    buf,
+    sha256: actualSha256,
+    meta,
+    originalPath: meta?.originalPath || "",
+    originalMode: typeof meta?.originalMode === "number" ? meta.originalMode : null
+  };
 }

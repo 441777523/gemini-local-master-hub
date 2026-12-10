@@ -4,6 +4,16 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.6] - 2026-12-11
+
+### Data Integrity, Rollback Safety & Pipeline Hardening
+- **Fail-Closed Edit Backups & SHA-256 Integrity Verification (`hub/lib/exec-utils.mjs`, `hub/local-tools.mjs`, `hub/lib/storage-memory.mjs`)**: `saveEditBackup` now embeds `sha256` in `.bak.json` and throws on backup write failure (cleaning partial artifacts so edits abort safely without modifying target files); `batchEditSafe` creates all backups up front before writing any file; `readAndVerifyEditBackup` strictly validates byte length and SHA-256 integrity across `restore_backup`, `restore_checkpoint`, and `batch_edit(rollbackOnFail)` (rejecting tampered or hash-less backups).
+- **Atomic Pre-Validated `batch_edit` Rollback (`hub/server.mjs`)**: Two-phase rollback verifies every target file still exists on disk, matches `sha256After` (preventing silent clobbering of concurrent edits or recreating files deleted during `verify`), and has valid backups before restoring any file.
+- **`run_pipeline` Unresolved Reference Guard & Scoped Batch Detection (`hub/tools/pipeline-tools.mjs`)**: Fails fast with clear error messages on unresolved `{{steps.*}}` references before invoking downstream tools (preserving non-`steps` literals like `{{userName}}`), tracks `invokedSteps` separately from `executedSteps`, scopes `allBatchResultsFailed` strictly to Hub batch tools (`batch_read`/`batch_search`/`batch_outline`), and guarantees validation error payloads stay valid JSON within `maxOutputChars`.
+- **Accurate `grep_search`, `code_outline` & `toolchains` Reporting (`hub/local-tools.mjs`, `hub/lib/system-inspect.mjs`)**: `grepSearchSafe` enforces `maxResults` even inside `contextLines` windows; `codeOutlineSafe` sets `truncated: true` accurately when hitting `maxItems`; `system_inspect(toolchains)` supports single & multi-word browser queries (`chrome firefox`) without short-token false positives and reports both `browsersInstalledCount` (matched) and `browsersTotalInstalledCount`. Expanded CI suite to **28 test suites**.
+
+---
+
 ## [2.0.5] - 2026-12-10
 
 ### Bug Fixes & Performance Improvements (Live Windows Dot Audit)

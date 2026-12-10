@@ -12,6 +12,7 @@ import {
   configureEditBackupDir,
   getEditBackupDir,
   saveEditBackup,
+  readAndVerifyEditBackup,
   preserveFileMode,
   atomicWriteFilePreserveMode
 } from "./lib/exec-utils.mjs";
@@ -533,8 +534,12 @@ export function grepSearchSafe({
           const hi = Math.min(lines.length - 1, i + ctx);
           for (let j = lo; j <= hi; j++) {
             if (emittedLines.has(j)) continue;
-            emittedLines.add(j);
             const isHit = hitSet.has(j);
+            if (isHit && realMatchCount >= maxResults) {
+              truncated = true;
+              return;
+            }
+            emittedLines.add(j);
             const mark = isHit ? ":" : "-";
             matches.push(`${rel}${mark}${j + 1}${mark} ${lines[j].trim().slice(0, 220)}`);
             if (isHit) realMatchCount++;
@@ -579,12 +584,15 @@ export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } =
   if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
   const ext = path.extname(filePath).toLowerCase();
   const items = [];
+  let hitMaxItems = false;
 
   if (ext === ".json") {
     try {
       const obj = JSON.parse(raw);
       if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-        for (const key of Object.keys(obj).slice(0, maxItems)) {
+        const keys = Object.keys(obj);
+        if (keys.length > maxItems) hitMaxItems = true;
+        for (const key of keys.slice(0, maxItems)) {
           const val = obj[key];
           const kind = Array.isArray(val) ? `array(${val.length})` : (val === null ? "null" : typeof val);
           const idx = lines.findIndex((l) => l.includes(`"${key}"`));
@@ -593,9 +601,15 @@ export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } =
       }
     } catch {}
   } else if (ext === ".md" || ext === ".markdown") {
-    for (let i = 0; i < lines.length && items.length < maxItems; i++) {
+    for (let i = 0; i < lines.length; i++) {
       const m = lines[i].match(/^(#{1,4})\s+(.+?)\s*$/);
-      if (m) items.push({ line: i + 1, kind: `h${m[1].length}`, text: m[0].slice(0, 120) });
+      if (m) {
+        if (items.length >= maxItems) {
+          hitMaxItems = true;
+          break;
+        }
+        items.push({ line: i + 1, kind: `h${m[1].length}`, text: m[0].slice(0, 120) });
+      }
     }
   } else {
     const patterns = [
@@ -610,23 +624,28 @@ export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } =
       { kind: "mcp_tool", re: /^\s*server\.tool\(\s*["']([^"']+)["']/ }
     ];
     const skipNames = new Set(["if", "for", "while", "switch", "catch", "constructor", "return", "else", "try"]);
-    for (let i = 0; i < lines.length && items.length < maxItems; i++) {
+    for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (!line.trim() || line.trim().startsWith("//") || line.trim().startsWith("*")) continue;
       for (const p of patterns) {
         const m = line.match(p.re);
         if (m) {
           if (p.kind === "method" && skipNames.has(m[1])) break;
+          if (items.length >= maxItems) {
+            hitMaxItems = true;
+            break;
+          }
           items.push({ line: i + 1, kind: p.kind, text: line.trim().slice(0, 120) });
           break;
         }
       }
+      if (hitMaxItems) break;
     }
   }
 
   const outLines = items.map((it) => `L${it.line} [${it.kind}] ${it.text}`);
   let outline = outLines.join("\n");
-  let truncated = false;
+  let truncated = hitMaxItems;
   if (outline.length > maxChars) {
     outline = outline.slice(0, maxChars) + "\n... [outline truncated]";
     truncated = true;
@@ -826,19 +845,29 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
     plan.push({ index: i + 1, filePath: st.filePath, matchMode, replacedCount: e.replaceAll ? matchCount : 1 });
   }
 
-  // Stage 2: commit all validated files with rollback if any write fails
+  // Stage 2: prepare all outputs and create all backups BEFORE modifying any target file
+  const preparedCommits = [];
+  for (const st of fileStates.values()) {
+    const outText = st.usesCrlf ? st.norm.replace(/\n/g, "\r\n") : st.norm;
+    const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
+    const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
+    preparedCommits.push({ st, outBuf, sha256After, backupPath: null });
+  }
+  if (!dryRun) {
+    for (const item of preparedCommits) {
+      item.backupPath = saveEditBackup(item.st.filePath, item.st.origBuf);
+    }
+  }
+
   const filesSummary = [];
   const writtenBackups = [];
   try {
-    for (const st of fileStates.values()) {
-      const outText = st.usesCrlf ? st.norm.replace(/\n/g, "\r\n") : st.norm;
-      const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
+    for (const item of preparedCommits) {
+      const { st, outBuf, sha256After, backupPath } = item;
       if (!dryRun) {
-        const bk = saveEditBackup(st.filePath, st.origBuf);
-        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, origMode: st.origMode, backupPath: bk });
         atomicWriteFilePreserveMode(st.filePath, outBuf, st.origMode);
+        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, origMode: st.origMode, backupPath });
       }
-      const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
       filesSummary.push({
         filePath: st.filePath,
         editsApplied: st.editCount,
@@ -848,7 +877,7 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
         bytesAfter: outBuf.length,
         sha256Before: st.sha256Before,
         sha256After,
-        ...(!dryRun && writtenBackups.length ? { backupPath: writtenBackups[writtenBackups.length - 1].backupPath } : {})
+        ...(!dryRun && backupPath ? { backupPath } : {})
       });
     }
   } catch (writeErr) {
@@ -1012,20 +1041,16 @@ export function fsManageSafe({
       throw new Error(`restore_backup only accepts .bak files inside the hub edit backup directory (${backupDir}).`);
     }
     if (!fs.existsSync(bk)) throw new Error(`Backup not found: ${bk}`);
-    let originalPath = "";
-    let originalMode = null;
-    try {
-      const meta = JSON.parse(fs.readFileSync(`${bk}.json`, "utf8"));
-      originalPath = meta.originalPath || "";
-      if (typeof meta.originalMode === "number") originalMode = meta.originalMode;
-    } catch {}
+    const verified = readAndVerifyEditBackup(bk);
+    const originalPath = verified.originalPath;
+    let originalMode = verified.originalMode;
     const target = resolvePathSafe(destPath || originalPath);
     if (!target) throw new Error("Unable to determine restore target; pass destPath.");
     if (originalMode === null && fs.existsSync(target)) {
       try { originalMode = fs.statSync(target).mode & 0o777; } catch {}
     }
     const preRestore = fs.existsSync(target) ? saveEditBackup(target, fs.readFileSync(target)) : null;
-    atomicWriteFilePreserveMode(target, fs.readFileSync(bk), originalMode);
+    atomicWriteFilePreserveMode(target, verified.buf, originalMode);
     return { ok: true, action, restoredFrom: bk, restoredTo: target, ...(preRestore ? { preRestoreBackup: preRestore } : {}) };
   }
 

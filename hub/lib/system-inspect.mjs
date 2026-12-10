@@ -498,6 +498,7 @@ export async function systemInspectSafe({
     );
 
     const extras = {};
+    let browsersTotalInstalledCount;
     if (process.platform === "win32") {
       if (!query || matchesOrQuery("webview2 edge", query)) {
         const regKeys = [
@@ -537,12 +538,17 @@ export async function systemInspectSafe({
         }
       }
 
-      if (!query || matchesOrQuery("browser chrome edge firefox", query)) {
+      const browserQueryTokens = String(query || "").toLowerCase().split(/[\s,|]+/).filter(Boolean);
+      const browserKeywords = ["browser", "browsers", "chrome", "edge", "firefox"];
+      const matchesBrowserToken = (token, keyword) => token === keyword || (token.length >= 3 && (keyword.includes(token) || token.includes(keyword)));
+      const wantsBrowserProbe = !query ||
+        browserQueryTokens.some((t) => browserKeywords.some((k) => matchesBrowserToken(t, k)));
+      if (wantsBrowserProbe) {
         const localApp = process.env.LOCALAPPDATA || "";
         const prog = process.env.ProgramFiles || "C:\\Program Files";
         const prog86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
         const findFirst = (paths) => paths.find((p) => p && fs.existsSync(p)) || null;
-        extras.browsers = {
+        const allBrowsers = {
           chrome: findFirst([
             path.join(prog, "Google", "Chrome", "Application", "chrome.exe"),
             path.join(prog86, "Google", "Chrome", "Application", "chrome.exe"),
@@ -557,6 +563,18 @@ export async function systemInspectSafe({
             path.join(prog86, "Mozilla Firefox", "firefox.exe")
           ])
         };
+        browsersTotalInstalledCount = Object.values(allBrowsers).filter(Boolean).length;
+        if (!query || browserQueryTokens.some((t) => t === "browser" || t === "browsers")) {
+          extras.browsers = allBrowsers;
+        } else {
+          const matchedBrowsers = {};
+          for (const [bName, bPath] of Object.entries(allBrowsers)) {
+            if (browserQueryTokens.some((t) => matchesBrowserToken(t, bName))) {
+              matchedBrowsers[bName] = bPath;
+            }
+          }
+          extras.browsers = matchedBrowsers;
+        }
       }
     }
 
@@ -572,6 +590,7 @@ export async function systemInspectSafe({
       installedCount: installed.length,
       cliInstalledCount: installed.length,
       ...(browsersInstalledCount !== undefined ? { browsersInstalledCount } : {}),
+      ...(browsersTotalInstalledCount !== undefined ? { browsersTotalInstalledCount } : {}),
       installed,
       missing,
       ...(Object.keys(extras).length > 0 ? { extras } : {})

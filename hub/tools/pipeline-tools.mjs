@@ -1,6 +1,11 @@
 import { z } from "zod";
 
 const FORBIDDEN_PATH_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const HUB_BATCH_TOOLS = new Set(["batch_read", "batch_search", "batch_outline"]);
+
+function isStepTemplateExpr(expr) {
+  return /^\s*steps(?:\.|$)/i.test(String(expr || ""));
+}
 
 function resolveDotPath(obj, dotPath) {
   if (!dotPath) return obj;
@@ -26,25 +31,30 @@ function lookupTemplateExpr(expr, stepMap) {
   return undefined;
 }
 
-function interpolateValue(val, stepMap) {
+function interpolateValue(val, stepMap, unresolved = []) {
   if (typeof val === "string") {
     const exact = val.match(/^\{\{\s*([^}]+)\s*\}\}$/);
     if (exact) {
       const resolved = lookupTemplateExpr(exact[1], stepMap);
-      return resolved !== undefined ? resolved : val;
+      if (resolved !== undefined) return resolved;
+      if (isStepTemplateExpr(exact[1])) unresolved.push(exact[0]);
+      return val;
     }
     return val.replace(/\{\{\s*([^}]+)\s*\}\}/g, (full, expr) => {
       const resolved = lookupTemplateExpr(expr, stepMap);
-      if (resolved === undefined) return full;
-      return typeof resolved === "string" ? resolved : JSON.stringify(resolved);
+      if (resolved !== undefined) {
+        return typeof resolved === "string" ? resolved : JSON.stringify(resolved);
+      }
+      if (isStepTemplateExpr(expr)) unresolved.push(full);
+      return full;
     });
   }
-  if (Array.isArray(val)) return val.map((item) => interpolateValue(item, stepMap));
+  if (Array.isArray(val)) return val.map((item) => interpolateValue(item, stepMap, unresolved));
   if (val && typeof val === "object") {
     const out = {};
     for (const [k, v] of Object.entries(val)) {
       if (FORBIDDEN_PATH_KEYS.has(k)) continue;
-      out[k] = interpolateValue(v, stepMap);
+      out[k] = interpolateValue(v, stepMap, unresolved);
     }
     return out;
   }
@@ -73,48 +83,55 @@ export function registerPipelineTools(server, ctx) {
       audit("run_pipeline", { stepCount: steps.length, tools: steps.map((s) => s.tool).slice(0, 10) });
       const started = Date.now();
 
+      const formatIdPreview = (raw) => {
+        const s = String(raw);
+        return s.length > 64 ? `${s.slice(0, 64)}... (${s.length} chars)` : s;
+      };
+      const buildValidationError = (errorMsg) => {
+        const makeObj = (msg) => ({
+          ok: false,
+          error: msg,
+          completedSteps: 0,
+          executedSteps: 0,
+          failedSteps: 0,
+          totalSteps: steps.length,
+          elapsedMs: Date.now() - started,
+          steps: [],
+          finalOutput: ""
+        });
+        let text = JSON.stringify(makeObj(errorMsg), null, 2);
+        if (text.length > maxOutputChars) {
+          text = JSON.stringify(makeObj(errorMsg));
+          if (text.length > maxOutputChars) {
+            const skeletonLen = JSON.stringify(makeObj("")).length;
+            const cap = Math.max(0, maxOutputChars - skeletonLen - 16);
+            let clipped = errorMsg.length > cap ? `${errorMsg.slice(0, Math.max(0, cap - 3))}...` : errorMsg;
+            text = JSON.stringify(makeObj(clipped));
+            while (text.length > maxOutputChars && clipped.length > 0) {
+              const over = text.length - maxOutputChars;
+              const nextLen = Math.max(0, clipped.length - Math.max(over, Math.ceil(clipped.length * 0.25)));
+              clipped = nextLen > 3 ? `${clipped.slice(0, nextLen - 3)}...` : clipped.slice(0, nextLen);
+              text = JSON.stringify(makeObj(clipped));
+            }
+          }
+        }
+        return { content: [{ type: "text", text }], isError: true };
+      };
+
       // Validate optional step aliases up front: disallow pure-numeric, duplicate, or invalid path-breaking ids
       const seenStepIds = new Set();
       for (let i = 0; i < steps.length; i++) {
         const rawId = steps[i].id;
         if (rawId === undefined || rawId === "") continue;
         if (typeof rawId !== "string" || rawId !== rawId.trim() || /^\d+$/.test(rawId) || !/^[A-Za-z0-9_-]{1,64}$/.test(rawId) || FORBIDDEN_PATH_KEYS.has(rawId)) {
-          return {
-            content: [{
-              type: "text",
-              text: JSON.stringify({
-                ok: false,
-                error: `Invalid step id "${rawId}" at index ${i}: step aliases cannot be purely numeric (reserved for 0-based indices) and must match /^[A-Za-z0-9_-]{1,64}$/.`,
-                completedSteps: 0,
-                executedSteps: 0,
-                failedSteps: 0,
-                totalSteps: steps.length,
-                elapsedMs: Date.now() - started,
-                steps: [],
-                finalOutput: ""
-              }, null, 2)
-            }],
-            isError: true
-          };
+          return buildValidationError(
+            `Invalid step id "${formatIdPreview(rawId)}" at index ${i}: step aliases cannot be purely numeric (reserved for 0-based indices) and must match /^[A-Za-z0-9_-]{1,64}$/.`
+          );
         }
         if (seenStepIds.has(rawId)) {
-          return {
-            content: [{
-              type: "text",
-              text: JSON.stringify({
-                ok: false,
-                error: `Duplicate step id "${rawId}" at index ${i}: every step alias must be unique.`,
-                completedSteps: 0,
-                executedSteps: 0,
-                failedSteps: 0,
-                totalSteps: steps.length,
-                elapsedMs: Date.now() - started,
-                steps: [],
-                finalOutput: ""
-              }, null, 2)
-            }],
-            isError: true
-          };
+          return buildValidationError(
+            `Duplicate step id "${formatIdPreview(rawId)}" at index ${i}: every step alias must be unique.`
+          );
         }
         seenStepIds.add(rawId);
       }
@@ -122,6 +139,7 @@ export function registerPipelineTools(server, ctx) {
       const stepMap = new Map();
       const stepSummaries = [];
       const stepFullOutputs = [];
+      let invokedSteps = 0;
       let failed = false;
       let lastText = "";
       let lastMediaBlocks = [];
@@ -141,8 +159,20 @@ export function registerPipelineTools(server, ctx) {
           continue;
         }
 
-        const resolvedArgs = interpolateValue(st.arguments || {}, stepMap);
+        const unresolvedRefs = [];
+        const resolvedArgs = interpolateValue(st.arguments || {}, stepMap, unresolvedRefs);
+        if (unresolvedRefs.length > 0) {
+          const uniqueRefs = [...new Set(unresolvedRefs)].map((r) => (r.length > 80 ? `${r.slice(0, 80)}...` : r));
+          const errMsg = `Unresolved step reference(s) at step ${i} (id "${stepId}"): ${uniqueRefs.slice(0, 5).join(", ")}${uniqueRefs.length > 5 ? ` (+${uniqueRefs.length - 5} more)` : ""}`;
+          stepSummaries.push({ index: i, id: stepId, tool: st.tool, ok: false, error: errMsg });
+          stepFullOutputs.push(errMsg);
+          lastText = errMsg;
+          failed = true;
+          if (stopOnError && !st.continueOnError) break;
+          continue;
+        }
         const t0 = Date.now();
+        invokedSteps++;
         let res;
         try {
           res = await invokeInternalTool(st.tool, resolvedArgs, extra);
@@ -163,6 +193,7 @@ export function registerPipelineTools(server, ctx) {
           }
         }
         const allBatchResultsFailed = Boolean(
+          HUB_BATCH_TOOLS.has(st.tool) &&
           parsedJson &&
           typeof parsedJson === "object" &&
           !Array.isArray(parsedJson) &&
@@ -229,6 +260,7 @@ export function registerPipelineTools(server, ctx) {
         ok: !failed,
         completedSteps: succeededSteps,
         executedSteps: stepSummaries.length,
+        invokedSteps,
         failedSteps,
         totalSteps: steps.length,
         elapsedMs: Date.now() - started,

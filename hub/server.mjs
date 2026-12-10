@@ -67,7 +67,7 @@ import { registerSystemTools } from "./tools/system-tools.mjs";
 import { registerAgentTaskTools } from "./tools/agent-task-tools.mjs";
 import { registerPipelineTools } from "./tools/pipeline-tools.mjs";
 import { registerTerminalTools } from "./tools/terminal-tools.mjs";
-import { execPowershellAsync, atomicWriteFilePreserveMode } from "./lib/exec-utils.mjs";
+import { execPowershellAsync, atomicWriteFilePreserveMode, readAndVerifyEditBackup } from "./lib/exec-utils.mjs";
 import { createTerminalSessionManager } from "./lib/terminal-sessions.mjs";
 import {
   suggestClosestTools,
@@ -79,7 +79,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.5";
+let HUB_VERSION = "2.0.6";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -2622,25 +2622,48 @@ function createMcpServer(requestContext = {}) {
           if (rollbackOnFail && res.verify && !verifyPassed) {
             const restoredFiles = [];
             const rollbackErrors = [];
+            const rollbackPlan = [];
+            // Phase 1: pre-validate ALL files & backups before restoring any file (atomic all-or-nothing rollback)
             for (const f of res.files || []) {
               if (!f.backupPath || !fs.existsSync(f.backupPath)) {
                 rollbackErrors.push(`Backup missing for ${f.filePath}`);
                 continue;
               }
               try {
-                const origBuf = fs.readFileSync(f.backupPath);
-                let origMode = null;
-                try {
-                  const meta = JSON.parse(fs.readFileSync(`${f.backupPath}.json`, "utf8"));
-                  if (typeof meta?.originalMode === "number") origMode = meta.originalMode;
-                } catch {}
-                if (origMode === null && fs.existsSync(f.filePath)) {
+                if (!fs.existsSync(f.filePath)) {
+                  rollbackErrors.push(
+                    `Refused rollback for ${f.filePath}: file was deleted on disk after batch_edit. Backup kept at ${f.backupPath}.`
+                  );
+                  continue;
+                }
+                if (f.sha256After) {
+                  const currentSha = crypto.createHash("sha256").update(fs.readFileSync(f.filePath)).digest("hex");
+                  if (currentSha !== f.sha256After) {
+                    rollbackErrors.push(
+                      `Refused rollback for ${f.filePath}: file was modified on disk after batch_edit (expected sha256 ${f.sha256After.slice(0, 12)}, found ${currentSha.slice(0, 12)}). Backup kept at ${f.backupPath}.`
+                    );
+                    continue;
+                  }
+                }
+                const verified = readAndVerifyEditBackup(f.backupPath, { expectedSha256: f.sha256Before || null });
+                let origMode = verified.originalMode;
+                if (origMode === null) {
                   try { origMode = fs.statSync(f.filePath).mode & 0o777; } catch {}
                 }
-                atomicWriteFilePreserveMode(f.filePath, origBuf, origMode);
-                restoredFiles.push(f.filePath);
+                rollbackPlan.push({ f, verified, origMode });
               } catch (rbErr) {
                 rollbackErrors.push(`${f.filePath}: ${rbErr?.message || rbErr}`);
+              }
+            }
+            // Phase 2: restore all files only if every file passed pre-validation (no partial/mixed rollback state)
+            if (rollbackErrors.length === 0) {
+              for (const item of rollbackPlan) {
+                try {
+                  atomicWriteFilePreserveMode(item.f.filePath, item.verified.buf, item.origMode);
+                  restoredFiles.push(item.f.filePath);
+                } catch (rbErr) {
+                  rollbackErrors.push(`${item.f.filePath}: ${rbErr?.message || rbErr}`);
+                }
               }
             }
             res.ok = false;

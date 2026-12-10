@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
-import { formatLocalDate, formatLocalTimestamp, getEditBackupDir, atomicWriteFilePreserveMode } from "./exec-utils.mjs";
+import { formatLocalDate, formatLocalTimestamp, getEditBackupDir, atomicWriteFilePreserveMode, readAndVerifyEditBackup } from "./exec-utils.mjs";
 
 export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
   const cpDir = path.join(dataDir, "checkpoints");
@@ -70,12 +70,11 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
       if (!f.backupPath || !fs.existsSync(f.backupPath)) {
         throw new Error(`Backup missing for ${f.filePath}; cannot restore checkpoint ${checkpointId}`);
       }
-      const origBuf = fs.readFileSync(f.backupPath);
-      let origMode = null;
-      try {
-        const meta = JSON.parse(fs.readFileSync(`${f.backupPath}.json`, "utf8"));
-        if (typeof meta?.originalMode === "number") origMode = meta.originalMode;
-      } catch {}
+    }
+    for (const f of cp.files || []) {
+      const verified = readAndVerifyEditBackup(f.backupPath, { expectedSha256: f.sha256Before || null });
+      const origBuf = verified.buf;
+      let origMode = verified.originalMode;
       const targetExists = fs.existsSync(f.filePath);
       const prevBuf = targetExists ? fs.readFileSync(f.filePath) : null;
       let prevMode = null;

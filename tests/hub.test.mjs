@@ -22,12 +22,14 @@ import {
   fsManageSafe,
   batchSearchSafe,
   grepSearchSafe,
+  codeOutlineSafe,
   findFilesSafe,
   compactLogSafe,
   createCheckpointStore,
   createSharedMemorySync,
   pruneHubStorage,
-  configureEditBackupDir
+  configureEditBackupDir,
+  getEditBackupDir
 } from "../hub/local-tools.mjs";
 import { createMcpHubManager, scanLocalMcpConfigs } from "../hub/mcp-hub.mjs";
 import { runDoctor, installAgentRule } from "../hub/doctor.mjs";
@@ -1430,6 +1432,237 @@ test("v2.0.5 regressions: pipeline alias validation, batch all-failed stop, fair
       assert.equal(typeof tc.browsersInstalledCount, "number");
     }
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("v2.0.6 regressions: rollback conflict/delete/atomic guard, backup integrity, pipeline unresolved refs & tool output bounds", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-v206-"));
+  const prevBkDir = getEditBackupDir();
+  try {
+    // 1. Pipeline: unresolved {{steps.*}} fails before invoking tool, does not inflate executedSteps, and preserves literal {{var}}
+    const calls = [];
+    let runPipeline = null;
+    registerPipelineTools(
+      { tool(name, _d, _s, fn) { if (name === "run_pipeline") runPipeline = fn; } },
+      {
+        audit: () => {},
+        invokeInternalTool: async (tool, args) => {
+          calls.push({ tool, args });
+          if (tool === "mcp_hub") {
+            return { content: [{ type: "text", text: JSON.stringify({ ok: true, results: [{ ok: false }] }) }] };
+          }
+          if (tool === "batch_read") {
+            return { content: [{ type: "text", text: JSON.stringify({ results: [{ ok: false, error: "ENOENT" }] }) }] };
+          }
+          return { content: [{ type: "text", text: JSON.stringify({ ok: true, echoed: args }) }] };
+        }
+      }
+    );
+
+    const badRef = await runPipeline({
+      steps: [
+        { id: "okStep", tool: "list_dir", arguments: {} },
+        { id: "badStep", tool: "file_stat", arguments: { path: "{{steps.missing.json.path}}" } },
+        { id: "never", tool: "list_dir", arguments: {} }
+      ],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    });
+    const badRefJson = JSON.parse(badRef.content[0].text);
+    assert.equal(badRefJson.ok, false);
+    assert.equal(badRefJson.executedSteps, 2);
+    assert.equal(badRefJson.invokedSteps, 1, "Unresolved ref step must not be counted as invoked");
+    assert.equal(calls.length, 1);
+    assert.match(badRefJson.steps[1].error, /Unresolved step reference.*step 1.*badStep.*steps\.missing\.json\.path/);
+
+    const litRes = await runPipeline({
+      steps: [{ id: "lit", tool: "write_file", arguments: { content: "Hi {{userName}}" } }],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    });
+    assert.equal(JSON.parse(litRes.content[0].text).ok, true);
+    assert.equal(calls[calls.length - 1].args.content, "Hi {{userName}}");
+
+    // 2. Pipeline: oversized alias error strictly respects maxOutputChars
+    const longIdRes = await runPipeline({
+      steps: [{ id: "x".repeat(1600), tool: "list_dir", arguments: {} }],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 1000
+    });
+    assert.equal(longIdRes.isError, true);
+    assert.ok(longIdRes.content[0].text.length <= 1000);
+    assert.equal(JSON.parse(longIdRes.content[0].text).ok, false);
+
+    // 3. Pipeline: allBatchResultsFailed only triggers for Hub batch tools, not external mcp_hub
+    const extRes = await runPipeline({
+      steps: [
+        { id: "ext", tool: "mcp_hub", arguments: {} },
+        { id: "after", tool: "list_dir", arguments: {} }
+      ],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    });
+    assert.equal(JSON.parse(extRes.content[0].text).ok, true);
+    const hubBatchRes = await runPipeline({
+      steps: [
+        { id: "br", tool: "batch_read", arguments: {} },
+        { id: "after", tool: "list_dir", arguments: {} }
+      ],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 24000
+    });
+    assert.equal(JSON.parse(hubBatchRes.content[0].text).ok, false);
+    assert.equal(JSON.parse(hubBatchRes.content[0].text).executedSteps, 1);
+
+    // 4. grepSearchSafe strictly honors maxResults inside contextLines window
+    const grepDir = path.join(dir, "grep");
+    fs.mkdirSync(grepDir, { recursive: true });
+    fs.writeFileSync(path.join(grepDir, "dense.txt"), "hit 1\nhit 2\nhit 3\nhit 4\nother 5\n", "utf8");
+    const gr = grepSearchSafe({ rootDir: grepDir, query: "hit", maxResults: 1, contextLines: 3 });
+    assert.equal(gr.matchCount, 1);
+    assert.equal(gr.truncated, true);
+
+    // 5. codeOutlineSafe sets truncated=true when hitting maxItems (MD, JSON) and false at exact boundary
+    const mdFile = path.join(dir, "headings.md");
+    fs.writeFileSync(mdFile, Array.from({ length: 12 }, (_, i) => `## H${i + 1}\nbody`).join("\n"), "utf8");
+    assert.equal(codeOutlineSafe(mdFile, { maxItems: 10 }).truncated, true);
+    assert.equal(codeOutlineSafe(mdFile, { maxItems: 12 }).truncated, false);
+
+    // 6. system_inspect toolchains filters single and multi-word browser queries & separates matched vs total counts
+    if (process.platform === "win32") {
+      const tcFf = await systemInspectSafe({ action: "toolchains", query: "firefox", resolvePathSafe: (p) => path.resolve(p) });
+      assert.deepEqual(Object.keys(tcFf.extras.browsers), ["firefox"]);
+      assert.equal(typeof tcFf.browsersTotalInstalledCount, "number");
+      assert.equal(tcFf.browsersInstalledCount, tcFf.extras.browsers.firefox ? 1 : 0);
+
+      const tcMulti = await systemInspectSafe({ action: "toolchains", query: "chrome firefox", resolvePathSafe: (p) => path.resolve(p) });
+      assert.deepEqual(Object.keys(tcMulti.extras.browsers).sort(), ["chrome", "firefox"]);
+    }
+
+    // 7. Backup failure aborts writes; corrupted or missing-hash backup is rejected on restore
+    const blocker = path.join(dir, "blocker");
+    fs.writeFileSync(blocker, "not-a-dir", "utf8");
+    const tFile = path.join(dir, "target.txt");
+    fs.writeFileSync(tFile, "original", "utf8");
+    configureEditBackupDir(path.join(blocker, "sub"));
+    assert.throws(() => editFileSafe({ filePath: tFile, target: "original", replacement: "changed" }), /Failed to create edit backup/);
+    assert.equal(fs.readFileSync(tFile, "utf8"), "original");
+
+    const bkDir = path.join(dir, "backups");
+    configureEditBackupDir(bkDir);
+    const ed = editFileSafe({ filePath: tFile, target: "original", replacement: "modified" });
+    const meta = JSON.parse(fs.readFileSync(`${ed.backupPath}.json`, "utf8"));
+    assert.equal(meta.sha256, ed.sha256Before);
+
+    // Tamper backup (same length) -> rejected
+    fs.writeFileSync(ed.backupPath, "ORIGINAL", "utf8");
+    assert.throws(
+      () => fsManageSafe({ action: "restore_backup", sourcePath: ed.backupPath, resolvePathSafe: (p) => p }),
+      /sha256 mismatch/
+    );
+    // Remove .json metadata -> rejected when no expectedSha256 is provided
+    fs.rmSync(`${ed.backupPath}.json`, { force: true });
+    assert.throws(
+      () => fsManageSafe({ action: "restore_backup", sourcePath: ed.backupPath, destPath: tFile, resolvePathSafe: (p) => p }),
+      /missing sha256 metadata/
+    );
+
+    // 8. stdio E2E: batch_edit(rollbackOnFail=true) refuses rollback atomically on concurrent edit OR file deletion
+    const e2eWork = path.join(dir, "e2e_work");
+    const e2eData = path.join(dir, "e2e_data");
+    fs.mkdirSync(e2eWork, { recursive: true });
+    fs.mkdirSync(e2eData, { recursive: true });
+    const fileA = path.join(e2eWork, "a.txt");
+    const fileB = path.join(e2eWork, "b.txt");
+    const fileDel = path.join(e2eWork, "del.txt");
+    fs.writeFileSync(fileA, "A1", "utf8");
+    fs.writeFileSync(fileB, "B1", "utf8");
+    fs.writeFileSync(fileDel, "D1", "utf8");
+
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const child = spawn(process.execPath, ["hub/server.mjs", "--stdio"], {
+      cwd: repoRoot,
+      env: { ...process.env, GEMINI_HUB_DATA_DIR: e2eData, GEMINI_HUB_NO_NOTIFY: "1" },
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    let sbuf = "";
+    const pending = new Map();
+    child.stdout.on("data", (chunk) => {
+      sbuf += chunk.toString("utf8");
+      let idx;
+      while ((idx = sbuf.indexOf("\n")) >= 0) {
+        const line = sbuf.slice(0, idx).trim();
+        sbuf = sbuf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.id !== undefined && pending.has(msg.id)) {
+            pending.get(msg.id)(msg);
+            pending.delete(msg.id);
+          }
+        } catch {}
+      }
+    });
+    const rpc = (method, params, id) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`RPC timeout: ${method}`)), 25000);
+        pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      });
+
+    try {
+      await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1.0" } }, 1);
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
+      // 8a. Multi-file concurrent edit on fileB during verify -> entire batch rollback refused (fileA stays A2, fileB stays B3)
+      const editBHelper = path.join(e2eWork, "edit_b.cjs");
+      fs.writeFileSync(editBHelper, `require("node:fs").writeFileSync(${JSON.stringify(fileB)}, "B3"); process.exit(1);\n`, "utf8");
+      const resp1 = await rpc("tools/call", {
+        name: "batch_edit",
+        arguments: {
+          edits: [
+            { filePath: fileA, target: "A1", replacement: "A2" },
+            { filePath: fileB, target: "B1", replacement: "B2" }
+          ],
+          rollbackOnFail: true,
+          verify: { command: "node edit_b.cjs", cwd: e2eWork, timeoutSec: 15 }
+        }
+      }, 2);
+      const p1 = JSON.parse(resp1.result.content[0].text);
+      assert.equal(p1.ok, false);
+      assert.equal(p1.rolledBack, false);
+      assert.deepEqual(p1.restoredFiles, [], "Atomic rollback must not leave partial/mixed state");
+      assert.equal(fs.readFileSync(fileA, "utf8"), "A2");
+      assert.equal(fs.readFileSync(fileB, "utf8"), "B3");
+
+      // 8b. File deleted during verify -> rollback refused instead of recreating deleted file
+      const delHelper = path.join(e2eWork, "del_f.cjs");
+      fs.writeFileSync(delHelper, `require("node:fs").rmSync(${JSON.stringify(fileDel)}); process.exit(1);\n`, "utf8");
+      const resp2 = await rpc("tools/call", {
+        name: "batch_edit",
+        arguments: {
+          edits: [{ filePath: fileDel, target: "D1", replacement: "D2" }],
+          rollbackOnFail: true,
+          verify: { command: "node del_f.cjs", cwd: e2eWork, timeoutSec: 15 }
+        }
+      }, 3);
+      const p2 = JSON.parse(resp2.result.content[0].text);
+      assert.equal(p2.ok, false);
+      assert.equal(p2.rolledBack, false);
+      assert.ok(p2.rollbackErrors.some((e) => /deleted on disk/.test(e)));
+      assert.equal(fs.existsSync(fileDel), false, "Deleted file must not be recreated by rollback");
+    } finally {
+      child.stdin.end();
+      child.kill();
+    }
+  } finally {
+    configureEditBackupDir(prevBkDir);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
