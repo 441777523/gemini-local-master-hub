@@ -17,6 +17,7 @@
   <a href="https://github.com/441777523/gemini-local-master-hub/releases"><img src="https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square&color=2563eb" alt="Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/441777523/gemini-local-master-hub?style=flat-square&color=16a34a" alt="License" /></a>
   <a href="https://github.com/441777523/gemini-local-master-hub"><img src="https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square" alt="Views" /></a>
+  <a href="#community--support"><img src="https://img.shields.io/badge/QQ%20Group-1103202551-12B7F5?style=flat-square&logo=tencentqq&logoColor=white" alt="QQ Group 1103202551" /></a>
 </p>
 
 <p>
@@ -41,7 +42,14 @@
 
 Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot touch files on your disk, keep a terminal alive, run multi-step local tasks, inspect browser console errors, click desktop software, or coordinate the local coding agents already installed on your PC.
 
-**Gemini Local Master Hub (`v2.0.0`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, and a browser-based **Studio Admin Console (`:28791`)** that stays strictly on localhost.
+**Gemini Local Master Hub (`v2.0.0`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, and a browser-based **Studio Admin Console (`:28791`)** that stays strictly on localhost:
+
+- **Code Like a Local IDE — With an Automatic Safety Net**: Batch-read files, scan code outlines, search across your whole repo, and edit multiple files atomically; when post-edit checks fail, **`rollbackOnFail`** automatically restores everything, and every edit saves a **Checkpoint** you can roll back in one click.
+- **One Turn Instead of Ten — Faster & Cheaper**: Chain 1–15 local tool steps in a single remote round-trip via **`run_pipeline`** (zero `vm`/`eval`, recursion-guarded) and keep stateful **UTF-8 interactive terminals/REPLs** (`PowerShell`, `Bash`, `Python`, `Node`) alive across turns without native `node-pty` compilation or garbled CJK output.
+- **See the Screen, Control Chrome & Call You When Needed**: Debug live pages, console errors, and network traces across all 33 Chrome DevTools actions, drive desktop apps with offline OCR & template matching, and trigger **`browser_ask_user`** desktop alerts whenever manual login, 2FA, or CAPTCHA needs a human hand.
+- **Command Your Local AI Crew & External Plugins**: Dispatch heavy multi-file tasks asynchronously to the local CLI agents you enable (`Claude Code`, `Codex`, `Cline`, `OpenCode`, `Aider`, `DSH`, `Antigravity`, `Gemini CLI`, or custom CLIs), and aggregate external `stdio` MCP servers (`ast-grep`, `serena`, `context7` 1-click presets) without blowing up context.
+- **Share One PC Across Multiple Cloud AIs Without Collisions**: Give **Gemini, Meta Muse, Today, Manus Cue, Claude, and ChatGPT** isolated routes (`clientPaths`), per-client tool-group trimming (easily staying under 20–30 tool limits), per-client Chrome tab isolation, desktop anti-collision locks, and shared rolling memory (`MEMORY.handoff.md`).
+- **Every Security & Observability Switch in a Local Web UI**: Open `http://127.0.0.1:28791` (unreachable from the internet) to pick allowed folders, switch 3-tier profiles (`power`/`standard`/`readonly`), hit emergency **Pause Writes (`423 Locked`)**, rotate links in one click, inspect **per-tool P95 latency & error rates**, and browse JSONL audit logs.
 
 ---
 
@@ -129,15 +137,11 @@ One local hub simultaneously serves all your cloud AI products — each with its
 
 ---
 
-## Why Gemini Local Master Hub?
-- **Triple-Mode, Cross-Platform Deployment**: Runs natively on **Windows / macOS / Linux** as a ready-to-install **Antigravity Plugin** (`skills/setup-gemini-hub/SKILL.md`), a standalone **Tailscale Funnel / Cloudflare Tunnel HTTP MCP server**, or an instant **`npx --stdio`** server.
-- **Zero Heavy Dependencies**: Pure Node.js core (+ built-in Windows GUI/WinRT OCR/C# template matching on Windows) — **no Python, no OpenCV, no ripgrep required** (optional Python & ripgrep are auto-detected when installed).
-- **Context & Quota Friendly**:
-  - `code_outline` & `batch_outline` extract structure with line numbers (saves 80–90% context);
-  - Water-filling `batch_read` / `batch_outline` / `batch_search` prevent large early items from starving later ones;
-  - Zero-API-cost local log compaction in `get_task_status` (preserves head, error lines, tail, and `git status`);
-  - `dispatch_agent` & `dispatch_antigravity` **never hardcode models** — choose any enabled local CLI agent or model per task.
-- **Resilient & Defense-in-Depth**: Auto-reconnecting **Tailscale Funnel / Cloudflare Tunnel** daemon (`run-all.mjs`, `5s → 60s` backoff + full process tree cleanup), zero OAuth scraping, zero reverse-proxying, symlink-safe `allowedRoots`, **SecretPath (1-click rotate) / OAuth 2.1 + PIN**, **Secret Shield**, **Sensitive Path Guard**, and loopback-only **Studio Admin Console (`:28791`)**.
+## Why It Feels Effortless Day-to-Day
+- **Zero Heavy Environment Setup**: Just install Node.js 20+ and you get file search, atomic edits, zero-shell hardware/system inspection (`system_inspect`), safe multi-step pipelines (`run_pipeline`), and persistent UTF-8 terminals (`terminal_session`) out of the box — plus native Windows WinRT OCR / `.NET` C# template matching with **no Python, OpenCV, or ripgrep required** (auto-detected if installed).
+- **Direct Speed for Quick Tasks, Background Delegation for Big Ones**: Quick code edits, script runs, browser checks, and desktop clicks happen directly in one step; heavy multi-module refactors can be handed off asynchronously to your local `Antigravity` / `Claude Code` / `Codex` / `Gemini CLI` without blocking chat.
+- **True-Desktop Auto-Start & Resilient Reconnect**: Runs in your real interactive Windows desktop (`WinSta0\Default`, avoiding blank screenshots / `EnumWindows=0`), stays awake via cross-platform wake locks, and auto-reconnects **Tailscale Funnel / Cloudflare Tunnel / ngrok** with exponential backoff.
+- **One-Command Health Check (`doctor`)**: Run `npx -y gemini-local-master-hub doctor` anytime to verify Node, config, `:28790`/`:28791`, tunnels, Chrome `9222`, and enabled local agents in one glance.
 
 ---
 
@@ -207,7 +211,24 @@ npx -y gemini-local-master-hub --stdio
 
 ---
 
-## Compliance & License
+## Community & Support
+
+Have installation questions, multi-client setup tips (Gemini / Meta Muse / Today / Manus Cue / Claude / ChatGPT), or feature ideas?
+
+- **QQ Community Group**: `1103202551` (setup Q&A, release announcements & feedback)
+- **Bug Reports & Feature Requests**: [GitHub Issues](https://github.com/441777523/gemini-local-master-hub/issues)
+
+---
+
+## Security, Compliance & License
+
+### Privacy & Access Security
+- **Folder Allowlist & Escape Hardening**: Locked to your chosen `allowedRoots` by default (`allowAllPaths: false`), blocking symlinks/junctions, Windows `\\?\` / `\\.\` device prefixes, NTFS `::$DATA` Alternate Data Streams, and 8.3 short-path bypasses via `fs.realpathSync.native`.
+- **Sensitive Path Guard & Secret Shield**: Hard-blocks `.ssh`, `.aws`, `.gnupg`, AI CLI credentials, browser cookie databases, and the hub's own config/secrets; automatically redacts common keys/tokens from tool outputs and JSONL audit logs.
+- **3-Tier Profiles, Emergency Pause & Rate Limiting**: Live-switch `power` / `standard` (edits + checks, no arbitrary shell) / `readonly` or hit **Pause Writes (`423 Locked`)** in `:28791`; protected by timing-safe auth + global & per-IP rate limiting.
+- **Header-Only Keys & Clean Repo**: `vision_inspect` passes API keys via temporary `curl -K` config headers (never exposed in process args); all configs, audit logs, temp captures, and binaries are `.gitignore`d.
+
+### Google / Antigravity Compliance & License
 Strictly adheres to official Google / Antigravity Terms of Service: zero OAuth token extraction, zero client modification, zero raw model proxying — built exclusively on official MCP Custom Apps and unmodified official CLIs for personal single-machine use.
 
 Licensed under [GNU AGPL-3.0](./LICENSE). Free for personal and open-source use; any modified distribution or network/commercial service built on this software must disclose its source code under AGPL-3.0. For closed-source commercial licensing, please contact the author.

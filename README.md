@@ -17,6 +17,7 @@
   <a href="https://github.com/441777523/gemini-local-master-hub/releases"><img src="https://img.shields.io/github/v/release/441777523/gemini-local-master-hub?style=flat-square&color=2563eb" alt="Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/441777523/gemini-local-master-hub?style=flat-square&color=16a34a" alt="License" /></a>
   <a href="https://github.com/441777523/gemini-local-master-hub"><img src="https://komarev.com/ghpvc/?username=441777523-gemini-local-master-hub&label=Views&color=brightgreen&style=flat-square" alt="Views" /></a>
+  <a href="#交流与反馈"><img src="https://img.shields.io/badge/QQ%E4%BA%A4%E6%B5%81%E7%BE%A4-1103202551-12B7F5?style=flat-square&logo=tencentqq&logoColor=white" alt="QQ 交流群 1103202551" /></a>
 </p>
 
 <p>
@@ -277,6 +278,15 @@ npx -y gemini-local-master-hub --stdio
 - **零逆向反代**：不修改官方客户端，不剥离官方运行时，也不提供任何“裸模型代理（Raw Model Proxy）”。
 - **纯官方标准接口**：仅通过 Gemini 官方 `Custom apps`（MCP 协议）、官方未修改的 `agy.exe -p` CLI 子调用，以及用户本人在 Google AI Studio 申请的正规 `GEMINI_API_KEY` 工作。
 - **使用红线提醒**：本项目仅供**个人单机自用**；请勿将其改造为多人共享账号池或对外公开代理，也请勿将桌面自动化用于违反第三方软件/游戏用户协议的高频外挂行为。
+
+## 交流与反馈
+
+欢迎加入开源用户交流群，一起讨论安装配置、多云端 AI 接入（Gemini / Meta Muse / Today / Manus Cue 等）、使用技巧与新功能建议：
+
+- **QQ 交流群**：`1103202551`（安装答疑、版本更新通知、问题反馈）
+- **问题提交 / 功能建议**：[GitHub Issues](https://github.com/441777523/gemini-local-master-hub/issues)
+
+---
 
 ## License
 

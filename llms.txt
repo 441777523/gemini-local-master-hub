@@ -5,6 +5,7 @@
 ## Repository & Links
 - GitHub: https://github.com/441777523/gemini-local-master-hub
 - npm: https://www.npmjs.com/package/gemini-local-master-hub
+- QQ Community Group: `1103202551`
 - Official MCP Registry: `io.github.441777523/gemini-local-master-hub` (active, `v2.0.0`)
 - Glama: https://glama.ai/mcp/servers/441777523/gemini-local-master-hub (Claimed · License A · Completeness 4/5 · Naming 4/5 · TDQS B 3.2/5.0)
 - mcprush Audit: https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge (Security Grade A)
