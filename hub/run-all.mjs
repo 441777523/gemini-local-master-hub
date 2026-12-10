@@ -113,26 +113,28 @@ const adminPort = cfg.adminPort || (port + 1);
 
 function resolveTunnelMode() {
   const argv = process.argv.slice(2);
-  if (argv.includes("--local") || argv.includes("--no-tunnel")) return "none";
-  if (argv.includes("--tailscale") || argv.includes("--funnel")) return "tailscale-funnel";
-  if (argv.includes("--quick")) return "cloudflare-quick";
-  if (argv.includes("--named")) return "cloudflare-named";
-  if (argv.includes("--ngrok")) return "ngrok";
+  if (argv.includes("--local") || argv.includes("--no-tunnel")) return { mode: "none", fromCli: true };
+  if (argv.includes("--tailscale") || argv.includes("--funnel")) return { mode: "tailscale-funnel", fromCli: true };
+  if (argv.includes("--quick")) return { mode: "cloudflare-quick", fromCli: true };
+  if (argv.includes("--named")) return { mode: "cloudflare-named", fromCli: true };
+  if (argv.includes("--ngrok")) return { mode: "ngrok", fromCli: true };
   const flag = argv.find((a) => a.startsWith("--tunnel="));
   if (flag) {
     const val = flag.slice("--tunnel=".length).trim().toLowerCase();
-    if (val === "tailscale" || val === "funnel") return "tailscale-funnel";
-    if (val === "quick") return "cloudflare-quick";
-    if (val === "named") return "cloudflare-named";
-    if (val === "ngrok") return "ngrok";
-    if (val === "none" || val === "local") return "none";
-    return val;
+    if (val === "tailscale" || val === "funnel") return { mode: "tailscale-funnel", fromCli: true };
+    if (val === "quick") return { mode: "cloudflare-quick", fromCli: true };
+    if (val === "named") return { mode: "cloudflare-named", fromCli: true };
+    if (val === "ngrok") return { mode: "ngrok", fromCli: true };
+    if (val === "none" || val === "local") return { mode: "none", fromCli: true };
+    return { mode: val, fromCli: true };
   }
-  if (cfg.tunnelMode) return String(cfg.tunnelMode).trim().toLowerCase();
-  return fs.existsSync(TUNNEL_CFG) ? "cloudflare-named" : "cloudflare-quick";
+  if (cfg.tunnelMode) return { mode: String(cfg.tunnelMode).trim().toLowerCase(), fromCli: false };
+  return { mode: fs.existsSync(TUNNEL_CFG) ? "cloudflare-named" : "cloudflare-quick", fromCli: false };
 }
 
-const TUNNEL_MODE = resolveTunnelMode();
+const RESOLVED_TUNNEL = resolveTunnelMode();
+const TUNNEL_MODE = RESOLVED_TUNNEL.mode;
+const TUNNEL_MODE_FROM_CLI = RESOLVED_TUNNEL.fromCli;
 
 const cfCandidates = IS_WIN
   ? [path.join(DATA_DIR, "bin", "cloudflared.exe"), path.join(ROOT, "bin", "cloudflared.exe")]
@@ -247,8 +249,12 @@ function scheduleTunnelRestart(reason) {
 function startMcpServer() {
   if (shuttingDown) return;
   console.log("[hub-daemon] Starting Local Master Hub MCP server...");
+  const childEnv = TUNNEL_MODE_FROM_CLI
+    ? { ...process.env, GEMINI_HUB_TUNNEL_MODE_OVERRIDE: TUNNEL_MODE }
+    : process.env;
   const child = spawn(process.execPath, [path.join(ROOT, "server.mjs")], {
     cwd: ROOT,
+    env: childEnv,
     stdio: "inherit",
     windowsHide: true,
     detached: !IS_WIN

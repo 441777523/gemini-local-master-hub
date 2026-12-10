@@ -11,7 +11,8 @@ import {
   buildPowershellInvocation,
   configureEditBackupDir,
   getEditBackupDir,
-  saveEditBackup
+  saveEditBackup,
+  preserveFileMode
 } from "./lib/exec-utils.mjs";
 
 export {
@@ -311,10 +312,13 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
 
   let backupPath = null;
   if (!dryRun) {
+    let origMode = null;
+    try { origMode = fs.statSync(filePath).mode & 0o777; } catch {}
     backupPath = saveEditBackup(filePath, buf);
     const tmpFile = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
     try {
       fs.writeFileSync(tmpFile, outBuf);
+      preserveFileMode(tmpFile, origMode);
       fs.renameSync(tmpFile, filePath);
     } catch (writeErr) {
       try { fs.rmSync(tmpFile, { force: true }); } catch {}
@@ -774,12 +778,14 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
     const stateKey = isWin ? resolved.toLowerCase() : resolved;
     if (!fileStates.has(stateKey)) {
       const rawBuf = fs.readFileSync(resolved);
+      let origMode = null;
+      try { origMode = fs.statSync(resolved).mode & 0o777; } catch {}
       const hasBom = rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf;
       const rawText = (hasBom ? rawBuf.subarray(3) : rawBuf).toString("utf8");
       const usesCrlf = rawText.includes("\r\n");
       const norm = rawText.replace(/\r\n/g, "\n");
       const sha256Before = crypto.createHash("sha256").update(rawBuf).digest("hex");
-      fileStates.set(stateKey, { filePath: resolved, origBuf: rawBuf, sha256Before, hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
+      fileStates.set(stateKey, { filePath: resolved, origBuf: rawBuf, origMode, sha256Before, hasBom, usesCrlf, norm, bytesBefore: rawBuf.length, editCount: 0 });
     }
 
     const st = fileStates.get(stateKey);
@@ -837,8 +843,9 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       if (!dryRun) {
         const bk = saveEditBackup(st.filePath, st.origBuf);
         const tmpFile = `${st.filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, backupPath: bk, tmpFile });
+        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, origMode: st.origMode, backupPath: bk, tmpFile });
         fs.writeFileSync(tmpFile, outBuf);
+        preserveFileMode(tmpFile, st.origMode);
         fs.renameSync(tmpFile, st.filePath);
       }
       const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
@@ -862,6 +869,7 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
           try { fs.rmSync(writtenBackups[i].tmpFile, { force: true }); } catch {}
         }
         fs.writeFileSync(writtenBackups[i].filePath, writtenBackups[i].origBuf);
+        preserveFileMode(writtenBackups[i].filePath, writtenBackups[i].origMode);
         rolledBack++;
       } catch {}
     }
@@ -961,7 +969,7 @@ export function batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile =
     for (let i = 0; i < sorted.length; i++) {
       const p = sorted[i];
       const len = (p.res.outline || "").length;
-      const quota = Math.max(80, Math.floor(remaining / (sorted.length - i)));
+      const quota = Math.max(0, Math.floor(remaining / (sorted.length - i)));
       if (len <= quota) {
         allocations.set(p, len);
         remaining -= len;
@@ -974,6 +982,7 @@ export function batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile =
 
   let usedChars = 0;
   let truncatedCount = 0;
+  const suffix = "\n... [fair-quota outline truncated]";
   const results = prepared.map((p) => {
     if (!p.ok) return { filePath: p.filePath, ok: false, error: p.error };
     const quota = allocations.get(p) ?? 0;
@@ -981,10 +990,16 @@ export function batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile =
     let truncated = Boolean(p.res.truncated);
     if (outline.length > quota) {
       truncated = true;
-      let cut = outline.slice(0, quota);
-      const lastNl = cut.lastIndexOf("\n");
-      if (lastNl > Math.floor(quota * 0.7)) cut = cut.slice(0, lastNl);
-      outline = `${cut}\n... [fair-quota outline truncated]`;
+      if (quota <= suffix.length) {
+        outline = outline.slice(0, Math.max(0, quota));
+      } else {
+        const sliceLimit = quota - suffix.length;
+        let cut = outline.slice(0, sliceLimit);
+        const lastNl = cut.lastIndexOf("\n");
+        if (lastNl > Math.floor(sliceLimit * 0.7)) cut = cut.slice(0, lastNl);
+        outline = `${cut}${suffix}`;
+        if (outline.length > quota) outline = outline.slice(0, quota);
+      }
     }
     if (truncated) truncatedCount++;
     usedChars += outline.length;
@@ -1012,14 +1027,21 @@ export function fsManageSafe({
     }
     if (!fs.existsSync(bk)) throw new Error(`Backup not found: ${bk}`);
     let originalPath = "";
+    let originalMode = null;
     try {
-      originalPath = JSON.parse(fs.readFileSync(`${bk}.json`, "utf8")).originalPath || "";
+      const meta = JSON.parse(fs.readFileSync(`${bk}.json`, "utf8"));
+      originalPath = meta.originalPath || "";
+      if (typeof meta.originalMode === "number") originalMode = meta.originalMode;
     } catch {}
     const target = resolvePathSafe(destPath || originalPath);
     if (!target) throw new Error("Unable to determine restore target; pass destPath.");
+    if (originalMode === null && fs.existsSync(target)) {
+      try { originalMode = fs.statSync(target).mode & 0o777; } catch {}
+    }
     const preRestore = fs.existsSync(target) ? saveEditBackup(target, fs.readFileSync(target)) : null;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(bk, target);
+    preserveFileMode(target, originalMode);
     return { ok: true, action, restoredFrom: bk, restoredTo: target, ...(preRestore ? { preRestoreBackup: preRestore } : {}) };
   }
 
@@ -1055,6 +1077,10 @@ export function fsManageSafe({
           throw err;
         }
       }
+      try {
+        const now = new Date();
+        fs.utimesSync(trashTarget, now, now);
+      } catch {}
       return { ok: true, action, deleted: src, trashBackup: trashTarget };
     }
     fs.rmSync(src, { recursive: true, force: true });

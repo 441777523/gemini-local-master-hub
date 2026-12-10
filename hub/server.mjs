@@ -67,7 +67,7 @@ import { registerSystemTools } from "./tools/system-tools.mjs";
 import { registerAgentTaskTools } from "./tools/agent-task-tools.mjs";
 import { registerPipelineTools } from "./tools/pipeline-tools.mjs";
 import { registerTerminalTools } from "./tools/terminal-tools.mjs";
-import { execPowershellAsync } from "./lib/exec-utils.mjs";
+import { execPowershellAsync, preserveFileMode } from "./lib/exec-utils.mjs";
 import { createTerminalSessionManager } from "./lib/terminal-sessions.mjs";
 import {
   suggestClosestTools,
@@ -79,7 +79,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.2";
+let HUB_VERSION = "2.0.3";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -2630,7 +2630,16 @@ function createMcpServer(requestContext = {}) {
               const tmp = `${f.filePath}.rb-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
               try {
                 const origBuf = fs.readFileSync(f.backupPath);
+                let origMode = null;
+                try {
+                  const meta = JSON.parse(fs.readFileSync(`${f.backupPath}.json`, "utf8"));
+                  if (typeof meta?.originalMode === "number") origMode = meta.originalMode;
+                } catch {}
+                if (origMode === null && fs.existsSync(f.filePath)) {
+                  try { origMode = fs.statSync(f.filePath).mode & 0o777; } catch {}
+                }
                 fs.writeFileSync(tmp, origBuf);
+                preserveFileMode(tmp, origMode);
                 fs.renameSync(tmp, f.filePath);
                 restoredFiles.push(f.filePath);
               } catch (rbErr) {
@@ -3671,6 +3680,8 @@ if (IS_STDIO_MODE) {
         return { clients, activeLocks: resourceLocker.getLocks() };
       },
       releaseLock: (slot) => resourceLocker.forceRelease(slot),
+      tunnelModeOverride: String(process.env.GEMINI_HUB_TUNNEL_MODE_OVERRIDE || "").trim().toLowerCase()
+        || (process.argv.includes("--local") || process.argv.includes("--no-tunnel") ? "none" : ""),
       maskSecretPath
     });
   }

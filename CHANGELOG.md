@@ -4,6 +4,17 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.3] - 2026-12-10
+
+### Bug Fixes & Data Safety (v2.0.2 Cloud Linux Audit)
+- **Preserve POSIX Executable Permissions Across All Edits & Restores (`hub/lib/exec-utils.mjs`, `hub/local-tools.mjs`, `hub/lib/storage-memory.mjs`, `hub/server.mjs`)**: `saveEditBackup` now records `originalMode`, and `edit_file`, `batch_edit`, `batch_edit(rollbackOnFail)`, `restore_backup`, and `restore_checkpoint` all apply `preserveFileMode` before atomic rename so scripts (e.g. `0755`) never silently degrade to `0644` on Linux/macOS.
+- **Honor CLI `--local` / `--tunnel=*` Overrides in Studio (`hub/run-all.mjs`, `hub/server.mjs`, `hub/admin-console.mjs`)**: `run-all.mjs` forwards explicit CLI tunnel overrides via `GEMINI_HUB_TUNNEL_MODE_OVERRIDE`; Studio `/api/state` and `computeEndpoints` now reflect `tunnelMode: "none"` and `http://127.0.0.1:<port>` instead of stale config or old public URLs.
+- **Pass Through Non-Text / Image Blocks in `run_pipeline` (`hub/tools/pipeline-tools.mjs`)**: Pure-image and multimodal step outputs (e.g. screenshots) are preserved in the returned MCP `content` array (latest step by default, or all steps when `returnAllSteps=true`) with `attachedMediaCount` and non-empty `finalOutput` summaries.
+- **Strict `batch_outline` Character Quota (`hub/local-tools.mjs`)**: Removed the fixed 80-char per-file floor and accounted for truncation suffix length inside each file's fair quota so `usedChars <= maxTotalChars` always holds.
+- **Safe Trash Retention Based on Deletion Time (`hub/local-tools.mjs`, `hub/lib/storage-memory.mjs`)**: `fs_manage(action="delete")` refreshes moved trash timestamps with `utimesSync`, and `pruneHubStorage` parses the deletion epoch prefix (`${Date.now()}_...`) instead of relying on the original file's `mtime`, preventing recently deleted older files from being purged early. Expanded CI test suite to **25 test suites**.
+
+---
+
 ## [2.0.2] - 2026-12-10
 
 ### Bug Fixes & Hardening (Cloud Linux QA + CodeQL)

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
-import { formatLocalDate, formatLocalTimestamp, getEditBackupDir } from "./exec-utils.mjs";
+import { formatLocalDate, formatLocalTimestamp, getEditBackupDir, preserveFileMode } from "./exec-utils.mjs";
 
 export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
   const cpDir = path.join(dataDir, "checkpoints");
@@ -71,8 +71,19 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
         throw new Error(`Backup missing for ${f.filePath}; cannot restore checkpoint ${checkpointId}`);
       }
       const origBuf = fs.readFileSync(f.backupPath);
-      const prevBuf = fs.existsSync(f.filePath) ? fs.readFileSync(f.filePath) : null;
-      plan.push({ filePath: f.filePath, origBuf, prevBuf });
+      let origMode = null;
+      try {
+        const meta = JSON.parse(fs.readFileSync(`${f.backupPath}.json`, "utf8"));
+        if (typeof meta?.originalMode === "number") origMode = meta.originalMode;
+      } catch {}
+      const targetExists = fs.existsSync(f.filePath);
+      const prevBuf = targetExists ? fs.readFileSync(f.filePath) : null;
+      let prevMode = null;
+      if (targetExists) {
+        try { prevMode = fs.statSync(f.filePath).mode & 0o777; } catch {}
+      }
+      if (origMode === null) origMode = prevMode;
+      plan.push({ filePath: f.filePath, origBuf, origMode, prevBuf, prevMode });
     }
     const restored = [];
     const applied = [];
@@ -82,6 +93,7 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
         const tmp = `${item.filePath}.cp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
         try {
           fs.writeFileSync(tmp, item.origBuf);
+          preserveFileMode(tmp, item.origMode);
           fs.renameSync(tmp, item.filePath);
         } catch (err) {
           try { fs.rmSync(tmp, { force: true }); } catch {}
@@ -94,8 +106,12 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
       for (let i = applied.length - 1; i >= 0; i--) {
         const prev = applied[i];
         try {
-          if (prev.prevBuf !== null) fs.writeFileSync(prev.filePath, prev.prevBuf);
-          else fs.rmSync(prev.filePath, { force: true });
+          if (prev.prevBuf !== null) {
+            fs.writeFileSync(prev.filePath, prev.prevBuf);
+            preserveFileMode(prev.filePath, prev.prevMode);
+          } else {
+            fs.rmSync(prev.filePath, { force: true });
+          }
         } catch {}
       }
       throw new Error(`Checkpoint restore failed and rolled back: ${writeErr?.message || writeErr}`);
@@ -311,7 +327,9 @@ export function pruneHubStorage({ auditLog, tasksDir, trashDir, spillDir, checkp
       for (const name of fs.readdirSync(trashDir)) {
         const full = path.join(trashDir, name);
         try {
-          if (fs.statSync(full).mtimeMs < cutoff) {
+          const tsMatch = /^(\d{13})_[0-9a-f]{6}_/i.exec(name);
+          const trashedAtMs = tsMatch ? Number(tsMatch[1]) : fs.statSync(full).mtimeMs;
+          if (Number.isFinite(trashedAtMs) && trashedAtMs < cutoff) {
             fs.rmSync(full, { recursive: true, force: true });
             report.trashRemoved++;
           }

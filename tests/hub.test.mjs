@@ -18,6 +18,8 @@ import {
   editFileSafe,
   batchReadSafe,
   batchEditSafe,
+  batchOutlineSafe,
+  fsManageSafe,
   batchSearchSafe,
   grepSearchSafe,
   findFilesSafe,
@@ -41,6 +43,7 @@ import {
   matchAllowedCorsOrigin
 } from "../hub/lib/openapi-bridge.mjs";
 import { createTerminalSessionManager } from "../hub/lib/terminal-sessions.mjs";
+import { registerPipelineTools } from "../hub/tools/pipeline-tools.mjs";
 
 test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profiles", () => {
   const paused = evaluateToolPolicy("edit_file", {}, { pauseWrites: true });
@@ -1064,6 +1067,151 @@ test("v2.0.2 regressions: expectRegex timeout, batch_read maxTotalChars cap, tun
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "eof", version: "1.0" } } }) + "\n");
     });
     assert.equal(exitCode, 0, `run-all.mjs --stdio should exit with code 0 on EOF, got ${exitCode}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("v2.0.3 regressions: POSIX exec mode preservation, --local Studio override, run_pipeline image passthrough, batch_outline quota & trash retention age", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-v203-"));
+  const backupDir = path.join(dir, "edit_backups");
+  const trashDir = path.join(dir, "trash");
+  configureEditBackupDir(backupDir);
+
+  try {
+    // 1. Edit / batch_edit / checkpoint restore / restore_backup preserve POSIX executable mode (0755) and backup records originalMode
+    const scriptPath = path.join(dir, "run.sh");
+    fs.writeFileSync(scriptPath, "#!/usr/bin/env bash\necho v1\n", { encoding: "utf8", mode: 0o755 });
+    if (process.platform !== "win32") fs.chmodSync(scriptPath, 0o755);
+
+    const e1 = editFileSafe({ filePath: scriptPath, target: "echo v1", replacement: "echo v2" });
+    assert.equal(e1.ok, true);
+    const meta1 = JSON.parse(fs.readFileSync(`${e1.backupPath}.json`, "utf8"));
+    assert.equal(typeof meta1.originalMode, "number");
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(scriptPath).mode & 0o777, 0o755, "editFileSafe must preserve 0755");
+    }
+
+    const cpStore = createCheckpointStore({ dataDir: dir });
+    const b1 = batchEditSafe([{ filePath: scriptPath, target: "echo v2", replacement: "echo v3" }], (p) => p);
+    assert.equal(b1.ok, true);
+    const cp = cpStore.recordCheckpoint({ tool: "batch_edit", files: b1.files });
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(scriptPath).mode & 0o777, 0o755, "batchEditSafe must preserve 0755");
+      fs.chmodSync(scriptPath, 0o644);
+    }
+    const restored = cpStore.restoreCheckpoint(cp.id);
+    assert.equal(restored.ok, true);
+    assert.match(fs.readFileSync(scriptPath, "utf8"), /echo v2/);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(scriptPath).mode & 0o777, 0o755, "restoreCheckpoint must restore 0755 from backup metadata");
+      fs.chmodSync(scriptPath, 0o600);
+    }
+    const rb = fsManageSafe({ action: "restore_backup", sourcePath: e1.backupPath, resolvePathSafe: (p) => p });
+    assert.equal(rb.ok, true);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(scriptPath).mode & 0o777, 0o755, "restore_backup must restore 0755");
+    }
+
+    // 2. CLI --local override (tunnelModeOverride / GEMINI_HUB_TUNNEL_MODE_OVERRIDE) overrides config tunnelMode & stale public URL in Studio
+    fs.writeFileSync(path.join(dir, "current-public-url.txt"), "https://stale.trycloudflare.com/mcp-old\n", "utf8");
+    const cfg = { secretPath: "/mcp-override1234", authMode: "legacy", tunnelMode: "cloudflare-quick", publicDomain: "stale.example.com", allowedRoots: [dir] };
+    const handle = startAdminConsole({
+      port: 0,
+      mcpPort: 29991,
+      version: "2.0.3-test",
+      dataDir: dir,
+      tunnelModeOverride: "none",
+      getConfig: () => cfg,
+      updateConfig: (p) => ({ ...cfg, ...p }),
+      getOAuthStatus: () => ({ enabled: false }),
+      rotatePin: () => "AAAA-BBBB-CCCC",
+      revokeAllTokens: () => 0,
+      revokeToken: () => false,
+      getAgents: () => [],
+      setAgentEnabled: () => {},
+      readAuditRecent: () => [],
+      toolGroupsCatalog: TOOL_GROUPS,
+      maskSecretPath: (p) => p
+    });
+    await new Promise((r) => handle.server.once("listening", r));
+    const addrPort = handle.server.address().port;
+    try {
+      const stRes = await fetch(`http://127.0.0.1:${addrPort}/api/state`, {
+        headers: { "X-CSRF-Token": handle.csrfToken }
+      });
+      assert.equal(stRes.status, 200);
+      const stBody = await stRes.json();
+      assert.equal(stBody.tunnelMode, "none");
+      assert.equal(stBody.endpoints?.oauthUrl, "http://127.0.0.1:29991/mcp");
+      assert.equal(stBody.endpoints?.legacyFull, "http://127.0.0.1:29991/mcp-override1234");
+    } finally {
+      handle.close();
+    }
+
+    // 3. run_pipeline preserves pure-image non-text blocks and populates non-empty finalOutput
+    let pipelineHandler = null;
+    const fakeServer = {
+      tool: (name, _desc, _schema, handler) => {
+        if (name === "run_pipeline") pipelineHandler = handler;
+      }
+    };
+    const fakePngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    registerPipelineTools(fakeServer, {
+      audit: () => {},
+      invokeInternalTool: async (toolName) => {
+        if (toolName === "mock_screenshot") {
+          return { content: [{ type: "image", data: fakePngBase64, mimeType: "image/png" }] };
+        }
+        return { content: [{ type: "text", text: '{"ok":true}' }] };
+      }
+    });
+    assert.ok(typeof pipelineHandler === "function");
+    const pipeRes = await pipelineHandler({
+      steps: [{ id: "snap", tool: "mock_screenshot", arguments: {} }],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 12000
+    }, {});
+    assert.equal(Boolean(pipeRes.isError), false);
+    assert.equal(pipeRes.content.length, 2, "run_pipeline must attach image block alongside JSON summary");
+    assert.equal(pipeRes.content[1].type, "image");
+    assert.equal(pipeRes.content[1].data, fakePngBase64);
+    const pipeSummary = JSON.parse(pipeRes.content[0].text);
+    assert.equal(pipeSummary.ok, true);
+    assert.equal(pipeSummary.attachedMediaCount, 1);
+    assert.ok(pipeSummary.finalOutput.length > 0, "finalOutput must not be empty for pure-image steps");
+    assert.match(pipeSummary.finalOutput, /image\/png/);
+
+    // 4. batchOutlineSafe strictly respects maxTotalChars even across many files
+    const outlineFiles = [];
+    for (let i = 0; i < 18; i++) {
+      const p = path.join(dir, `mod_${i}.mjs`);
+      const funcs = Array.from({ length: 12 }, (_, j) => `export function fn_${i}_${j}_long_symbol_name() { return ${j}; }`).join("\n");
+      fs.writeFileSync(p, funcs + "\n", "utf8");
+      outlineFiles.push(p);
+    }
+    const bo = batchOutlineSafe(outlineFiles, (p) => p, { maxItemsPerFile: 40, maxTotalChars: 1000 });
+    assert.ok(bo.usedChars <= 1000, `Expected batchOutlineSafe usedChars <= 1000, got ${bo.usedChars}`);
+
+    // 5. Trash cleanup uses deletion time (not original file mtime): ancient file just moved to trash MUST survive 14-day prune
+    const oldFile = path.join(dir, "ancient.txt");
+    fs.writeFileSync(oldFile, "important historical file\n", "utf8");
+    const ancientDate = new Date(Date.now() - 365 * 86400 * 1000);
+    fs.utimesSync(oldFile, ancientDate, ancientDate);
+    const delRes = fsManageSafe({ action: "delete", sourcePath: oldFile, backupOnDelete: true, trashDir, resolvePathSafe: (p) => p });
+    assert.equal(delRes.ok, true);
+    assert.ok(fs.existsSync(delRes.trashBackup));
+
+    // Also simulate a legacy/aged trash entry with a 30-day-old timestamp prefix to ensure real expired trash IS pruned
+    const expiredTs = Date.now() - 30 * 86400 * 1000;
+    const expiredTrash = path.join(trashDir, `${expiredTs}_abcdef_old_garbage.txt`);
+    fs.writeFileSync(expiredTrash, "expired", "utf8");
+
+    const pruneReport = pruneHubStorage({ trashDir, maxTrashAgeDays: 14 });
+    assert.equal(fs.existsSync(delRes.trashBackup), true, "Recently trashed old-mtime file must NOT be deleted immediately");
+    assert.equal(fs.existsSync(expiredTrash), false, "Actually expired trash entry (>14d since deletion) MUST be pruned");
+    assert.equal(pruneReport.trashRemoved, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

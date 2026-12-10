@@ -864,14 +864,21 @@ export function startAdminConsole({
   toolGroupsCatalog = {},
   getClientsState = () => ({ clients: [], activeLocks: {} }),
   releaseLock = () => ({ released: 0 }),
+  tunnelModeOverride = "",
   maskSecretPath
 }) {
   const csrfToken = crypto.randomBytes(24).toString("hex");
   const urlFile = path.join(dataDir, "current-public-url.txt");
 
+  function resolveEffectiveTunnelMode(cfg) {
+    const ov = String(tunnelModeOverride || process.env.GEMINI_HUB_TUNNEL_MODE_OVERRIDE || "").trim().toLowerCase();
+    if (ov) return ov;
+    return String(cfg.tunnelMode || "").trim().toLowerCase() || (fs.existsSync(path.join(dataDir, "tunnel-config.yml")) ? "cloudflare-named" : "cloudflare-quick");
+  }
+
   function computeEndpoints(cfg) {
     let baseOrigin = `http://127.0.0.1:${mcpPort}`;
-    const tunnelDisabled = String(cfg.tunnelMode || "").trim().toLowerCase() === "none";
+    const tunnelDisabled = resolveEffectiveTunnelMode(cfg) === "none";
     if (!tunnelDisabled) {
       if (cfg.publicDomain) {
         baseOrigin = `https://${cfg.publicDomain}`;
@@ -941,7 +948,7 @@ export function startAdminConsole({
           mcpPort,
           adminPort: port,
           dataDir,
-          tunnelMode: cfg.tunnelMode || (fs.existsSync(path.join(dataDir, "tunnel-config.yml")) ? "cloudflare-named" : "cloudflare-quick"),
+          tunnelMode: resolveEffectiveTunnelMode(cfg),
           endpoints: computeEndpoints(cfg),
           oauth: getOAuthStatus(),
           policy: {

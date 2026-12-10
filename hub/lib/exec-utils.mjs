@@ -101,13 +101,30 @@ export function configureEditBackupDir(dir) {
 export function getEditBackupDir() {
   return EDIT_BACKUP_DIR;
 }
+export function preserveFileMode(destPath, mode) {
+  if (process.platform === "win32") return;
+  if (typeof mode !== "number" || !Number.isFinite(mode)) return;
+  try {
+    fs.chmodSync(destPath, mode & 0o777);
+  } catch {}
+}
+
 export function saveEditBackup(filePath, origBuf) {
   try {
     fs.mkdirSync(EDIT_BACKUP_DIR, { recursive: true });
     const safeBase = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 48);
     const p = path.join(EDIT_BACKUP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.bak`);
+    let originalMode = null;
+    try {
+      originalMode = fs.statSync(filePath).mode & 0o777;
+    } catch {}
     fs.writeFileSync(p, origBuf);
-    fs.writeFileSync(`${p}.json`, JSON.stringify({ originalPath: filePath, savedAt: new Date().toISOString(), bytes: origBuf.length }));
+    fs.writeFileSync(`${p}.json`, JSON.stringify({
+      originalPath: filePath,
+      ...(originalMode !== null ? { originalMode } : {}),
+      savedAt: new Date().toISOString(),
+      bytes: origBuf.length
+    }));
     return p;
   } catch {
     return null;

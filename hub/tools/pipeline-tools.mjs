@@ -76,6 +76,9 @@ export function registerPipelineTools(server, ctx) {
       const stepSummaries = [];
       let failed = false;
       let lastText = "";
+      let lastMediaBlocks = [];
+      const allMediaBlocks = [];
+      const MAX_ATTACHED_MEDIA = 8;
 
       for (let i = 0; i < steps.length; i++) {
         const st = steps[i];
@@ -96,9 +99,12 @@ export function registerPipelineTools(server, ctx) {
         } catch (err) {
           res = { content: [{ type: "text", text: `[pipeline step error] ${err?.message || err}` }], isError: true };
         }
-        const textBlocks = (res?.content || [])
+        const rawBlocks = Array.isArray(res?.content) ? res.content : [];
+        const textBlocks = rawBlocks
           .filter((b) => b?.type === "text" && typeof b.text === "string")
           .map((b) => b.text);
+        const nonTextBlocks = rawBlocks.filter((b) => b && typeof b === "object" && b.type !== "text");
+        const mediaTypes = nonTextBlocks.map((b) => b.mimeType || b.type || "unknown");
         const text = textBlocks.join("\n");
         let parsedJson = null;
         if (textBlocks.length) {
@@ -113,10 +119,19 @@ export function registerPipelineTools(server, ctx) {
           (parsedJson.ok === false || parsedJson.allPassed === false)
         );
         const ok = !res?.isError && !semanticFail;
-        const rec = { text, json: parsedJson, ok };
+        const rec = {
+          text,
+          json: parsedJson,
+          ok,
+          ...(nonTextBlocks.length ? { mediaCount: nonTextBlocks.length, mediaTypes } : {})
+        };
         stepMap.set(String(i), rec);
         if (st.id) stepMap.set(st.id, rec);
         lastText = text;
+        lastMediaBlocks = nonTextBlocks;
+        for (const blk of nonTextBlocks) {
+          if (allMediaBlocks.length < MAX_ATTACHED_MEDIA) allMediaBlocks.push(blk);
+        }
 
         const perStepCap = Math.min(3000, Math.max(200, Math.floor(maxOutputChars / Math.max(2, steps.length))));
         const summary = {
@@ -126,6 +141,7 @@ export function registerPipelineTools(server, ctx) {
           ok,
           durationMs: Date.now() - t0,
           outputChars: text.length,
+          ...(nonTextBlocks.length ? { mediaCount: nonTextBlocks.length, mediaTypes } : {}),
           ...(returnAllSteps || !ok ? { output: text.slice(0, perStepCap) } : {})
         };
         stepSummaries.push(summary);
@@ -137,25 +153,34 @@ export function registerPipelineTools(server, ctx) {
 
       const succeededSteps = stepSummaries.filter((s) => s.ok).length;
       const failedSteps = stepSummaries.length - succeededSteps;
+      const attachedMedia = (returnAllSteps ? allMediaBlocks : lastMediaBlocks).slice(0, MAX_ATTACHED_MEDIA);
       const budgetForFinal = Math.max(1000, maxOutputChars - JSON.stringify(stepSummaries).length - 400);
-      const finalOutput = lastText.length > budgetForFinal
+      let finalOutput = lastText.length > budgetForFinal
         ? lastText.slice(0, budgetForFinal) + `\n... [truncated at ${budgetForFinal} chars by run_pipeline]`
         : lastText;
+      if (!finalOutput && attachedMedia.length > 0) {
+        const types = attachedMedia.map((b) => b.mimeType || b.type || "binary").join(", ");
+        finalOutput = `[${attachedMedia.length} non-text content block(s) attached: ${types}]`;
+      }
 
       return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            ok: !failed,
-            completedSteps: succeededSteps,
-            executedSteps: stepSummaries.length,
-            failedSteps,
-            totalSteps: steps.length,
-            elapsedMs: Date.now() - started,
-            steps: stepSummaries,
-            finalOutput
-          }, null, 2)
-        }],
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ok: !failed,
+              completedSteps: succeededSteps,
+              executedSteps: stepSummaries.length,
+              failedSteps,
+              totalSteps: steps.length,
+              elapsedMs: Date.now() - started,
+              ...(attachedMedia.length ? { attachedMediaCount: attachedMedia.length } : {}),
+              steps: stepSummaries,
+              finalOutput
+            }, null, 2)
+          },
+          ...attachedMedia
+        ],
         ...(failed ? { isError: true } : {})
       };
     }
