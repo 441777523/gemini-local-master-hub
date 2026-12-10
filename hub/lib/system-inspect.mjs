@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFileAsync, buildPowershellInvocation, formatLocalTimestamp } from "./exec-utils.mjs";
+import { execFileAsync, execPowershellAsync, buildPowershellInvocation, formatLocalTimestamp } from "./exec-utils.mjs";
 
 export function formatBytesHuman(bytes) {
   const n = Number(bytes);
@@ -73,7 +73,7 @@ export function detectFileEncoding(filePath, maxSampleBytes = 8192) {
 function runPsEncoded(psScript, timeout = 12000) {
   const full = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue';\n${psScript}`;
   const encoded = Buffer.from(full, "utf16le").toString("base64");
-  return execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], { timeout });
+  return execPowershellAsync(["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], { timeout });
 }
 
 function matchesOrQuery(text, query) {
@@ -647,12 +647,17 @@ export async function systemInspectSafe({
 
     let portLines = [];
     try {
-      const cmd = process.platform === "darwin"
-        ? "lsof -nP -iTCP -sTCP:LISTEN | head -n 60"
-        : "(ss -tulpn 2>/dev/null || lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null) | head -n 60";
-      const sh = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
-      const { stdout } = await execFileAsync(sh, ["-c", cmd], { timeout: 8000 });
-      portLines = stdout.split(/\r?\n/).filter((l) => l.trim() && matchesOrQuery(l, query)).slice(0, limit);
+      let stdout = "";
+      if (process.platform === "darwin") {
+        ({ stdout } = await execFileAsync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], { timeout: 8000 }));
+      } else {
+        try {
+          ({ stdout } = await execFileAsync("ss", ["-tulpn"], { timeout: 8000 }));
+        } catch {
+          ({ stdout } = await execFileAsync("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], { timeout: 8000 }));
+        }
+      }
+      portLines = stdout.split(/\r?\n/).slice(0, 60).filter((l) => l.trim() && matchesOrQuery(l, query)).slice(0, limit);
     } catch {}
     return { ok: true, action: "services_and_tasks", platform: process.platform, listeningPortsRaw: portLines };
   }

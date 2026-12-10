@@ -28,6 +28,28 @@ export function execFileAsync(exe, args, opts = {}) {
   });
 }
 
+export function execPowershellAsync(args, opts = {}) {
+  const execOpts = {
+    maxBuffer: opts?.maxBuffer ?? 16 * 1024 * 1024,
+    windowsHide: true,
+    shell: false
+  };
+  if (opts?.timeout !== undefined) execOpts.timeout = opts.timeout;
+  if (opts?.cwd !== undefined) execOpts.cwd = opts.cwd;
+  if (opts?.env !== undefined) execOpts.env = opts.env;
+  return new Promise((resolve, reject) => {
+    execFile("powershell.exe", args, execOpts, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+  });
+}
+
 export function formatLocalDate(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");

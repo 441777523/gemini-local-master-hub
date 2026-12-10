@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFileAsync, buildPowershellInvocation } from "./exec-utils.mjs";
+import { execFileAsync, execPowershellAsync, buildPowershellInvocation } from "./exec-utils.mjs";
 
 // Helper: detect system proxy if HTTPS_PROXY isn't explicitly set (Windows registry on win32; env on macOS/Linux)
 export async function detectProxyUrl() {
@@ -11,7 +11,7 @@ export async function detectProxyUrl() {
   if (process.env.http_proxy) return process.env.http_proxy;
   if (process.platform !== "win32") return "";
   try {
-    const { stdout } = await execFileAsync("powershell.exe", [
+    const { stdout } = await execPowershellAsync([
       "-NoProfile",
       "-Command",
       "$p = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' -ErrorAction SilentlyContinue; if ($p.ProxyEnable -eq 1 -and $p.ProxyServer) { $p.ProxyServer }"
@@ -68,7 +68,7 @@ async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = nu
     "Add-Type -AssemblyName System.Drawing",
     "$raw = $null; $src = $null; $dst = $null",
     "try {",
-    `  $raw = [System.Drawing.Bitmap]::new('${inputPath.replace(/'/g, "''")}')`,
+    "  $raw = [System.Drawing.Bitmap]::new($env:HUB_VIS_IN)",
     "  $fw = $raw.Width; $fh = $raw.Height",
     hasCrop
       ? `  $rx = [Math]::Min($fw - 1, ${cx}); $ry = [Math]::Min($fh - 1, ${cy}); $rw = [Math]::Max(1, [Math]::Min(${cw}, $fw - $rx)); $rh = [Math]::Max(1, [Math]::Min(${ch}, $fh - $ry)); $src = $raw.Clone([System.Drawing.Rectangle]::new($rx, $ry, $rw, $rh), $raw.PixelFormat)`
@@ -80,7 +80,7 @@ async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = nu
     "  $nw = [Math]::Max(1, [int][Math]::Round($ow * $scale))",
     "  $nh = [Math]::Max(1, [int][Math]::Round($oh * $scale))",
     "  $dst = [System.Drawing.Bitmap]::new($src, [System.Drawing.Size]::new($nw, $nh))",
-    `  $dst.Save('${outPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`,
+    "  $dst.Save($env:HUB_VIS_OUT, [System.Drawing.Imaging.ImageFormat]::Jpeg)",
     '  Write-Output "$ow,$oh,$nw,$nh,$rx,$ry,$fw,$fh"',
     "} finally {",
     "  if ($dst) { $dst.Dispose() }",
@@ -91,7 +91,10 @@ async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = nu
 
   const inv = buildPowershellInvocation(ps, { tmpDir, prefix: "vis_prep" });
   try {
-    const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
+    const { stdout } = await execPowershellAsync(inv.args, {
+      timeout: 15000,
+      env: { ...process.env, HUB_VIS_IN: inputPath, HUB_VIS_OUT: outPath }
+    });
     const [origW, origH, sentW, sentH, cropX, cropY, fullW, fullH] = stdout.trim().split(",").map(Number);
     return {
       jpegPath: outPath,
