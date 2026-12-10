@@ -570,12 +570,17 @@ async function killProcessTree(pid, child = null) {
 
 function resolveWindowsSpawn(exe, args = []) {
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(String(exe || ""))) {
+    const psScript = "$a = @(); if ($env:HUB_SPAWN_ARGS_JSON) { $a = @(ConvertFrom-Json $env:HUB_SPAWN_ARGS_JSON) }; & $env:HUB_SPAWN_BIN @a; exit $LASTEXITCODE";
     return {
-      exe: process.env.ComSpec || "cmd.exe",
-      args: ["/d", "/c", exe, ...args]
+      exe: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(psScript, "utf16le").toString("base64")],
+      extraEnv: {
+        HUB_SPAWN_BIN: String(exe),
+        HUB_SPAWN_ARGS_JSON: JSON.stringify(args || [])
+      }
     };
   }
-  return { exe, args };
+  return { exe, args, extraEnv: null };
 }
 
 function supportsWindowsSandbox() {
@@ -1293,8 +1298,9 @@ function spawnAsyncJob({
   saveTask(task);
 
   const effectiveAllowStdin = typeof allowStdin === "boolean" ? allowStdin : prefix === "sh";
-  const resolvedSpawn = shell ? { exe, args } : resolveWindowsSpawn(exe, args);
-  const spawnEnv = replaceEnv ? (env || { ...process.env }) : (env ? { ...process.env, ...env } : process.env);
+  const resolvedSpawn = shell ? { exe, args, extraEnv: null } : resolveWindowsSpawn(exe, args);
+  const baseEnv = replaceEnv ? (env || { ...process.env }) : (env ? { ...process.env, ...env } : process.env);
+  const spawnEnv = resolvedSpawn.extraEnv ? { ...baseEnv, ...resolvedSpawn.extraEnv } : baseEnv;
 
   const child = spawn(resolvedSpawn.exe, resolvedSpawn.args, {
     cwd,
@@ -1506,9 +1512,10 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
       });
     };
 
+    const syncEnv = resolved.extraEnv ? { ...(env || process.env), ...resolved.extraEnv } : (env || process.env);
     const child = spawn(resolved.exe, resolved.args, {
       cwd,
-      env: env || process.env,
+      env: syncEnv,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
@@ -1713,9 +1720,10 @@ function startCocosBuildJob({
         };
 
         const resolvedCocos = resolveWindowsSpawn(cocosExe, ["--project", projectDir, "--build", buildArg]);
+        const cocosEnv = resolvedCocos.extraEnv ? { ...cleanEnv, ...resolvedCocos.extraEnv } : cleanEnv;
         const child = spawn(resolvedCocos.exe, resolvedCocos.args, {
           cwd: projectDir,
-          env: cleanEnv,
+          env: cocosEnv,
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"]
         });
@@ -1906,7 +1914,7 @@ function startCocosBuildJob({
           };
 
           const resolvedPy = resolveWindowsSpawn(pyExe, [postScript]);
-          const postEnv = { ...cleanEnv, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" };
+          const postEnv = { ...cleanEnv, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", ...(resolvedPy.extraEnv || {}) };
           const postChild = spawn(resolvedPy.exe, resolvedPy.args, {
             cwd: projectDir,
             env: postEnv,
