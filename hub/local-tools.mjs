@@ -1259,7 +1259,7 @@ export function notifyDesktop(title, message, { minIntervalMs = 5000 } = {}) {
       return true;
     }
     if (process.platform === "darwin") {
-      execFile("osascript", ["-e", `display notification "${safeMsg.replace(/"/g, '\\"')}" with title "${safeTitle.replace(/"/g, '\\"')}"`], { timeout: 4000 }, () => {});
+      execFile("osascript", ["-e", "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", safeMsg, safeTitle], { timeout: 4000 }, () => {});
       return true;
     }
     execFile("notify-send", [safeTitle, safeMsg], { timeout: 4000 }, () => {});
