@@ -871,13 +871,16 @@ export function startAdminConsole({
 
   function computeEndpoints(cfg) {
     let baseOrigin = `http://127.0.0.1:${mcpPort}`;
-    if (cfg.publicDomain) {
-      baseOrigin = `https://${cfg.publicDomain}`;
-    } else if (fs.existsSync(urlFile)) {
-      try {
-        const raw = fs.readFileSync(urlFile, "utf8").trim();
-        if (raw) baseOrigin = new URL(raw).origin;
-      } catch {}
+    const tunnelDisabled = String(cfg.tunnelMode || "").trim().toLowerCase() === "none";
+    if (!tunnelDisabled) {
+      if (cfg.publicDomain) {
+        baseOrigin = `https://${cfg.publicDomain}`;
+      } else if (fs.existsSync(urlFile)) {
+        try {
+          const raw = fs.readFileSync(urlFile, "utf8").trim();
+          if (raw) baseOrigin = new URL(raw).origin;
+        } catch {}
+      }
     }
     return {
       oauthUrl: `${baseOrigin}/mcp`,

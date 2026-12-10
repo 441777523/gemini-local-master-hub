@@ -106,7 +106,13 @@ export function registerPipelineTools(server, ctx) {
             try { parsedJson = JSON.parse(text); } catch {}
           }
         }
-        const ok = !res?.isError;
+        const semanticFail = Boolean(
+          parsedJson &&
+          typeof parsedJson === "object" &&
+          !Array.isArray(parsedJson) &&
+          (parsedJson.ok === false || parsedJson.allPassed === false)
+        );
+        const ok = !res?.isError && !semanticFail;
         const rec = { text, json: parsedJson, ok };
         stepMap.set(String(i), rec);
         if (st.id) stepMap.set(st.id, rec);

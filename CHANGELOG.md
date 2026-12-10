@@ -4,6 +4,19 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.2] - 2026-12-10
+
+### Bug Fixes & Hardening (Cloud Linux QA + CodeQL)
+- **`run_pipeline` Semantic Error Enforcement (`hub/server.mjs`, `hub/tools/pipeline-tools.mjs`)**: `run_checks` now returns `isError: true` when `allPassed === false`, and `run_pipeline` also checks structured step payloads for `ok === false || allPassed === false` so `stopOnError: true` reliably halts subsequent steps (such as `write_file`).
+- **Executable Permissions on POSIX Shell Scripts (`scripts/setup.sh`, `scripts/start.sh`)**: Updated Git file modes from `100644` to `100755` so fresh Linux/macOS clones can invoke `./scripts/setup.sh` and `./scripts/start.sh` directly without exit code `126`.
+- **`terminal_session` Explicit Wait Outcome (`hub/lib/terminal-sessions.mjs`, `hub/tools/terminal-tools.mjs`)**: Added `matched`, `timedOut`, and `waitReason` (`matched` / `timeout` / `idle` / `exited`); returns `ok: false` + `isError: true` when `expectRegex` times out, while prioritizing a regex match even if the process exits immediately after emitting it.
+- **Studio Localhost Fallback When Tunnel Disabled (`hub/admin-console.mjs`)**: `computeEndpoints` now respects `tunnelMode === "none"` and displays `http://127.0.0.1:<port>` instead of stale `current-public-url.txt` or `publicDomain`.
+- **Strict `batch_read` Character Budget (`hub/local-tools.mjs`)**: Reserves space for truncation notices inside each item's fair quota so `totalReturnedChars` never exceeds `maxTotalChars`.
+- **Clean `run-all.mjs --stdio` Exit Code (`hub/run-all.mjs`)**: Removed the unsettled top-level `await new Promise(() => {})` so closing stdin exits cleanly with code `0` instead of Node exit code `13`.
+- **CodeQL Security Polish**: Eliminated polynomial ReDoS in `normPathForCompare` & `looksLikeRegexPattern`, enforced explicit `shell: false`, isolated `execPowershellAsync`, and removed `cmd.exe` / `/bin/sh` wrappers across diagnostics, vision, OCR, and Windows spawn helpers. Expanded automated CI test suite to **24 test suites**.
+
+---
+
 ## [2.0.1] - 2026-12-10
 
 ### Documentation, Packaging & Community Sync

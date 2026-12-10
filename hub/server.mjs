@@ -79,7 +79,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.1";
+let HUB_VERSION = "2.0.2";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -2873,7 +2873,10 @@ function createMcpServer(requestContext = {}) {
       audit("run_checks", { count: checks.length });
       try {
         const res = await runChecksSafe(checks, resolvePathSafe, { timeoutSec, defaultCwd: DEFAULT_CWD });
-        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+        return {
+          content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+          ...(res && res.allPassed === false ? { isError: true } : {})
+        };
       } catch (err) {
         return { content: [{ type: "text", text: `[run_checks error] ${err?.message || err}` }], isError: true };
       }

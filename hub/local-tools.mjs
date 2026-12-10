@@ -720,13 +720,21 @@ export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 16000 } 
     let truncated = false;
     if (entry.body.length > quota) {
       truncated = true;
-      const sliceLimit = Math.max(80, quota);
-      let cut = entry.body.slice(0, sliceLimit);
-      const lastNl = cut.lastIndexOf("\n");
-      if (lastNl > Math.floor(sliceLimit * 0.75)) {
-        cut = cut.slice(0, lastNl);
+      const maxSuffix = `\n... [fair-quota truncated: kept ${quota}/${entry.body.length} chars]`;
+      if (quota <= maxSuffix.length) {
+        content = entry.body.slice(0, Math.max(0, quota));
+      } else {
+        const sliceLimit = quota - maxSuffix.length;
+        let cut = entry.body.slice(0, sliceLimit);
+        const lastNl = cut.lastIndexOf("\n");
+        if (lastNl > Math.floor(sliceLimit * 0.75)) {
+          cut = cut.slice(0, lastNl);
+        }
+        content = `${cut}\n... [fair-quota truncated: kept ${cut.length}/${entry.body.length} chars]`;
+        if (content.length > quota) {
+          content = content.slice(0, quota);
+        }
       }
-      content = `${cut}\n... [fair-quota truncated: kept ${cut.length}/${entry.body.length} chars]`;
     }
     totalReturnedChars += content.length;
     return {

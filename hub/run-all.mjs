@@ -8,9 +8,11 @@ import path from "node:path";
 
 if (process.argv.includes("--stdio") || process.env.MCP_TRANSPORT === "stdio") {
   await import("./server.mjs");
-  await new Promise(() => {});
+} else {
+  await runCliOrDaemon();
 }
 
+async function runCliOrDaemon() {
 const cliCmd = process.argv[2];
 if (cliCmd === "doctor" || cliCmd === "install-rule") {
   const { runDoctor, installAgentRule } = await import("./doctor.mjs");
@@ -501,4 +503,5 @@ tunnelTimer = setTimeout(() => {
 
 if (process.argv.includes("--open-ui") || process.argv.includes("--gui")) {
   setTimeout(() => openBrowserUrl(`http://127.0.0.1:${adminPort}`), 2200).unref();
+}
 }

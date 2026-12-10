@@ -34,7 +34,7 @@ export function registerTerminalTools(server, ctx) {
         if (!id) throw new Error(`Session id is required for action='${action}'.`);
         if (action === "send") {
           const res = await terminalSessions.sendInput({ id, input: input ?? "", addNewline, expectRegex, idleReadyMs, maxWaitMs });
-          return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+          return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }], ...(res.ok === false ? { isError: true } : {}) };
         }
         if (action === "read") {
           const res = terminalSessions.readOutput({ id });

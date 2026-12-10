@@ -266,39 +266,42 @@ export function createTerminalSessionManager({
     sess.child.stdin.write(payload, "utf8");
 
     const startTime = Date.now();
+    let waitOutcome = "idle";
     await new Promise((resolve) => {
       let done = false;
       let quietTimer = null;
       let hardTimer = null;
-      const finish = () => {
+      const finish = (reason = "idle") => {
         if (done) return;
         done = true;
+        waitOutcome = reason;
         if (quietTimer) clearTimeout(quietTimer);
         if (hardTimer) clearTimeout(hardTimer);
         sess.listeners.delete(onActivity);
         resolve();
       };
       const checkOutput = () => {
-        if (!sess.alive) return finish();
         const bufStart = Math.max(0, sess.totalChars - sess.buffer.length);
         const curDelta = sess.buffer.slice(Math.max(0, startCursor - bufStart));
         if (expectRe) {
-          if (expectRe.test(curDelta.slice(-16384))) return finish();
+          if (expectRe.test(curDelta.slice(-16384))) return finish("matched");
+          if (!sess.alive) return finish("exited");
           return;
         }
+        if (!sess.alive) return finish("exited");
         if (sess.totalChars > startCursor) {
           if (quietTimer) clearTimeout(quietTimer);
-          quietTimer = setTimeout(finish, quietMs);
+          quietTimer = setTimeout(() => finish("idle"), quietMs);
         }
       };
       const onActivity = () => checkOutput();
       sess.listeners.add(onActivity);
-      hardTimer = setTimeout(finish, timeoutMs);
+      hardTimer = setTimeout(() => finish("timeout"), timeoutMs);
       // If no output arrives at all, still check after a reasonable settle window when expectRegex isn't set
       if (!expectRe) {
         quietTimer = setTimeout(() => {
           if (sess.totalChars === startCursor && Date.now() - startTime >= Math.min(timeoutMs, Math.max(quietMs * 2, 1200))) {
-            finish();
+            finish("idle");
           }
         }, Math.min(timeoutMs, Math.max(quietMs * 2, 1200)));
       }
@@ -306,12 +309,18 @@ export function createTerminalSessionManager({
     });
 
     const { output, truncated } = sliceUnread(sess, maxChars);
+    const timedOut = waitOutcome === "timeout";
+    const matched = expectRe ? waitOutcome === "matched" : undefined;
+    const ok = expectRe ? waitOutcome === "matched" : !timedOut;
     return {
-      ok: true,
+      ok,
       id: sess.id,
       alive: sess.alive,
       exitCode: sess.exitCode,
       elapsedMs: Date.now() - startTime,
+      ...(expectRe ? { matched } : {}),
+      timedOut,
+      waitReason: waitOutcome,
       truncated,
       output
     };

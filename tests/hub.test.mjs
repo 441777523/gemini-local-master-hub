@@ -943,8 +943,128 @@ test("stdio E2E: batch_edit rollbackOnFail keeps edits when verify passes, rolls
       assert.equal(streamOut.includes("CLIXML"), false, "PowerShell output must not contain CLIXML");
       await rpc("tools/call", { name: "terminal_session", arguments: { action: "close", id: "ps_cn_test" } });
     }
+
+    // 7. Failing run_checks inside run_pipeline MUST stop pipeline and prevent subsequent write_file
+    const shouldNotExist = path.join(workDir, "must-not-be-written.txt");
+    const pipeFailRes = await rpc("tools/call", {
+      name: "run_pipeline",
+      arguments: {
+        stopOnError: true,
+        steps: [
+          {
+            id: "chk",
+            tool: "run_checks",
+            arguments: { checks: [{ name: "fail_check", command: "node -e \"process.exit(1)\"", cwd: workDir }] }
+          },
+          {
+            id: "wr",
+            tool: "write_file",
+            arguments: { filePath: shouldNotExist, content: "SHOULD_NOT_WRITE" }
+          }
+        ]
+      }
+    });
+    assert.equal(Boolean(pipeFailRes.result?.isError), true, "run_pipeline must fail when run_checks allPassed=false");
+    const pipeFailJson = JSON.parse(pipeFailRes.result.content[0].text);
+    assert.equal(pipeFailJson.ok, false);
+    assert.equal(pipeFailJson.completedSteps, 0);
+    assert.equal(pipeFailJson.executedSteps, 1);
+    assert.equal(pipeFailJson.failedSteps, 1);
+    assert.equal(fs.existsSync(shouldNotExist), false, "subsequent write_file step must not execute after failed run_checks");
   } finally {
     child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("v2.0.2 regressions: expectRegex timeout, batch_read maxTotalChars cap, tunnelMode=none Studio URL & run-all --stdio exit 0", async () => {
+  // 1. terminalSessionManager expectRegex timeout sets ok=false, matched=false, timedOut=true
+  const mgr = createTerminalSessionManager();
+  try {
+    await mgr.startSession({ id: "t_timeout", shell: "node", cwd: os.tmpdir() });
+    const res = await mgr.sendInput({
+      id: "t_timeout",
+      input: "console.log('HELLO_WORLD')",
+      expectRegex: "NEVER_GOING_TO_MATCH_XYZ",
+      maxWaitMs: 350
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.matched, false);
+    assert.equal(res.timedOut, true);
+    assert.equal(res.waitReason, "timeout");
+  } finally {
+    mgr.closeAll();
+  }
+
+  // 2. batchReadSafe strictly respects maxTotalChars (including truncation suffix)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-v202-"));
+  try {
+    const files = [0, 1, 2, 3, 4].map((idx) => {
+      const p = path.join(dir, `f${idx}.txt`);
+      fs.writeFileSync(p, `line_${idx}_` + "x".repeat(600) + "\n", "utf8");
+      return { filePath: p };
+    });
+    const br = batchReadSafe(files, (p) => p, { maxTotalChars: 1000 });
+    assert.ok(br.totalReturnedChars <= 1000, `Expected totalReturnedChars <= 1000, got ${br.totalReturnedChars}`);
+
+    // 3. Admin Console ignores stale current-public-url.txt and publicDomain when tunnelMode === 'none'
+    fs.writeFileSync(path.join(dir, "current-public-url.txt"), "https://stale.example.ts.net/mcp-old\n", "utf8");
+    let cfg = { secretPath: "/mcp-local12345678", authMode: "legacy", tunnelMode: "none", publicDomain: "stale.example.com", allowedRoots: [dir] };
+    const handle = startAdminConsole({
+      port: 0,
+      mcpPort: 29981,
+      version: "2.0.2-test",
+      dataDir: dir,
+      getConfig: () => cfg,
+      updateConfig: (p) => { cfg = { ...cfg, ...p }; return cfg; },
+      getOAuthStatus: () => ({ enabled: false }),
+      rotatePin: () => "AAAA-BBBB-CCCC",
+      revokeAllTokens: () => 0,
+      revokeToken: () => false,
+      getAgents: () => [],
+      setAgentEnabled: () => {},
+      readAuditRecent: () => [],
+      toolGroupsCatalog: TOOL_GROUPS,
+      maskSecretPath: (p) => p
+    });
+    await new Promise((r) => handle.server.once("listening", r));
+    const addrPort = handle.server.address().port;
+    try {
+      const stRes = await fetch(`http://127.0.0.1:${addrPort}/api/state`, {
+        headers: { "X-CSRF-Token": handle.csrfToken }
+      });
+      assert.equal(stRes.status, 200);
+      const stBody = await stRes.json();
+      assert.equal(stBody.endpoints?.oauthUrl, "http://127.0.0.1:29981/mcp");
+      assert.equal(stBody.endpoints?.legacyFull, "http://127.0.0.1:29981/mcp-local12345678");
+    } finally {
+      handle.close();
+    }
+
+    // 4. run-all.mjs --stdio exits cleanly with code 0 when stdin closes
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
+      host: "127.0.0.1", port: 29982, adminPort: 29983,
+      allowedRoots: [dir], disableUpdateCheck: true, disableAdminConsole: true
+    }, null, 2));
+    const exitCode = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(repoRoot, "hub", "run-all.mjs"), "--stdio"], {
+        env: { ...process.env, GEMINI_HUB_DATA_DIR: dir, GEMINI_HUB_NO_NOTIFY: "1" },
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+      const timer = setTimeout(() => { child.kill(); reject(new Error("run-all --stdio did not exit on stdin EOF")); }, 10000);
+      let gotInit = false;
+      child.stdout.on("data", (d) => {
+        if (!gotInit && d.toString().includes('"id":1')) {
+          gotInit = true;
+          child.stdin.end();
+        }
+      });
+      child.on("close", (code) => { clearTimeout(timer); resolve(code); });
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "eof", version: "1.0" } } }) + "\n");
+    });
+    assert.equal(exitCode, 0, `run-all.mjs --stdio should exit with code 0 on EOF, got ${exitCode}`);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
