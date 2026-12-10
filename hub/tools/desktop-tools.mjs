@@ -304,9 +304,13 @@ export function registerDesktopTools(server, ctx) {
       try {
         tmpPng = imagePath ? resolvePathSafe(imagePath) : await captureToTempPng({ pid, window_id });
         const scriptPath = path.join(ROOT_DIR, "winrt-ocr.ps1");
+        const ocrPs = "& $env:HUB_PS_SCRIPT -ImagePath $env:HUB_OCR_IMG -Query $env:HUB_OCR_QUERY";
         const { stdout } = await execPowershellAsync(
-          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ImagePath", tmpPng, "-Query", query || ""],
-          { timeout: 20000 }
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(ocrPs, "utf16le").toString("base64")],
+          {
+            timeout: 20000,
+            env: { ...process.env, HUB_PS_SCRIPT: scriptPath, HUB_OCR_IMG: tmpPng, HUB_OCR_QUERY: query || "" }
+          }
         );
         const parsed = JSON.parse(stdout.trim());
         let clicked = null;
@@ -356,13 +360,20 @@ export function registerDesktopTools(server, ctx) {
       try {
         tmpPng = await captureToTempPng({ pid, window_id });
         const scriptPath = path.join(ROOT_DIR, "template-match.ps1");
+        const tplPs = "& $env:HUB_PS_SCRIPT -ScreenPath $env:HUB_TPL_SCREEN -TemplatePath $env:HUB_TPL_IMG -Threshold ([double]$env:HUB_TPL_THRESH) -Scales $env:HUB_TPL_SCALES";
         const { stdout } = await execPowershellAsync(
-          [
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
-            "-ScreenPath", tmpPng, "-TemplatePath", resolvedTemplate,
-            "-Threshold", String(threshold), "-Scales", scales
-          ],
-          { timeout: 25000 }
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(tplPs, "utf16le").toString("base64")],
+          {
+            timeout: 25000,
+            env: {
+              ...process.env,
+              HUB_PS_SCRIPT: scriptPath,
+              HUB_TPL_SCREEN: tmpPng,
+              HUB_TPL_IMG: resolvedTemplate,
+              HUB_TPL_THRESH: String(threshold),
+              HUB_TPL_SCALES: String(scales)
+            }
+          }
         );
         const parsed = JSON.parse(stdout.trim());
         let clicked = null;

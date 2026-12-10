@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import {
   execFileAsync,
+  execPowershellAsync,
   formatLocalDate,
   formatLocalTimestamp,
   buildPowershellInvocation,
@@ -1131,14 +1132,24 @@ export async function runProjectDiagnostics({ projectDir, kind = "auto", timeout
   const isWin = process.platform === "win32";
   const runNpxTool = async (toolName, toolArgs) => {
     const localBin = path.join(projectDir, "node_modules", ".bin", isWin ? `${toolName}.cmd` : toolName);
-    if (fs.existsSync(localBin)) {
-      return isWin
-        ? await execManagedProcess(process.env.ComSpec || "cmd.exe", ["/d", "/c", localBin, ...toolArgs], { cwd: projectDir, timeoutMs })
-        : await execManagedProcess(localBin, toolArgs, { cwd: projectDir, timeoutMs });
+    if (isWin) {
+      const binToRun = fs.existsSync(localBin) ? localBin : "npx";
+      const argsToRun = fs.existsSync(localBin) ? toolArgs : ["--no-install", toolName, ...toolArgs];
+      const psScript = "$a = @(); if ($env:HUB_DIAG_ARGS_JSON) { $a = @(ConvertFrom-Json $env:HUB_DIAG_ARGS_JSON) }; & $env:HUB_DIAG_BIN @a";
+      const enc = Buffer.from(psScript, "utf16le").toString("base64");
+      return await execPowershellAsync(
+        ["-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+        {
+          cwd: projectDir,
+          timeout: timeoutMs,
+          env: { ...process.env, HUB_DIAG_BIN: binToRun, HUB_DIAG_ARGS_JSON: JSON.stringify(argsToRun) }
+        }
+      );
     }
-    return isWin
-      ? await execManagedProcess(process.env.ComSpec || "cmd.exe", ["/d", "/c", "npx", "--no-install", toolName, ...toolArgs], { cwd: projectDir, timeoutMs })
-      : await execManagedProcess("npx", ["--no-install", toolName, ...toolArgs], { cwd: projectDir, timeoutMs });
+    if (fs.existsSync(localBin)) {
+      return await execManagedProcess(localBin, toolArgs, { cwd: projectDir, timeoutMs });
+    }
+    return await execManagedProcess("npx", ["--no-install", toolName, ...toolArgs], { cwd: projectDir, timeoutMs });
   };
 
   if (resolvedKind === "tsc") {
