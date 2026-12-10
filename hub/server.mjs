@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -185,7 +186,8 @@ function syncConfigFromDiskIfChanged() {
     const st = fs.statSync(CONFIG_PATH);
     if (st.mtimeMs !== lastConfigMtimeMs) {
       const fresh = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
-      Object.assign(config, fresh);
+      if (!fresh || typeof fresh !== "object" || Array.isArray(fresh)) return config;
+      config = fresh;
       lastConfigMtimeMs = st.mtimeMs;
     }
   } catch {}
@@ -341,6 +343,7 @@ function readFileLineRangeSafe(filePath, startLine, endLine, maxFullReadBytes = 
   const s = Math.max(1, startLine);
   const e = Math.max(s, endLine);
   const collected = [];
+  const decoder = new StringDecoder("utf8");
   const CHUNK = 256 * 1024;
   const MAX_SCAN_BYTES = 16 * 1024 * 1024;
   const buf = Buffer.allocUnsafe(CHUNK);
@@ -358,7 +361,7 @@ function readFileLineRangeSafe(filePath, startLine, endLine, maxFullReadBytes = 
       const n = fs.readSync(fd, buf, 0, Math.min(CHUNK, st.size - pos), pos);
       if (n <= 0) break;
       pos += n;
-      const chunkStr = leftover + buf.subarray(0, n).toString("utf8");
+      const chunkStr = leftover + decoder.write(buf.subarray(0, n));
       const parts = chunkStr.split(/\r?\n/);
       leftover = parts.pop() || "";
       for (const ln of parts) {
@@ -367,6 +370,7 @@ function readFileLineRangeSafe(filePath, startLine, endLine, maxFullReadBytes = 
         if (lineNo > e) break;
       }
     }
+    if (pos >= st.size) leftover += decoder.end();
     if (!hitScanLimit && pos >= st.size && leftover.length > 0 && lineNo >= s && lineNo <= e) {
       collected.push(leftover);
       lineNo++;
@@ -1158,16 +1162,12 @@ function sliceIncremental(tail, totalChars, offset) {
   const total = typeof totalChars === "number" ? totalChars : str.length;
   const tailStart = Math.max(0, total - str.length);
   const reqOffset = Math.max(0, Number(offset) || 0);
-  if (reqOffset <= 0) {
-    return { text: str, nextOffset: total, droppedBeforeTail: false };
-  }
-  if (reqOffset >= total) {
-    return { text: "", nextOffset: total, droppedBeforeTail: false };
-  }
-  if (reqOffset < tailStart) {
-    return { text: str, nextOffset: total, droppedBeforeTail: true };
-  }
-  return { text: str.slice(reqOffset - tailStart), nextOffset: total, droppedBeforeTail: false };
+  return {
+    text: str.slice(Math.max(0, reqOffset - tailStart)),
+    nextOffset: total,
+    firstOffset: tailStart,
+    droppedBeforeTail: reqOffset < tailStart
+  };
 }
 
 function spawnAsyncJob({
@@ -1235,14 +1235,14 @@ function spawnAsyncJob({
     }
   };
 
+  let cancelRequested = false;
   activeTaskCancels.set(taskId, async () => {
-    if (timeoutTimer) {
-      clearTimeout(timeoutTimer);
-      timeoutTimer = null;
-    }
-    const killed = await killProcessTree(child.pid, child);
-    notifyFinish();
-    return { pid: child.pid || null, killed };
+    if (cancelRequested) return { requested: true, killed: false };
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return { requested: false, killed: false };
+    cancelRequested = true;
+    const sent = await killProcessTree(child.pid, child);
+    if (!sent) cancelRequested = false;
+    return { requested: sent, killed: sent };
   });
 
   if (timeoutMs > 0) {
@@ -1261,11 +1261,11 @@ function spawnAsyncJob({
     if (typeof timeoutTimer.unref === "function") timeoutTimer.unref();
   }
 
-  child.stdout.on("data", (c) => {
-    appendTaskOutput(task, "stdout", c.toString("utf8"));
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
+    appendTaskOutput(task, "stdout", chunk);
   });
-  child.stderr.on("data", (c) => {
-    appendTaskOutput(task, "stderr", c.toString("utf8"));
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    appendTaskOutput(task, "stderr", chunk);
   });
   child.on("error", (err) => {
     if (task.status === "running") {
@@ -1279,7 +1279,7 @@ function spawnAsyncJob({
   child.on("close", (code) => {
     if (task.exitCode === null) task.exitCode = code;
     if (task.status === "running") {
-      task.status = code === 0 ? "done" : "failed";
+      task.status = cancelRequested ? "cancelled" : code === 0 ? "done" : "failed";
       task.finishedAt = new Date().toISOString();
     }
     saveTask(task);
@@ -1525,15 +1525,16 @@ function startCocosBuildJob({
   };
 
   activeTaskCancels.set(taskId, async () => {
+    if (cancelled) return { requested: true, killed: false };
     cancelled = true;
     const target = currentChild;
-    const pid = target?.pid || task.pid || null;
-    const killed = pid ? await killProcessTree(pid, target) : false;
-    if (typeof cancelWakeup === "function") {
-      try { cancelWakeup(); } catch {}
+    if (target?.pid && target.exitCode === null && target.signalCode === null) {
+      const sent = await killProcessTree(target.pid, target);
+      if (!sent) cancelled = false;
+      return { requested: sent, killed: sent };
     }
-    releaseLockAndCleanup();
-    return { pid, killed };
+    if (typeof cancelWakeup === "function") cancelWakeup();
+    return { requested: true, killed: false };
   });
 
   const cleanEnv = buildCleanCocosEnv();
@@ -1669,13 +1670,11 @@ function startCocosBuildJob({
           if (typeof exitDrainTimer.unref === "function") exitDrainTimer.unref();
         };
 
-        child.stdout.on("data", (c) => {
-          const s = c.toString("utf8");
+        child.stdout.setEncoding("utf8").on("data", (s) => {
           appendTaskOutput(task, "stdout", s);
           inspectChunk(s);
         });
-        child.stderr.on("data", (c) => {
-          const s = c.toString("utf8");
+        child.stderr.setEncoding("utf8").on("data", (s) => {
           appendTaskOutput(task, "stderr", s);
           inspectChunk(s);
         });
@@ -1805,8 +1804,8 @@ function startCocosBuildJob({
           }, 120000);
           if (typeof postTimer.unref === "function") postTimer.unref();
 
-          postChild.stdout.on("data", (c) => appendTaskOutput(task, "stdout", c.toString("utf8")));
-          postChild.stderr.on("data", (c) => appendTaskOutput(task, "stderr", c.toString("utf8")));
+          postChild.stdout.setEncoding("utf8").on("data", (chunk) => appendTaskOutput(task, "stdout", chunk));
+          postChild.stderr.setEncoding("utf8").on("data", (chunk) => appendTaskOutput(task, "stderr", chunk));
           postChild.on("error", (err) => {
             appendTaskOutput(task, "stderr", `\n[cocos_build] postbuild spawn error: ${err.message}\n`);
             finishPost({ code: 1 });
@@ -1849,6 +1848,11 @@ function startCocosBuildJob({
         saveTask(task);
       }
     } finally {
+      if (cancelled && task.status === "running") {
+        task.status = "cancelled";
+        task.finishedAt = new Date().toISOString();
+        saveTask(task);
+      }
       releaseLockAndCleanup();
     }
   })();
@@ -2408,8 +2412,12 @@ function createMcpServer(requestContext = {}) {
             exitCode: task.exitCode,
             nextStdoutOffset: outSlice.nextOffset,
             nextStderrOffset: errSlice.nextOffset,
+            firstStdoutOffset: outSlice.firstOffset,
+            firstStderrOffset: errSlice.firstOffset,
+            stdoutDroppedBeforeOffset: outSlice.droppedBeforeTail,
+            stderrDroppedBeforeOffset: errSlice.droppedBeforeTail,
             compacted: Boolean(outCompact.compacted || errCompact.compacted),
-            ...(outCompact.compacted || errCompact.compacted ? { fullLogHint: `Full uncompacted record saved in tasks/${task.id}.json (or call get_task_status with raw=true).` } : {}),
+            ...(outCompact.compacted || errCompact.compacted ? { fullLogHint: `Retained output tail saved in tasks/${task.id}.json (or call get_task_status with raw=true).` } : {}),
             ...(gitChanges !== null ? { gitChanges } : {}),
             output: outCompact.text,
             errors: errCompact.text
@@ -2490,38 +2498,29 @@ function createMcpServer(requestContext = {}) {
         };
       }
 
-      const child = taskProcesses.get(taskId);
-      const customCancel = activeTaskCancels.get(taskId);
-      let pid = child?.pid || task.pid || null;
-      task.status = "cancelled";
-      task.finishedAt = new Date().toISOString();
-      appendTaskOutput(task, "stderr", "\n[Cancelled by cancel_task]");
-      saveTask(task);
-      taskProcesses.delete(taskId);
-      activeTaskCancels.delete(taskId);
-
+      const cancel = activeTaskCancels.get(taskId);
+      let note;
       let killed = false;
-      if (typeof customCancel === "function") {
-        try {
-          const res = await customCancel();
-          if (res?.pid) pid = res.pid;
-          killed = Boolean(res?.killed);
-        } catch {}
-      } else if (child?.pid) {
-        killed = await killProcessTree(child.pid, child);
+      if (!cancel) {
+        note = "This instance does not own the task. Cancellation was not attempted.";
+      } else {
+        const result = await cancel();
+        killed = result.killed;
+        if (result.requested) {
+          // The owning close/finally handler persists the terminal state.
+          const deadline = Date.now() + 3500;
+          while (task.status === "running" && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+        }
+        if (task.status !== "cancelled") note = "Cancellation was not confirmed.";
       }
+      const ok = task.status === "cancelled";
       return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            ok: true,
-            id: task.id,
-            pid,
-            status: "cancelled",
-            killed,
-            ...(killed || child?.pid || customCancel ? {} : { note: "Process handle not owned by current hub instance (skipped PID kill to avoid killing a reused PID)." })
-          }, null, 2)
-        }]
+        isError: !ok,
+        content: [{ type: "text", text: JSON.stringify({
+          ok, id: task.id, pid: task.pid, status: task.status, killed: ok && killed, note
+        }, null, 2) }]
       };
     }
   );

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -12,7 +13,7 @@ if (process.argv.includes("--stdio") || process.env.MCP_TRANSPORT === "stdio") {
 
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
-const ROOT = path.resolve(import.meta.dirname);
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const USER_HOME = process.env.USERPROFILE || process.env.HOME || os.homedir() || "";
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
 const IS_NPM_PKG = ROOT.split(path.sep).includes("node_modules");
@@ -297,7 +298,11 @@ function startTunnel() {
     };
     child.stdout.on("data", onTsData);
     child.stderr.on("data", onTsData);
-  } else if (TUNNEL_MODE === "cloudflare-named" && fs.existsSync(TUNNEL_CFG)) {
+  } else if (TUNNEL_MODE === "cloudflare-named") {
+    if (!fs.existsSync(TUNNEL_CFG)) {
+      console.error(`[hub-daemon] Named tunnel configuration missing: ${TUNNEL_CFG}. Tunnel stopped; local MCP remains available.`);
+      return;
+    }
     const tunnelName = cfg.tunnelName || "gemini-hub";
     const domain = cfg.publicDomain || "YOUR_DOMAIN";
     const maskedUrl = `https://${domain}${maskSecretPath(cfg.secretPath)}`;
