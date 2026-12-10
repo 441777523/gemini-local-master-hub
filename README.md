@@ -24,6 +24,7 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub"><img src="https://img.shields.io/ossf-scorecard/github.com/441777523/gemini-local-master-hub?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard" /></a>
   <a href="https://github.com/Piebald-AI/awesome-gemini-cli"><img src="https://img.shields.io/badge/Awesome-Gemini%20CLI-8b5cf6?style=flat-square&logo=googlegemini&logoColor=white" alt="Awesome Gemini CLI" /></a>
   <a href="https://github.com/TensorBlock/awesome-mcp-servers"><img src="https://img.shields.io/badge/Awesome-MCP%20Servers-0ea5e9?style=flat-square" alt="Awesome MCP Servers" /></a>
+  <a href="https://github.com/toolsdk-ai/toolsdk-mcp-registry/blob/main/packages/coding-agents/gemini-local-master-hub.json"><img src="https://img.shields.io/badge/ToolSDK-MCP%20Registry-14b8a6?style=flat-square" alt="ToolSDK MCP Registry" /></a>
 </p>
 
 <p>
@@ -50,7 +51,7 @@
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`**（最高安全等级） | 本地高权限系统操控类 MCP 仍通过安全审计获评 **`A`**，且支持本地免登录直用（`high access, no sign-in`） |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **作者认证（Claimed）· License `A` · TDQS `B` (`3.2/5.0`)** | 容器自动探测已通过：开源合规 **`A`**、功能完备度 **`4/5`**、命名规范性 **`4/5`**、质量 **`B`**、维护 **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **实时动态安全评分（已接入 CodeQL SAST & Dependabot）** | `Vulnerabilities`、`SAST`、`Security-Policy`、`Token-Permissions`、`Dependency-Update-Tool`、`Binary-Artifacts`、`Dangerous-Workflow`、`License` 均获 **`10/10`** |
-| **GitHub Awesome 精选榜与生态目录** | **4 个 Awesome 榜正式合入 + 多站收录** | 已收录于 [Piebald-AI/awesome-gemini-cli](https://github.com/Piebald-AI/awesome-gemini-cli)、[TensorBlock/awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers)、[MobinX/awesome-mcp-list](https://github.com/MobinX/awesome-mcp-list)、[Sagargupta16/awesome-mcp-servers](https://github.com/Sagargupta16/awesome-mcp-servers)，以及 Glama / mcprush / FindMCP / AgentAtlas |
+| **GitHub Awesome 精选榜与生态目录** | **4 个 Awesome 榜正式合入 + 多站收录** | 已收录于 [Piebald-AI/awesome-gemini-cli](https://github.com/Piebald-AI/awesome-gemini-cli)、[TensorBlock/awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers)、[MobinX/awesome-mcp-list](https://github.com/MobinX/awesome-mcp-list)、[Sagargupta16/awesome-mcp-servers](https://github.com/Sagargupta16/awesome-mcp-servers)，以及 [ToolSDK MCP Registry](https://github.com/toolsdk-ai/toolsdk-mcp-registry/blob/main/packages/coding-agents/gemini-local-master-hub.json) / Glama / mcprush / FindMCP / AgentAtlas |
 
 ### 支持哪些客户端？
 - **Gemini 网页版（Web）**：✅ 完整支持（`gemini.google.com`）
