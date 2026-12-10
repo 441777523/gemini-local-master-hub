@@ -4,7 +4,7 @@
   "mcpName": "io.github.441777523/gemini-local-master-hub",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "description": "Universal cross-platform (Windows/macOS/Linux) Streamable HTTP, OpenAPI 3.1 & stdio MCP hub (53 tools) for Gemini, Meta Muse, Today, Manus Cue, Claude, ChatGPT & any cloud AI: multi-client routing & locks, run_pipeline, persistent UTF-8 terminal, P95 metrics, OAuth 2.1+PIN, Secret Shield, Studio UI & desktop/browser control.",
+  "description": "Turn Gemini Web, Desktop & Mobile into your full local PC dev & automation agent (53 tools, Windows/macOS/Linux) — also works with Meta Muse, Today, Manus Cue, Claude, ChatGPT & OpenAPI clients: auto-rollback edits, run_pipeline, persistent UTF-8 terminal, browser/desktop control & Studio UI.",
   "bin": {
     "gemini-local-master-hub": "./run-all.mjs",
     "gemini-local-master-hub-server": "./server.mjs"

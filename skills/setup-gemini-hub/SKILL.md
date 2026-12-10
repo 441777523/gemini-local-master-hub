@@ -1,6 +1,6 @@
 ---
 name: setup-gemini-hub
-description: Install, configure, and verify Gemini Local Master Hub v1.7.0 (Windows / macOS / Linux) — giving Gemini Web/Desktop & MCP clients full local file/shell access, Tailscale Funnel or Cloudflare Tunnel permanent HTTPS, binary SecretPath (with 1-click lock rotation) or strict OAuth 2.1 + PIN auth, loopback Admin Console (:28791), Secret Shield & Sensitive Path Guard, user-selectable multi-agent dispatch, cua-driver 0.73.1+ GUI control, and WinRT OCR / .NET template matching.
+description: Install, configure, and verify Gemini Local Master Hub v2.0.0 (Windows / macOS / Linux, 53 tools across 9 selectable groups) — turning Gemini Web/Desktop/Mobile (plus Meta Muse, Today, Manus Cue, Claude, ChatGPT & OpenAPI clients) into a full local PC dev & automation agent with Tailscale Funnel / Cloudflare Tunnel / ngrok, SecretPath or OAuth 2.1 + PIN auth, loopback Studio Admin Console (:28791) with P95 metrics & Checkpoints, declarative pipelines, persistent UTF-8 terminals, multi-agent dispatch, external MCP aggregation, cua-driver 0.73.1+ GUI control, and offline OCR.
 ---
 
 # Setup Gemini Local Master Hub
@@ -10,7 +10,7 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
 ## Prerequisites to Check First
 
 1. **Node.js 20+**: verify with `node -v`.
-2. **Tunnel (pick one for remote HTTP MCP)**: [Tailscale](https://tailscale.com/) (`--tailscale` for free permanent `*.ts.net` HTTPS, zero domain required) OR `cloudflared` (`hub/bin/cloudflared.exe` or on `PATH`). Not required for `--stdio` or `--local`.
+2. **Tunnel (pick one for remote HTTP MCP)**: [Tailscale](https://tailscale.com/) (`--tailscale` for free permanent `*.ts.net` HTTPS, zero domain required), `cloudflared` (`hub/bin/cloudflared.exe` or on `PATH`), or `ngrok` (`--ngrok`). Not required for `--stdio` or `--local`. You can also run `npx -y gemini-local-master-hub doctor` anytime for a 7-point health check.
 3. **cua-driver 0.73.1+ (Windows GUI / CUA browser optional)**: on Windows, verify `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe --version` and `cua-driver doctor`. If missing or `< 0.71.0`, guide/install the standalone `cua-driver` release first (older `0.36.x` builds break Windows UIAutomation and lack `run_steps`; `0.73.1+` unlocks `browser_set_input_files`, `health_report`, literal typing and screenshot clipping). On macOS / Linux, core code, shell, DevTools browser, OAuth 2.1, Admin UI, and multi-agent dispatch work without `cua-driver`.
 
 ## Step-by-Step Installation
@@ -65,7 +65,7 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    ```
    Confirm:
    - `/health` returns `ok: true` and `version`
-   - `tools/list` returns all 48 tools (including `run_script` and `dispatch_agent`)
+   - `tools/list` returns all 53 tools (including `run_pipeline`, `terminal_session`, `system_inspect`, `browser_ask_user`, `mcp_hub`, `run_script`, and `dispatch_agent` — unless trimmed via `enabledToolGroups`)
    - `desktop_list_windows` returns `> 0` visible windows
    - `desktop_ocr_find` returns detected lines and `(cx, cy)` coordinates
    - `dispatch_agent(list)` shows exactly the agents the user chose as `enabledAgents`

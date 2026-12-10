@@ -2,18 +2,18 @@
 
 ## Supported Versions
 
-Security fixes are released on the latest `1.x` minor version:
+Security fixes are released on the latest `2.x` minor version:
 
 | Version | Supported |
 | :--- | :--- |
-| `1.7.x` (latest) | :white_check_mark: |
-| `< 1.7.0` | :x: Please upgrade to the latest release |
+| `2.0.x` (latest) | :white_check_mark: |
+| `< 2.0.0` | :x: Please upgrade to the latest release |
 
 ## Built-In Security Boundaries
 
 Gemini Local Master Hub is designed strictly for **personal single-machine use** with defense-in-depth defaults:
-- **Path isolation**: `allowAllPaths: false` by default, restricted to `allowedRoots` with `fs.realpathSync` symlink/junction escape checks and a hard **Sensitive Path Guard** (blocking `.ssh`, `.aws`, `.gnupg`, AI CLI credential stores, browser credential DBs, and hub secret files).
-- **Binary HTTP Auth**: High-entropy `SecretPath` (timing-safe comparison, per-IP 403 rate limiting, 1-click lock rotation) or strict **OAuth 2.1 + PKCE S256 + One-Time Local PIN** (hash-only disk storage `0600`).
+- **Path isolation**: `allowAllPaths: false` by default, restricted to `allowedRoots` with `fs.realpathSync.native` symlink/junction/8.3 short-path checks, Windows `\\?\` / `\\.\` & NTFS `::$DATA` guards, and a hard **Sensitive Path Guard** (blocking `.ssh`, `.aws`, `.gnupg`, AI CLI credential stores, browser credential DBs, and hub secret files).
+- **Binary HTTP Auth & 3-Tier Profiles**: High-entropy `SecretPath` (timing-safe comparison, global + per-IP 403 rate limiting, 1-click lock rotation) or strict **OAuth 2.1 + PKCE S256 + One-Time Local PIN** (hash-only disk storage `0600`), plus `power`/`standard`/`readonly` profiles and emergency `pauseWrites` (`423 Locked`).
 - **Secret Shield**: Automatic redaction of keys, tokens, JWTs, PEM private keys, and `.env` secrets in MCP tool outputs and JSONL audit logs.
 - **Loopback-Only Admin Console**: Bound strictly to `127.0.0.1:28791` with Host/proxy/CSRF checks so it can never be exposed through a tunnel.
 

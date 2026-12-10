@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v1.7.0 架构总览">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v2.0.0 架构总览">
   <defs>
     <linearGradient id="hubGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#1E3A8A"/>
@@ -41,22 +41,22 @@
   <!-- Clients card -->
   <g filter="url(#cardShadow)">
     <rect x="32" y="30" width="448" height="82" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
-    <text x="52" y="57" class="sans title">Gemini 网页版 / 桌面端 / 手机端 · 通用 MCP 客户端</text>
-    <text x="52" y="79" class="sans sub">Custom Apps 远程公网接入，或任意桌面 IDE 通过 npx --stdio 直连</text>
-    <text x="52" y="98" class="mono line-sm" style="font-size:10.3px" fill="#1D4ED8">gemini.google.com · Gemini Desktop · npx gemini-local-master-hub --stdio</text>
+    <text x="52" y="57" class="sans title">Gemini（主力）· Meta Muse · Today · Cue · Claude · GPT</text>
+    <text x="52" y="79" class="sans sub">网页/桌面/手机远程直连 · 内建 OpenAPI 3.1 · 本地 --stdio</text>
+    <text x="52" y="98" class="mono line-sm" style="font-size:10.3px" fill="#1D4ED8">gemini.google.com · /openapi.json · npx gemini-local-master-hub --stdio</text>
   </g>
 
-  <!-- Horizontal arrow: Clients -> Cloudflare Tunnel -->
+  <!-- Horizontal arrow: Clients -> Tunnel -->
   <line x1="480" y1="71" x2="632" y2="71" stroke="#2563EB" stroke-width="2" marker-end="url(#arrowBlue)"/>
-  <rect x="492" y="55" width="128" height="22" rx="11" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
-  <text x="556" y="70" text-anchor="middle" class="mono badge-txt" fill="#1E40AF">Streamable HTTP</text>
+  <rect x="488" y="55" width="136" height="22" rx="11" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
+  <text x="556" y="70" text-anchor="middle" class="mono badge-txt" fill="#1E40AF">MCP / OpenAPI 3.1</text>
 
   <!-- Tunnel & Auth card -->
   <g filter="url(#cardShadow)">
     <rect x="640" y="30" width="448" height="82" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-    <text x="660" y="57" class="sans title">Tailscale Funnel / Cloudflare Tunnel（零域名固定 HTTPS）</text>
-    <text x="660" y="79" class="mono line-sm" fill="#92400E">默认 SecretPath 一键换锁 · 可选严格 OAuth 2.1 + 本地 PIN</text>
-    <text x="660" y="98" class="sans sub">常量时间鉴权 · 按源 IP 限流 · 防伪造头 · 守护进程退避重连</text>
+    <text x="660" y="57" class="sans title">Tailscale Funnel / Cloudflare / ngrok（永久 HTTPS）</text>
+    <text x="660" y="79" class="mono line-sm" fill="#92400E">SecretPath 一键换锁 · OAuth 2.1 + PIN · 独立多端路由</text>
+    <text x="660" y="98" class="sans sub">全局+按源 IP 限流 · 防抢资源锁 · 显式 CORS · 断网自动重连</text>
   </g>
 
   <!-- Vertical connectors into Hub -->
@@ -80,16 +80,16 @@
     </g>
     <text x="110" y="182" class="sans hero-title">Gemini Local Master Hub</text>
     <rect x="342" y="164" width="64" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.2"/>
-    <text x="374" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v1.7.0</text>
-    <rect x="414" y="164" width="76" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
-    <text x="452" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">48 个工具</text>
-    <rect x="498" y="164" width="140" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
-    <text x="568" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Win / macOS / Linux</text>
-    <rect x="646" y="164" width="144" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
-    <text x="718" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Studio 控制台 :28791</text>
-    <rect x="798" y="164" width="150" height="22" rx="11" fill="#10B981" fill-opacity="0.34" stroke="#A7F3D0" stroke-opacity="0.65" stroke-width="1"/>
-    <text x="873" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Secret Shield + 审计</text>
-    <text x="110" y="206" class="sans hero-sub">跨平台 Node.js MCP · 敏感目录红线 · 只读/禁 Shell 热开关 · 17 只读注解 · 模糊改码回执 · 三端防休眠锁</text>
+    <text x="374" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v2.0.0</text>
+    <rect x="414" y="164" width="84" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
+    <text x="456" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">53 工具·9组</text>
+    <rect x="506" y="164" width="136" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="574" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Win / macOS / Linux</text>
+    <rect x="650" y="164" width="152" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="726" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Studio :28791 + P95</text>
+    <rect x="810" y="164" width="166" height="22" rx="11" fill="#10B981" fill-opacity="0.34" stroke="#A7F3D0" stroke-opacity="0.65" stroke-width="1"/>
+    <text x="893" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">三档权限 + 急停安全锁</text>
+    <text x="110" y="206" class="sans hero-sub">9 大分组按需裁剪 · 拼写纠错 · 防呆热重载 · 改码自动回滚 + Checkpoints · 敏感路径与 Win 特殊路径防越狱</text>
   </g>
 
   <!-- Distribution bus from Hub to Module Cards -->
@@ -105,55 +105,55 @@
   <path d="M 918 434 L 918 446" stroke="#EA580C" stroke-width="1.6" marker-end="url(#arrowBlue)"/>
 
   <!-- ==================== TIER 3: ROW A (2 WIDE CARDS) ==================== -->
-  <!-- Module 1: Code, Search & Diagnostics (16 tools) -->
+  <!-- Module 1: Code, Pipeline & System Inspect (17 tools: core 14 + git 3) -->
   <g filter="url(#cardShadow)">
     <rect x="32" y="264" width="516" height="156" rx="12" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
     <rect x="32" y="264" width="516" height="36" rx="12" fill="#EFF6FF"/>
     <rect x="32" y="288" width="516" height="12" fill="#EFF6FF"/>
     <line x1="32" y1="300" x2="548" y2="300" stroke="#DBEAFE" stroke-width="1"/>
-    <text x="48" y="288" class="sans title" fill="#1E3A8A">1. 代码读写、搜索大纲与工程体检</text>
+    <text x="48" y="288" class="sans title" fill="#1E3A8A">1. 代码读写、多步连跑与系统体检</text>
     <rect x="472" y="272" width="62" height="20" rx="10" fill="#2563EB"/>
-    <text x="503" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">16 工具</text>
+    <text x="503" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">17 工具</text>
 
-    <text x="48" y="324" class="mono line">project_bootstrap · list_dir · code_outline · batch_outline</text>
-    <text x="48" y="347" class="mono line">read_file (&gt;10MB 流式) · batch_read (公平配额) · write_file</text>
-    <text x="48" y="370" class="mono line">edit_file / batch_edit (模糊容错+回执) · find_files · grep/batch_search</text>
-    <text x="48" y="393" class="mono line">fs_manage (回收站+restore_backup) · git_inspect · git_action</text>
-    <text x="48" y="412" class="sans line-sm">亮点：检测到本机 rg.exe 自动加速检索 · project_diagnostics (tsc/eslint/node)</text>
+    <text x="48" y="324" class="mono line">run_pipeline (1-15步连跑) · system_inspect (7项免Shell体检)</text>
+    <text x="48" y="347" class="mono line">read/batch_read · code/batch_outline · find/grep/batch_search</text>
+    <text x="48" y="370" class="mono line">edit/batch_edit (验错自动回滚+Checkpoint) · write_file</text>
+    <text x="48" y="393" class="mono line">fs_manage (回收站+整批还原) · project_bootstrap · git_inspect/action</text>
+    <text x="48" y="412" class="sans line-sm">亮点：公平配额不饿死 · 行数口径统一 · 有 rg.exe 自动加速</text>
   </g>
 
-  <!-- Module 2: Multi-Agent Master Brain & Scripts (15 tools) -->
+  <!-- Module 2: Persistent Terminal, Multi-Agent & External MCP (18 tools) -->
   <g filter="url(#cardShadow)">
     <rect x="572" y="264" width="516" height="156" rx="12" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.5"/>
     <rect x="572" y="264" width="516" height="36" rx="12" fill="#F5F3FF"/>
     <rect x="572" y="288" width="516" height="12" fill="#F5F3FF"/>
     <line x1="572" y1="300" x2="1088" y2="300" stroke="#EDE9FE" stroke-width="1"/>
-    <text x="588" y="288" class="sans title" fill="#4C1D95">2. 多智能体总指挥、脚本执行与共享记忆</text>
+    <text x="588" y="288" class="sans title" fill="#4C1D95">2. 持久中文终端、多 AI 总指挥与外部插件</text>
     <rect x="1012" y="272" width="62" height="20" rx="10" fill="#7C3AED"/>
-    <text x="1043" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">15 工具</text>
+    <text x="1043" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">18 工具</text>
 
-    <text x="588" y="324" class="mono line">dispatch_agent (用户自选 Claude/Codex/Cline/DSH/Aider/自定义 CLI)</text>
-    <text x="588" y="347" class="mono line">dispatch_antigravity · dispatch_gemini_cli (OAuth + API Key)</text>
-    <text x="588" y="370" class="mono line">run_script (免 Shell Node/Python) · run_shell (保头尾溢盘) · run_checks</text>
-    <text x="588" y="393" class="mono line">wait_task (any/all) · get_task_status · list_tasks · cancel_task</text>
-    <text x="588" y="412" class="sans line-sm">含：local_memory (限量互通) · 本机 SKILL.md 发现 · manage_process · cocos_build</text>
+    <text x="588" y="324" class="mono line">terminal_session (PS UTF-8零乱码/Bash/Python/Node 持久终端)</text>
+    <text x="588" y="347" class="mono line">dispatch_agent (Claude/Codex/Cline/DSH/Aider/Agy/Gemini CLI)</text>
+    <text x="588" y="370" class="mono line">mcp_hub (聚合外部 stdio MCP · 一键挂 ast-grep/serena/context7)</text>
+    <text x="588" y="393" class="mono line">run_script · run_shell · run_checks · wait/list/cancel_task</text>
+    <text x="588" y="412" class="sans line-sm">含：local_memory 跨端共享备忘 · project_diagnostics · manage_process · cocos_build</text>
   </g>
 
   <!-- ==================== TIER 4: ROW B (3 EQUAL CARDS) ==================== -->
-  <!-- Module 3: Dual-Stack Browser (2 tools) -->
+  <!-- Module 3: Dual-Stack Browser & Human Handoff (3 tools) -->
   <g filter="url(#cardShadow)">
     <rect x="32" y="452" width="340" height="140" rx="12" fill="#FFFFFF" stroke="#A5F3FC" stroke-width="1.5"/>
     <rect x="32" y="452" width="340" height="34" rx="12" fill="#ECFEFF"/>
     <rect x="32" y="474" width="340" height="12" fill="#ECFEFF"/>
     <line x1="32" y1="486" x2="372" y2="486" stroke="#CFFAFE" stroke-width="1"/>
-    <text x="46" y="474" class="sans title" fill="#164E63">3. 双栈浏览器深度接管</text>
+    <text x="46" y="474" class="sans title" fill="#164E63">3. 双栈浏览器 + 人工接力</text>
     <rect x="304" y="459" width="56" height="20" rx="10" fill="#0891B2"/>
-    <text x="332" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">2 工具</text>
+    <text x="332" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">3 工具</text>
 
-    <text x="46" y="509" class="mono line" fill="#0E7490">browser_cua (cua-driver 0.73.1+)</text>
-    <text x="46" y="529" class="sans line-sm">拟人操作 · 网页上传文件 · 指针悬停 · 截图裁剪</text>
-    <text x="46" y="555" class="mono line" fill="#0E7490">browser_devtools (33 动作全覆盖)</text>
-    <text x="46" y="575" class="sans line-sm">9222 附着 / 隔离重试 · DOM/JS · Lighthouse · 抓包</text>
+    <text x="46" y="509" class="mono line" fill="#0E7490">browser_devtools (33 动作·分标签页)</text>
+    <text x="46" y="529" class="sans line-sm">多 AI 按端隔离标签页 · 查报错/抓包/Lighthouse</text>
+    <text x="46" y="555" class="mono line" fill="#0E7490">browser_cua · browser_ask_user</text>
+    <text x="46" y="575" class="sans line-sm">拟人操控与上传 · 遇登录/2FA 弹桌面提醒接手</text>
   </g>
 
   <!-- Module 4: Windows Desktop GUI Control (12 tools) -->
@@ -166,10 +166,10 @@
     <rect x="656" y="459" width="62" height="20" rx="10" fill="#059669"/>
     <text x="687" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">12 工具</text>
 
-    <text x="404" y="509" class="mono line" fill="#047857">cua-driver 0.73.1+ 常驻桥接</text>
-    <text x="404" y="529" class="sans line-sm">窗口枚举 · UIA 控件树 · 静默点击/拖拽/原样输入</text>
+    <text x="404" y="509" class="mono line" fill="#047857">cua-driver 0.73.1+ 共享管道复用</text>
+    <text x="404" y="529" class="sans line-sm">窗口/UIA 完整不丢树 · 点击/拖拽/原样输入</text>
     <text x="404" y="555" class="mono line" fill="#047857">desktop_clipboard · desktop_run_steps</text>
-    <text x="404" y="575" class="sans line-sm">剪贴板文本/图/文件 · 连招 · 窗口控制 · 驱动体检</text>
+    <text x="404" y="575" class="sans line-sm">剪贴板图文文件 · 多步连招 · 防多端抢占锁</text>
   </g>
 
   <!-- Module 5: Local Vision (3 tools) -->
@@ -183,11 +183,11 @@
     <text x="1048" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">3 工具</text>
 
     <text x="762" y="509" class="mono line" fill="#C2410C">desktop_ocr_find</text>
-    <text x="892" y="509" class="sans line-sm">WinRT 离线中英 OCR</text>
+    <text x="888" y="509" class="sans line-sm">WinRT/Vision/tesseract</text>
     <text x="762" y="534" class="mono line" fill="#C2410C">desktop_find_image</text>
-    <text x="905" y="534" class="sans line-sm">.NET C# NCC 找图</text>
+    <text x="902" y="534" class="sans line-sm">.NET C# NCC 找图</text>
     <text x="762" y="559" class="mono line" fill="#C2410C">vision_inspect</text>
-    <text x="876" y="559" class="sans line-sm">区域裁剪 + 像素坐标</text>
-    <text x="762" y="580" class="sans line-sm">专治 Canvas/游戏界面 · curl -K 隐藏密钥</text>
+    <text x="874" y="559" class="sans line-sm">区域裁剪 + 独立代理</text>
+    <text x="762" y="580" class="sans line-sm">专治自绘/游戏界面 · curl -K 隐密钥 · 报错透传</text>
   </g>
 </svg>

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v1.7.0 Architecture Overview">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 622" width="1120" height="622" role="img" aria-label="Gemini Local Master Hub v2.0.0 Architecture Overview">
   <defs>
     <linearGradient id="hubGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#1E3A8A"/>
@@ -37,20 +37,20 @@
   <!-- TIER 1: CLIENTS & TUNNEL -->
   <g filter="url(#cardShadow)">
     <rect x="32" y="30" width="448" height="82" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
-    <text x="52" y="56" class="sans title">Gemini Web / Desktop / Mobile · Stdio MCP Clients</text>
-    <text x="52" y="77" class="sans sub">Remote via Gemini Custom Apps, or local via npx --stdio</text>
-    <text x="52" y="97" class="mono line-sm" style="font-size:10.3px" fill="#1D4ED8">gemini.google.com · Gemini Desktop · npx gemini-local-master-hub --stdio</text>
+    <text x="52" y="56" class="sans title">Gemini (Hero) · Meta Muse · Today · Cue · Claude · GPT</text>
+    <text x="52" y="77" class="sans sub">Remote MCP &amp; OpenAPI 3.1 REST, or local npx --stdio</text>
+    <text x="52" y="97" class="mono line-sm" style="font-size:10.3px" fill="#1D4ED8">gemini.google.com · /openapi.json · npx gemini-local-master-hub --stdio</text>
   </g>
 
   <line x1="480" y1="71" x2="632" y2="71" stroke="#2563EB" stroke-width="2" marker-end="url(#arrowBlue)"/>
-  <rect x="492" y="55" width="128" height="22" rx="11" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
-  <text x="556" y="70" text-anchor="middle" class="mono badge-txt" fill="#1E40AF">Streamable HTTP</text>
+  <rect x="488" y="55" width="136" height="22" rx="11" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
+  <text x="556" y="70" text-anchor="middle" class="mono badge-txt" fill="#1E40AF">MCP / OpenAPI 3.1</text>
 
   <g filter="url(#cardShadow)">
     <rect x="640" y="30" width="448" height="82" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-    <text x="660" y="56" class="sans title">Tailscale Funnel / Cloudflare Tunnel (Permanent HTTPS)</text>
-    <text x="660" y="77" class="mono line-sm" fill="#92400E">SecretPath (1-Click Rotate) · Optional OAuth 2.1 + PIN</text>
-    <text x="660" y="97" class="sans sub">Timing-safe auth · Per-IP rate limit · Trusted host · Auto-reconnect</text>
+    <text x="660" y="56" class="sans title">Tailscale Funnel / Cloudflare / ngrok (Permanent HTTPS)</text>
+    <text x="660" y="77" class="mono line-sm" fill="#92400E">SecretPath (1-Click Rotate) · OAuth 2.1 + PIN · Multi-Route</text>
+    <text x="660" y="97" class="sans sub">Global+IP rate limit · Resource locks · Explicit CORS · Auto-reconnect</text>
   </g>
 
   <path d="M 256 112 L 256 144" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrowSlate)"/>
@@ -70,16 +70,16 @@
     </g>
     <text x="110" y="182" class="sans hero-title">Gemini Local Master Hub</text>
     <rect x="342" y="164" width="64" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.2"/>
-    <text x="374" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v1.7.0</text>
-    <rect x="414" y="164" width="76" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
-    <text x="452" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">48 Tools</text>
-    <rect x="498" y="164" width="140" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
-    <text x="568" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Win / macOS / Linux</text>
-    <rect x="646" y="164" width="128" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
-    <text x="710" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Admin UI :28791</text>
-    <rect x="782" y="164" width="154" height="22" rx="11" fill="#10B981" fill-opacity="0.34" stroke="#A7F3D0" stroke-opacity="0.65" stroke-width="1"/>
-    <text x="859" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">Secret Shield + Audit</text>
-    <text x="110" y="206" class="sans hero-sub">Cross-Platform Node.js MCP · Sensitive Path Guard · Live Read-Only/No-Shell · 17 ReadOnly Hints · Fuzzy Edits &amp; Wake Lock</text>
+    <text x="374" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">v2.0.0</text>
+    <rect x="414" y="164" width="90" height="22" rx="11" fill="#38BDF8" fill-opacity="0.32" stroke="#BAE6FD" stroke-opacity="0.6" stroke-width="1"/>
+    <text x="459" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">53 Tools·9 Grp</text>
+    <rect x="512" y="164" width="136" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="580" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Win / macOS / Linux</text>
+    <rect x="656" y="164" width="144" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.16" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="728" y="179" text-anchor="middle" class="mono badge-txt" fill="#FFFFFF">Studio :28791 + P95</text>
+    <rect x="808" y="164" width="166" height="22" rx="11" fill="#10B981" fill-opacity="0.34" stroke="#A7F3D0" stroke-opacity="0.65" stroke-width="1"/>
+    <text x="891" y="179" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">3-Tier Auth + Pause</text>
+    <text x="110" y="206" class="sans hero-sub">Toggleable Tool Groups · Spellcheck · Safe Hot-Reload · Auto-Rollback + Checkpoints · Hardened Win Path Guard</text>
   </g>
 
   <!-- Distribution bus -->
@@ -99,15 +99,15 @@
     <rect x="32" y="264" width="516" height="36" rx="12" fill="#EFF6FF"/>
     <rect x="32" y="288" width="516" height="12" fill="#EFF6FF"/>
     <line x1="32" y1="300" x2="548" y2="300" stroke="#DBEAFE" stroke-width="1"/>
-    <text x="48" y="287" class="sans title" fill="#1E3A8A">1. Code, Fair-Quota Batch &amp; Filesystem</text>
+    <text x="48" y="287" class="sans title" fill="#1E3A8A">1. Code, Safe Pipelines &amp; System Inspect</text>
     <rect x="466" y="272" width="68" height="20" rx="10" fill="#2563EB"/>
-    <text x="500" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">16 Tools</text>
+    <text x="500" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">17 Tools</text>
 
-    <text x="48" y="324" class="mono line">project_bootstrap · list_dir · code_outline · batch_outline</text>
-    <text x="48" y="347" class="mono line">read_file (&gt;10MB stream) · batch_read · write_file</text>
-    <text x="48" y="370" class="mono line">edit_file / batch_edit (fuzzy + receipts) · find_files · grep/batch_search</text>
-    <text x="48" y="393" class="mono line">fs_manage (trash + restore_backup) · git_inspect · git_action</text>
-    <text x="48" y="412" class="sans line-sm">Auto ripgrep acceleration when installed · project_diagnostics (tsc/eslint/node)</text>
+    <text x="48" y="324" class="mono line">run_pipeline (1-15 steps) · system_inspect (7 zero-shell checks)</text>
+    <text x="48" y="347" class="mono line">read/batch_read · code/batch_outline · find/grep/batch_search</text>
+    <text x="48" y="370" class="mono line">edit/batch_edit (rollbackOnFail + Checkpoints) · write_file</text>
+    <text x="48" y="393" class="mono line">fs_manage (trash + restore_checkpoint) · project_bootstrap · git_*</text>
+    <text x="48" y="412" class="sans line-sm">Fair-quota batching · unified line counts · auto ripgrep acceleration</text>
   </g>
 
   <g filter="url(#cardShadow)">
@@ -115,15 +115,15 @@
     <rect x="572" y="264" width="516" height="36" rx="12" fill="#F5F3FF"/>
     <rect x="572" y="288" width="516" height="12" fill="#F5F3FF"/>
     <line x1="572" y1="300" x2="1088" y2="300" stroke="#EDE9FE" stroke-width="1"/>
-    <text x="588" y="287" class="sans title" fill="#4C1D95">2. Multi-Agent Dispatch, Scripts &amp; Memory</text>
+    <text x="588" y="287" class="sans title" fill="#4C1D95">2. Persistent Terminal, Agents &amp; MCP Hub</text>
     <rect x="1006" y="272" width="68" height="20" rx="10" fill="#7C3AED"/>
-    <text x="1040" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">15 Tools</text>
+    <text x="1040" y="286" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">18 Tools</text>
 
-    <text x="588" y="324" class="mono line">dispatch_agent (user-picked Claude/Codex/Cline/DSH/Aider/custom)</text>
-    <text x="588" y="347" class="mono line">dispatch_antigravity · dispatch_gemini_cli (OAuth + API key)</text>
-    <text x="588" y="370" class="mono line">run_script (Node/Python) · run_shell (head+tail spill) · run_checks</text>
-    <text x="588" y="393" class="mono line">wait_task (any/all) · get_task_status · list_tasks · cancel_task</text>
-    <text x="588" y="412" class="sans line-sm">Plus: local_memory (bounded) · local SKILL.md discovery · manage_process · cocos_build</text>
+    <text x="588" y="324" class="mono line">terminal_session (UTF-8 PowerShell/Bash/Python/Node REPL)</text>
+    <text x="588" y="347" class="mono line">dispatch_agent (Claude/Codex/Cline/DSH/Aider/Agy/Gemini CLI)</text>
+    <text x="588" y="370" class="mono line">mcp_hub (stdio MCP bridge · 1-click ast-grep/serena/context7)</text>
+    <text x="588" y="393" class="mono line">run_script · run_shell · run_checks · wait/list/cancel_task</text>
+    <text x="588" y="412" class="sans line-sm">Plus: cross-client local_memory · project_diagnostics · manage_process · cocos</text>
   </g>
 
   <!-- TIER 4: ROW B -->
@@ -132,14 +132,14 @@
     <rect x="32" y="452" width="340" height="34" rx="12" fill="#ECFEFF"/>
     <rect x="32" y="474" width="340" height="12" fill="#ECFEFF"/>
     <line x1="32" y1="486" x2="372" y2="486" stroke="#CFFAFE" stroke-width="1"/>
-    <text x="46" y="474" class="sans title" fill="#164E63">3. Dual-Stack Browser</text>
+    <text x="46" y="474" class="sans title" fill="#164E63">3. Dual-Stack Browser + Handoff</text>
     <rect x="300" y="459" width="60" height="20" rx="10" fill="#0891B2"/>
-    <text x="330" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">2 Tools</text>
+    <text x="330" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">3 Tools</text>
 
-    <text x="46" y="509" class="mono line" fill="#0E7490">browser_cua (cua-driver 0.73.1+)</text>
-    <text x="46" y="529" class="sans line-sm">Human-like actions · file upload · pointer · clip</text>
-    <text x="46" y="555" class="mono line" fill="#0E7490">browser_devtools (all 33 actions)</text>
-    <text x="46" y="575" class="sans line-sm">Auto 9222 attach · isolated retry · Lighthouse · traces</text>
+    <text x="46" y="509" class="mono line" fill="#0E7490">browser_devtools (33 ops · tabs)</text>
+    <text x="46" y="529" class="sans line-sm">Per-client tab isolation · DOM/JS · Lighthouse</text>
+    <text x="46" y="555" class="mono line" fill="#0E7490">browser_cua · browser_ask_user</text>
+    <text x="46" y="575" class="sans line-sm">Human-like actions · compliant 2FA/login alert</text>
   </g>
 
   <g filter="url(#cardShadow)">
@@ -151,10 +151,10 @@
     <rect x="652" y="459" width="66" height="20" rx="10" fill="#059669"/>
     <text x="685" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">12 Tools</text>
 
-    <text x="404" y="509" class="mono line" fill="#047857">cua-driver 0.73.1+ persistent bridge</text>
-    <text x="404" y="529" class="sans line-sm">Window list · UIA tree · click / drag / literal type</text>
+    <text x="404" y="509" class="mono line" fill="#047857">cua-driver 0.73.1+ shared pipe</text>
+    <text x="404" y="529" class="sans line-sm">Merged UIA text blocks · click/drag/literal type</text>
     <text x="404" y="555" class="mono line" fill="#047857">desktop_clipboard · desktop_run_steps</text>
-    <text x="404" y="575" class="sans line-sm">Text/image/file clipboard · macros · health_report</text>
+    <text x="404" y="575" class="sans line-sm">Text/image/file clipboard · macros · mutex lock</text>
   </g>
 
   <g filter="url(#cardShadow)">
@@ -167,11 +167,11 @@
     <text x="1046" y="473" text-anchor="middle" class="sans badge-txt" fill="#FFFFFF">3 Tools</text>
 
     <text x="762" y="509" class="mono line" fill="#C2410C">desktop_ocr_find</text>
-    <text x="892" y="509" class="sans line-sm">Offline WinRT OCR</text>
+    <text x="888" y="509" class="sans line-sm">WinRT/Vision/tesseract</text>
     <text x="762" y="534" class="mono line" fill="#C2410C">desktop_find_image</text>
     <text x="904" y="534" class="sans line-sm">.NET C# NCC match</text>
     <text x="762" y="559" class="mono line" fill="#C2410C">vision_inspect</text>
-    <text x="876" y="559" class="sans line-sm">Crop + pixel coords</text>
-    <text x="762" y="580" class="sans line-sm">Built for Canvas/games · curl -K header-only keys</text>
+    <text x="876" y="559" class="sans line-sm">Crop + visionProxyUrl</text>
+    <text x="762" y="580" class="sans line-sm">Canvas/games · curl -K keys · fallback errors</text>
   </g>
 </svg>

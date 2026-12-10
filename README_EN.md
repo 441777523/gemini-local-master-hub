@@ -4,9 +4,11 @@
 
 # Gemini Local Master Hub
 
-**One Cross-Platform Local Master Hub for Every Cloud AI — Gemini, Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI & Any MCP / OpenAPI Client**
+**Turn Gemini Web, Desktop & Mobile into Your Full Local PC Dev & Automation Agent — Antigravity-Grade Power on Your Own Machine**
 
-*Windows / macOS / Linux · 53 Tools (9 Selectable Groups) · Streamable HTTP + OpenAPI 3.1 + stdio · Multi-Client Anti-Collision · Declarative Pipelines · Persistent UTF-8 Terminal · Studio Admin UI*
+*Also works out of the box with Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI & any Remote MCP or OpenAPI client*
+
+*Windows / macOS / Linux · 53 Local Tools (9 Selectable Groups) · Free Permanent HTTPS · Loopback Studio Admin Console*
 
 <p>
   <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
@@ -35,11 +37,11 @@
 
 ---
 
-> **Universal cross-platform (Windows / macOS / Linux) local MCP & OpenAPI 3.1 Master Hub (`v2.0.0`, 53 tools across 9 groups) — turn Gemini (Web/Desktop/Mobile), Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI, Dify, or any cloud AI into an Antigravity-grade local engineering & desktop automation agent on one shared computer without collisions.**
+> **Give Gemini Web, Desktop, and Mobile real hands and eyes on your local computer (`v2.0.0`, 53 tools across 9 groups) — edit code with automatic rollback, keep persistent UTF-8 terminals open, chain multi-step local workflows in one round-trip, control Chrome & Windows apps, and dispatch big jobs to your local AI CLIs. Plus, plug in Meta Muse, Today, Manus Cue, Claude, ChatGPT, or Open WebUI to the exact same hub without collisions.**
 
-Out of the box, cloud AI products stay trapped in the cloud — they cannot read your local codebase, keep persistent interactive terminals/REPLs open, run multi-step local pipelines, inspect Chrome DevTools, control Windows desktop software, or coordinate multiple local CLI agents.
+Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot touch files on your disk, keep a terminal alive, run multi-step local tasks, inspect browser console errors, click desktop software, or coordinate the local coding agents already installed on your PC.
 
-**Gemini Local Master Hub (`v2.0.0`)** runs natively across **Windows, macOS, and Linux** in a clean **23-module (`hub/lib/` + `hub/tools/`) architecture**, exposing **53 local tools across 9 selectable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json` + `/rest/<tool>`), and standard **`--stdio`** — reachable anywhere via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, zero domain)**, **Cloudflare Tunnel**, or **`ngrok`**, and governed by a loopback-only **Studio Admin Console (`:28791`)** with **per-tool P95 latency metrics**.
+**Gemini Local Master Hub (`v2.0.0`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, and a browser-based **Studio Admin Console (`:28791`)** that stays strictly on localhost.
 
 ---
 
@@ -141,7 +143,7 @@ One local hub simultaneously serves all your cloud AI products — each with its
 
 ## Architecture Overview
 
-![Gemini Local Master Hub v1.7.0 Architecture Overview](./assets/architecture_en.svg)
+![Gemini Local Master Hub v2.0.0 Architecture Overview](./assets/architecture_en.svg)
 
 ---
 
@@ -168,10 +170,10 @@ One local hub simultaneously serves all your cloud AI products — each with its
 npx -y gemini-local-master-hub --stdio
 ```
 
-### Option B — Full HTTP MCP + Tailscale Funnel / Cloudflare Tunnel + Studio Admin UI (`:28791`)
+### Option B — Full HTTP MCP + Tailscale Funnel / Cloudflare Tunnel / ngrok + Studio Admin UI (`:28791`)
 1. **Prerequisites**:
    - [Node.js 20+](https://nodejs.org/)
-   - **Tunnel (pick one)**: [Tailscale](https://tailscale.com/) (`--tailscale` for free permanent `*.ts.net` HTTPS, zero domain required) OR [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) (Quick/Named Tunnel)
+   - **Tunnel (pick one)**: [Tailscale](https://tailscale.com/) (`--tailscale` for free permanent `*.ts.net` HTTPS, zero domain required), [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) (Quick/Named Tunnel), or [ngrok](https://ngrok.com/) (`--ngrok`)
    - *(Windows GUI optional)* Standalone **`cua-driver 0.73.1+`** (`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`)
    - *(Optional)* `GEMINI_API_KEY` (or separate `visionGeminiApiKey` / `geminiCliApiKey` in `hub/config.json`)
 2. **Clone & Initialize**:
@@ -189,7 +191,9 @@ npx -y gemini-local-master-hub --stdio
    cd gemini-local-master-hub
    ./scripts/setup.sh && ./scripts/start.sh --tailscale --open-ui
    ```
-   > `setup.ps1` / `setup.sh` generates a BOM-free `hub/config.json` defaulting to **Quick Direct URL (`SecretPath`)** with zero `.well-known` discovery conflicts. Open **`http://127.0.0.1:28791`** anytime to rotate the SecretPath lock in one click, toggle strict **OAuth 2.1 + PIN**, pick workspace folders, flip Read-Only / No-Shell switches, or enable local CLI agents (`claude`, `codex`, `dsh`, `gemini`…).
+   > `setup.ps1` / `setup.sh` generates a BOM-free `hub/config.json` defaulting to **Quick Direct URL (`SecretPath`)** with zero `.well-known` discovery conflicts. Open **`http://127.0.0.1:28791`** anytime to rotate the SecretPath lock in one click, toggle strict **OAuth 2.1 + PIN**, switch 3-tier profiles (`power`/`standard`/`readonly`) or hit emergency **Pause Writes**, toggle **9 tool groups**, inspect **per-tool P95 latency**, restore **edit Checkpoints**, attach `ast-grep`/`serena`/`context7` presets, or enable local CLI agents (`claude`, `codex`, `dsh`, `gemini`…).
+   >
+   > **Handy CLIs**: `npx -y gemini-local-master-hub doctor` (one-command health check) · `npx -y gemini-local-master-hub install-rule --agent antigravity` (also supports `claude` / `cursor`).
 3. **Verify End-to-End**:
    ```bash
    node ./scripts/verify.mjs
@@ -197,6 +201,9 @@ npx -y gemini-local-master-hub --stdio
 4. **Connect to Gemini & Enable "Always Allow"**:
    - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Connected Apps (Custom apps) → Add Custom App** and paste the URL from `hub/current-public-url.txt`.
    - Click into **`Gemini Local Master Hub`** under **Connected Apps** and set tool permissions to **Always allow** to avoid repeated confirmation prompts (re-enable once whenever tools are updated).
+5. **(Optional) Also Connect Meta Muse, Today, Manus Cue, Claude, ChatGPT or Open WebUI**:
+   - **Remote MCP clients (Meta Muse / Today / Manus Cue / Claude / ChatGPT Developer Mode)**: Add a dedicated client route in the Studio Admin Console (or reuse your main URL) and paste it into the client's Remote MCP settings; toggle only 2–3 tool groups if the client caps tool counts.
+   - **OpenAPI / Actions clients (ChatGPT Custom GPTs / Open WebUI / Dify)**: Point them directly to `<your-base-url>/openapi.json` to import your enabled tools with zero external adapters.
 
 ---
 

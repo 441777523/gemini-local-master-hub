@@ -4,9 +4,11 @@
 
 # Gemini Local Master Hub
 
-**一套跨平台本地中枢，通吃 Gemini、Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI 等所有云端 AI 产品 —— 瞬间解锁「本机 Antigravity（反重力）级全能开发代理 + 电脑中控大脑」**
+**让 Gemini 网页版 / 桌面端 / 手机端直接操作你的本地电脑 —— 一键拥有「本机 Antigravity（反重力）级」全能开发与自动化能力**
 
-*Windows / macOS / Linux 原生运行 · 53 个本地工具（9 大可选分组） · Streamable HTTP + OpenAPI 3.1 + stdio · 多端隔离防抢锁 · 声明式管道 & 持久 UTF-8 终端 · P95 指标 Studio 控制台*
+*同时原生兼容 Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI 等常见云端 AI，一台电脑一套服务全打通*
+
+*支持 Windows / macOS / Linux · 内置 53 个本地工具（9 大功能组按需开关）· 开箱即用可视控制台 · 免费永久公网直连*
 
 <p>
   <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
@@ -35,14 +37,20 @@
 
 ---
 
-> **53 个本地工具（9 大可按需裁剪分组）一次打通 —— 不止 Gemini，现在全面适用 Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI、Dify 等所有支持远程 MCP 或 OpenAPI 的云端 AI 产品！多端可同时接入同一台电脑不打架，既能写代码、开持久中文终端、跑多步管道、控双栈浏览器与桌面软件，也能当总指挥派活给本机任意 CLI 智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI）。**
+> **装上 Gemini Local Master Hub，网页版 / 桌面端 / 手机端 Gemini 直接长出「手和眼」：**
+> 你在对话里发一句话，它就能直接帮你查电脑、改代码（改错自动还原）、开不掉线的中文终端、操控浏览器和桌面软件，还能把重活直接派给你电脑里的 Claude Code / Codex / Antigravity / Gemini CLI 后台去干。
+> 而且不只 Gemini，只要你手里还有 **Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI** 等支持远程插件或接口的云端 AI，也能一人分一条专属入口一起连进来，互相不打架。
 
-平时使用 **Gemini、Meta Muse、Today、Manus Cue、Claude、ChatGPT** 等云端 AI 产品，它们都被困在云端对话框里——读不到硬盘里的代码、开不了持久化交互终端、跑不了脚本与多步本地管道、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
+平时用网页版或桌面版 **Gemini**，它只能隔着屏幕给你贴代码、出主意——碰不到你硬盘里的项目、跑不了终端和脚本、看不到网页报错、点不了桌面软件，也没法指挥你电脑里装的其他 AI 工具。
 
-**Gemini Local Master Hub（v2.0.0）** 采用全新 **23 模块（`hub/lib/` + `hub/tools/`）架构**，原生支持 **Windows / macOS / Linux 三端运行**，通过 **Streamable HTTP MCP**、内建 **OpenAPI 3.1 REST 出口（`/openapi.json` + `/rest/<tool>`）** 与标准 **`--stdio`** 三层出口，配合 **Tailscale Funnel（零域名免费固定 `*.ts.net` HTTPS）** / **Cloudflare Tunnel** / **`ngrok`**，为你的每一款云端 AI 提供独立隔离的本地超级中枢：
-- **多云端 AI 通吃 + 并发不打架**：通过 `clientPaths` 为 **Gemini / Muse / Today / Cue** 等各自分配独立入口、可选 Bearer Token、独立权限档位与 `enabledToolGroups` 工具分组裁剪（完美避开 20–30 工具上限）；叠加**桌面/浏览器防抢锁**、**Chrome DevTools 按端标签页隔离**与**跨端共享记忆交接（`MEMORY.handoff.md`）**；
-- **单兵作战 = 本机反重力**：拥有 **53 个本地工具**（公平配额批量读写/检索/大纲、声明式安全多步管道 `run_pipeline`、免 `node-pty` 持久 UTF-8 交互终端 `terminal_session`、零 Shell 系统体检 `system_inspect`、原子改码自动回滚 + Checkpoint、双栈浏览器调试 + `browser_ask_user` 人机接力、桌面 GUI 与离线视觉定位）；
-- **多端协同 = 总指挥 + 外部 MCP 聚合**：`dispatch_agent` 一键异步派活给本机自选 CLI 智能体；`mcp_hub` 聚合本机外部 stdio MCP，Studio 控制台内置一键挂载 `ast-grep` / `serena` / `context7` 模板与**单工具 P95 延迟看板**。
+**Gemini Local Master Hub（v2.0.0）** 原生支持 **Windows / macOS / Linux**，装在自己电脑上就能把 **53 个本地工具（9 大功能组）** 安全接进 Gemini，同时提供免费永久公网直连和本地网页控制台：
+
+- **像本机编程助手一样写代码、改完不怕翻车**：批量读文件、查代码结构、搜全项目、一次改多个文件；改完自动跑检查，一旦报错**自动恢复原状**，还支持在控制台点一下按钮整批回滚。
+- **一句顶十句，省时间也省对话额度**：支持**多步连跑**（一次指令连做「搜文件 → 读代码 → 改代码 → 跑测试」），减少公网来回等待；自带**不会断线的中文交互终端**（PowerShell / Bash / Python / Node），变量和上下文跨轮保留，彻底告别中文乱码。
+- **会看屏幕、会用浏览器，遇到登录会喊你**：既能读网页代码、看控制台报错、抓接口，也能像真人一样点按钮、填表单、操作电脑里的任意软件（支持离线识字和找图标）；遇到验证码或扫码登录，会弹桌面提醒请你接手，绝不乱点。
+- **当「总指挥」，把电脑里所有 AI 和工具串起来**：遇到大工程，可以让 Gemini 直接派活给你自己勾选的本机 AI（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 等），也能在控制台一键挂载第三方外部工具插件（`ast-grep` / `serena` / `context7` 等）。
+- **不止 Gemini，多款云端 AI 同用一台电脑不抢活**：支持给 **Gemini、Meta Muse、Today、Manus Cue、Claude、ChatGPT** 各自开一条独立链接，每条链接可单独勾选用哪些工具（轻松避开部分平台 20–30 个工具上限）；多个 AI 同时控浏览器会自动分标签页，操作桌面会自动排队防冲突，还会共享一份本地工作备忘录。
+- **所有安全开关都在本地网页里，点一下就能管**：打开本机管理台（`http://127.0.0.1:28791`，外网绝对打不开），就能选允许访问哪些文件夹、切权限档位（强力 / 仅改码禁命令 / 纯只读）、**一键暂停全部写入**、一键换连接密码、看哪个工具慢或报错，以及翻看每一条操作记录。
 
 ### 官方收录与第三方安全/质量评级
 
@@ -54,47 +62,42 @@
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **实时动态安全评分（已接入 CodeQL SAST & Dependabot）** | `Vulnerabilities`、`SAST`、`Security-Policy`、`Token-Permissions`、`Dependency-Update-Tool`、`Binary-Artifacts`、`Dangerous-Workflow`、`License` 均获 **`10/10`** |
 | **GitHub Awesome 精选榜与生态目录** | **4 个 Awesome 榜正式合入 + 多站收录** | 已收录于 [Piebald-AI/awesome-gemini-cli](https://github.com/Piebald-AI/awesome-gemini-cli)、[TensorBlock/awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers)、[MobinX/awesome-mcp-list](https://github.com/MobinX/awesome-mcp-list)、[Sagargupta16/awesome-mcp-servers](https://github.com/Sagargupta16/awesome-mcp-servers)，以及 [ToolSDK MCP Registry](https://github.com/toolsdk-ai/toolsdk-mcp-registry/blob/main/packages/coding-agents/gemini-local-master-hub.json) / Glama / mcprush / FindMCP / AgentAtlas |
 
-### 全平台云端 AI 兼容矩阵（一套中枢通吃）
+### 除了 Gemini，还能顺带接入哪些云端 AI？（一套服务全打通）
 
-| 云端 AI / 客户端 | 接入协议 | 实测亮点与接入方式 |
+| 云端 AI / 客户端 | 接入方式 | 大白话说明 |
 | :--- | :--- | :--- |
-| **Gemini（网页版 / 桌面端 / 手机端）** | 远程 MCP（Streamable HTTP） | 默认 SecretPath 一步直连（`Custom apps`）或 OAuth 2.1 + PIN；电脑开会话后手机 Gemini App 续聊生效，手机浏览器网页版可新开 MCP 会话 ✅ |
-| **Meta Muse** | 远程 MCP（Streamable HTTP） | 独立 `clientPaths.muse` 专属路由，自带 `[muse]` 身份、资源防抢锁、DevTools 独立标签页与共享记忆交接 ✅ |
-| **Today** | 远程 MCP（Streamable HTTP） | 原生适配 HTTPS Streamable HTTP，支持免填 Token 直连或连接卡片配专属 `Bearer Token` 双重鉴权 ✅ |
-| **Manus Cue** | 远程 MCP（Streamable HTTP） | 独立 `clientPaths.cue` 专属路由，可按需用 `enabledToolGroups` 裁剪工具省 60%+ 上下文 ✅ |
-| **Claude.ai（网页/手机）& ChatGPT（开发者模式）** | 远程 MCP（OAuth 2.1 + PIN / SecretPath） | 完整 RFC 9728 / 8414 / 7591 DCR + PKCE `S256` + 一次性本地 PIN 审批门禁 ✅ |
-| **ChatGPT Custom GPT Actions / Open WebUI / Dify / Coze** | 内建 **OpenAPI 3.1 REST** | 导入 `<专属地址>/openapi.json?groups=core,git,exec&maxOps=25`，自动走 `POST .../rest/<工具名>` 并复用全套安全与审计 ✅ |
-| **纯网页端 AI（通过浏览器扩展如 MCP-SuperAssistant）** | Streamable HTTP + 显式 CORS 白名单 | 在 `config.json -> allowedOrigins` 填入精确域名（拒绝 `*` 通配符）即可安全桥接 ✅ |
-| **本地 IDE / 桌面客户端（Cursor / Claude Desktop / VS Code / Antigravity）** | 标准 `--stdio` | `npx -y gemini-local-master-hub --stdio`（无需隧道，即开即用）✅ |
+| **Gemini（网页版 / 桌面端 / 手机端）** | 远程 MCP（主力推荐） | 默认链接粘贴进 Gemini「关联应用」就能直连；电脑开对话后手机 App 也能继续用，手机浏览器网页版可直接新开对话 ✅ |
+| **Meta Muse** | 远程 MCP | 给 Muse 开一条专属链接，自带独立标签页、桌面防抢锁和共享备忘录，和 Gemini 同用一台电脑不打架 ✅ |
+| **Today** | 远程 MCP | 直接填 HTTPS 远程地址即可连接，也支持在连接卡片里加专属密钥（Bearer Token）双重上锁 ✅ |
+| **Manus Cue** | 远程 MCP | 独立专属入口，可在控制台只勾选需要的工具分组，帮云端省下 60%+ 上下文额度 ✅ |
+| **Claude.ai（网页/手机）& ChatGPT（开发者模式）** | 远程 MCP（支持 OAuth 2.1 + 一次性 PIN） | 控制台一键切到 OAuth 模式，授权时输入电脑本机弹出的一次性 PIN 码放行 ✅ |
+| **ChatGPT Custom GPT / Open WebUI / Dify / Coze** | 内建 OpenAPI 3.1 接口 | 直接填 `<你的主地址>/openapi.json` 自动导入勾选的工具，不用额外部署转换器 ✅ |
+| **纯网页端 AI（配合扩展如 MCP-SuperAssistant）** | 远程接口 + 域名白名单 | 在配置里把网页域名加入白名单即可安全桥接（默认拒绝 `*` 通配符） ✅ |
+| **本地 IDE / 桌面端（Cursor / Claude Desktop / VS Code / Antigravity）** | 标准本地模式（`--stdio`） | 一行命令 `npx -y gemini-local-master-hub --stdio` 直接跑，不需要公网穿透 ✅ |
 
 ---
 
-### 装完之后，你的云端 AI 直接拥有哪些核心能力？（53 工具 · 9 大分组）
+### 装完之后，Gemini（及其他已连入 AI）都能干哪些实事？（53 工具 · 9 大分组）
 
-1. **反重力级本地编程、声明式管道、系统体检与工程校验（`core` 14 + `git` 3 = 17 工具）**
-   - **声明式多步编排（`run_pipeline`，安全版 Code Mode）**：零 `vm`/`eval` 风险，1 次公网往返串行执行 1–15 步工具调用，支持 `{{steps.<id>.json.field}}` 跨步插值（防原型链污染、防递归调用、精确区分成功/失败步数），大幅砍掉公网往返延迟与中间 Token；
-   - **零 Shell 硬件与系统体检（`system_inspect`）**：7 项纯只读体检（磁盘含小容量盘 MB 展示、目录体积、文件编码/精确行数/SHA-256、工具链含 `<hubDir>/bin/cloudflared` 检测、进程、监听端口与计划任务、整机硬件/GPU/代理概览）；
-   - **一键上手 + 水漫公平配额批量组合拳**：`project_bootstrap`、`batch_search`（10 查）、`batch_read`（10 文件含防 OOM/二进制跳过）、`batch_outline`（40 文件）、`edit_file`（原子落盘 + 缩进容错 + `expectedSha256`）与 `batch_edit`（`verify` 失败自动 `rollbackOnFail` + Checkpoint 一键回滚）；`read_file` / `batch_read` / `code_outline` / `file_stat` 行数口径 100% 统一。
-2. **持久交互终端、免 Shell 脚本与多智能体总指挥（`exec` 6 + `agents` 7 + `memory` 3 + `mcp_hub` 1 + `cocos` 1 = 18 工具）**
-   - **纯 Node 持久交互终端（`terminal_session`，免 `node-pty` 编译）**：支持 `powershell`（Windows 5.1 采用 UTF-8 Base64 帧循环 + 点源 `*>&1` 全流合并 + `-InputFormat Text`，**彻底根治中文乱码与 `#< CLIXML`，完整保留本地/全局变量、`Write-Error`、cmdlet 报错、`Write-Host` 与原生 `stderr`**）、`bash`（Windows 自动找 Git Bash）、`python`（UTF-8 REPL）与 `node` REPL，支持 `expectRegex` 提前就绪、600s 空闲回收与进程树清理；
-   - **可插拔多智能体派活（`dispatch_agent`）+ 外部 MCP 聚合（`mcp_hub`）**：支持按需勾选接入 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 或自定义 CLI；`mcp_hub` 聚合外部 stdio MCP（带进程树清理、递归自调用熔断、Admin Console 一键挂载 `+ ast-grep` / `+ serena` / `+ context7` 预设）；
-   - **免 Shell 脚本 & 并发任务**：`run_script`（Node CJS/ESM & Python）、`run_shell`、`run_checks`、`manage_process`（带 `localAddress` 去重的端口查询 + WMI 脱离启动）、`wait_task`（单/多任务 `any`/`all` + SSE 进度保活）、跨端共享记忆 `local_memory`（`MEMORY.md` + `MEMORY.handoff.md` 自动过滤临时目录噪点）。
-3. **双栈浏览器深度接管 + 人机接力（`browser` 3 工具）**
-   - **`browser_devtools`（全 33 动作 + 多端标签页隔离）**：自动附着 `127.0.0.1:9222` 或独立 Profile（撞锁自动 `--isolated` 重试），按 `clientId` 绑定并自动切回各云端 AI 专属标签页，全路径参数过 `resolvePathSafe`；
-   - **`browser_cua`（桥接 `cua-driver 0.73.1+`）**：拟人导航/点击/输入/下拉/弹窗/下载/上传文件；
-   - **`browser_ask_user`**：遇到 2FA / 登录 / 验证码时弹本机桌面提醒交由人工完成，绝不绕过安全校验。
-4. **Windows 全桌面操控与三套本地视觉定位（`desktop` 15 工具）**
-   - 12 个 `desktop_*` 窗口/UIA/键鼠/剪贴板/连招工具：自动复用本机共享管道 `\\.\pipe\cua-driver`（不重复拉起冗余悬浮窗），**所有多段文本块统一合并输出**（彻底解决云端客户端只显示最后一段导致 UIA 树丢失的问题）；
-   - `desktop_ocr_find`（Windows WinRT / macOS Apple Vision / Linux tesseract 离线 OCR）、`desktop_find_image`（纯 `.NET` C# NCC 模板找图）、`vision_inspect`（区域 `crop`、`visionProxyUrl` 独立代理、跨平台 `curl` 与兜底错误透传）。
-5. **网关级可观测、拼写纠错、防呆热重载与企业级安全**
-   - **Studio 控制台（`:28791`）**：新增**单工具调用量 / 错误率 / Avg / P95 / Max 延迟看板（`GET /api/metrics`）**、**9 大工具分组可视化开关**、**多端路由与资源锁实时查看/强释**、**Checkpoint 一键回滚**与**防呆热重载校验**（拒绝无鉴权 `secretPath` 与 `*` CORS 通配符，明确提示 `restartRequired` 项）；
-   - **工具拼写纠错**：调错工具名自动提示 Levenshtein 最相近候选（如 `reed_file` → `Did you mean: read_file, write_file, edit_file?`）；
-   - **深度安全硬化**：`SensitivePathGuard` 封堵 Windows `\\?\` / `\\.\` 设备前缀、NTFS `::$DATA` 备用数据流、8.3 短文件名（`realpathSync.native`）与悬空符号链接逃逸；全局+源 IP 双层鉴权限流；**23 / 23 自动化单元与端到端回归测试**。
-
-### 为什么选它？
-- **一库多用、三端通吃**：原生支持 **Windows / macOS / Linux**，既是标准 **Antigravity 插件**，也是自带 **Tailscale Funnel（零域名免费固定 `*.ts.net`）** / **Cloudflare Tunnel** 的 Streamable HTTP 服务，同时支持标准 **`npx --stdio`** 模式；
-- **零重型环境依赖**：无需装 Python / OpenCV / ripgrep 即可运行全部核心能力（若本机有 Python / ripgrep，自动启用加速与 Python 脚本支持）；
-- **企业级安全防线 + 本地可视化控制台**：零 OAuth 凭证窃取、零逆向反代；默认锁定 `allowedRoots` 目录白名单（含 `realpathSync` 符号链接/Junction 逃逸拦截）+ **二选一鉴权（一键换锁 `SecretPath` / 严格 `OAuth 2.1 + 一次性 PIN`）** + **Secret Shield 自动脱敏** + **敏感目录硬黑名单** + **仅限本机 `:28791` Studio 控制台** + 删除进回收站备份。
+1. **像本地 IDE 一样看代码、改代码、连跑多步任务（`core` 14 + `git` 3 = 17 工具）**
+   - **一次连跑多步（`run_pipeline`）**：一条指令顺序执行最多 15 步（比如「搜文件 → 读代码 → 改代码 → 跑检查」），不用在云端和电脑之间来回发十几次消息，省时间也省额度（零危险脚本执行，防递归死循环）；
+   - **免开黑框秒查电脑状态（`system_inspect`）**：一键查磁盘空间（连几 MB 的小盘也精准显示）、文件夹体积、文件编码/校验值、本机开发工具版本、进程、端口和计划任务；
+   - **改码带安全气囊**：批量读/搜/看大纲自动均分字数不怕爆窗口；改文件自动保换行符和编码、缩进差两格也能智能对上；批量改码支持**验证失败自动回滚**，每次改动都会留下检查点随时一键还原。
+2. **持久中文终端、脚本直跑与多 AI 总指挥（`exec` 6 + `agents` 7 + `memory` 3 + `mcp_hub` 1 + `cocos` 1 = 18 工具）**
+   - **不会断线的中文终端（`terminal_session`）**：同时支持 PowerShell、Bash / Git Bash、Python 和 Node 交互环境；装完直接能用（不用编译本地组件），Windows 中文输出与报错原样回显、零乱码，上一轮定义的变量下一轮接着用；
+   - **给电脑里其他 AI 派活（`dispatch_agent`）+ 外挂更多插件（`mcp_hub`）**：想让 Gemini 指挥谁就勾选谁（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 或自定义命令行）；还能把电脑里其他外部 MCP 插件一起聚进来，控制台一键挂载 `ast-grep` / `serena` / `context7`；
+   - **省心脚本与跨端记忆**：`run_script` 免引号转义直跑 Node / Python；`run_checks` 并行跑多条验收命令；`local_memory` 让 Gemini、Muse、Today、Cue 和本机 AI 共享一份项目备忘录（自动过滤临时测试垃圾）。
+3. **双栈浏览器控制 + 人工接力提醒（`browser` 3 工具）**
+   - **`browser_devtools`（33 项浏览器调试动作 + 按端分标签页）**：自动连上本机 Chrome 调试端口查页面、看报错、抓请求；多个 AI 同时连进来时，各自只操作自己的标签页，不会互相切走页面；
+   - **`browser_cua`**：像真人一样点击、输入、选下拉框、下载和上传文件；
+   - **`browser_ask_user`**：遇到扫码登录、双重验证或图形验证码时，弹电脑桌面通知请你手动处理，绝不越权绕过。
+4. **控制任意桌面软件 + 离线识字找图（`desktop` 15 工具）**
+   - 12 个桌面操控工具：自动复用本机已有的驱动通道（不重复多开悬浮窗），窗口控件树完整不丢内容，支持键鼠、拖拽、剪贴板图文文件和多步连招；
+   - 三套视觉方案：`desktop_ocr_find`（系统自带离线识字，Windows/macOS/Linux 全支持）、`desktop_find_image`（纯系统组件找固定图标）、`vision_inspect`（区域截图识图定位坐标，支持单独走代理且报错信息透明）。
+5. **一眼看懂的本地控制台与全套安全防线**
+   - **本机 Studio 控制台（`http://127.0.0.1:28791`）**：查看每个工具的调用次数、出错率和响应耗时（Avg / P95 / Max）、勾选开启哪些功能分组、管理多端入口和防抢锁、一键还原代码检查点，改配置时还会自动帮你防呆拦截危险设置；
+   - **拼错工具名自动提醒**：AI 偶尔拼错工具名时自动提示最相近的正确名字，少走冤枉路；
+   - **多层防越狱**：严防软链接、快捷方式和 Windows 各种偏门路径绕过目录白名单，全局+按来源双层防暴力试探，并配有 23 项自动化回归测试守护。
 
 ---
 
@@ -121,7 +124,7 @@
 
 ## 架构总览
 
-![Gemini Local Master Hub v1.7.0 架构总览](./assets/architecture.svg)
+![Gemini Local Master Hub v2.0.0 架构总览](./assets/architecture.svg)
 
 ---
 
@@ -174,17 +177,12 @@
 
 ---
 
-## 核心设计亮点
+## 为什么日常用着更省心
 
-- **零额外 Python / OpenCV / ripgrep 依赖**：
-  - `find_files` / `grep_search` / `edit_file` / `code_outline` 全部纯 Node.js 实现；
-  - `desktop_ocr_find` 直接调用 Windows 原生 `WinRT OCR`（中英文）；
-  - `desktop_find_image` 直接调用 Windows 原生 `.NET System.Drawing` 内联 C# 两阶段 NCC 找图；
-  - `vision_inspect` 自动读取 `GEMINI_API_KEY`（或独立 `visionGeminiApiKey`）与 Windows 系统代理，并通过临时 `curl -K` 配置以请求头传参避免密钥暴露。
-- **方案 A + 方案 B 双轨分工**：
-  - **方案 A（直连）**：精准改码、免 Shell 脚本执行、双栈浏览器调试、本地 OCR/找图/视觉坐标与桌面键鼠控制，一步到位。
-  - **方案 B（委派）**：复杂多步长流程、大型功能开发或重度视觉交互，异步派活给本机 Antigravity / Gemini CLI（0 公网延迟）。
-- **真桌面静默常驻 + 开机自启**：通过 Windows 交互式计划任务（`LogonType Interactive`）运行在 `WinSta0\Default` 真实桌面，彻底规避沙箱隔离桌面导致 `EnumWindows=0` / `BitBlt` 失败的坑。
+- **不用折腾复杂环境**：装个 Node.js 就能跑齐绝大多数核心能力——搜文件、改代码、看硬件状态、连跑多步任务、持久中文终端全部自带；Windows 下的离线识字和找图标也直接调系统原生能力，不用装 Python、OpenCV 或 ripgrep（如果电脑里已经装了，会自动启用加速）。
+- **小活自己秒干，大活派给本机 AI**：查文件、改小 Bug、查网页、点桌面，Gemini 直接一步做完；遇到几十个文件的大重构或重度工程任务，直接后台异步派给你电脑里的 Antigravity / Claude Code / Codex / Gemini CLI 慢慢跑，不卡当前对话。
+- **后台静默常驻，开机自动就绪**：Windows 下通过交互式计划任务运行在真实桌面会话里，不会出现「黑屏截不到图、找不到窗口」的毛病；自带断网自动重连与三端防休眠锁。
+- **小白也能看懂的一键体检**：内置 `doctor` 诊断命令，Node、配置、端口、三大隧道、Chrome 调试口和已启用 AI 缺哪项一眼报清。
 
 ---
 
@@ -194,33 +192,37 @@
 将本仓库安装为 Antigravity 插件后，直接对智能体说：
 > 「帮我按 `setup-gemini-hub` 技能在这台电脑上安装并验收 Gemini Local Master Hub」
 
-### 方式二：标准 stdio 模式（无需隧道）
-适用于支持本地 stdio MCP 的桌面客户端或 IDE：
+### 方式二：标准本地模式（无需公网穿透）
+适用于 Cursor、Claude Desktop、VS Code 等支持本地 `--stdio` MCP 的软件：
 ```powershell
 npx -y gemini-local-master-hub --stdio
 ```
 
-### 方式三：独立克隆 + 永久公网隧道（推荐用于 Gemini Web / Desktop / 手机）
+### 方式三：独立克隆 + 永久公网直连（推荐给 Gemini 网页版 / 桌面端 / 手机端）
 
-1. **前置软件**：
+1. **前置准备**：
    - 安装 [Node.js 20+](https://nodejs.org/)
-   - **公网穿透（二选一）**：安装 [Tailscale](https://tailscale.com/)（`--tailscale` 零域名免费永久 `*.ts.net` HTTPS），或下载 [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) 放到 `hub/bin/cloudflared.exe`（或加入 `PATH`）
-   - （Windows 桌面 GUI 可选）安装独立版 **`cua-driver 0.73.1+`**（默认路径 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`；macOS / Linux 核心代码、脚本、DevTools 与多智能体功能无需安装）
-   - （可选）如需使用 `vision_inspect` 或 `dispatch_gemini_cli`，配置用户环境变量 `GEMINI_API_KEY`（或分别在 `hub/config.json` 配置 `visionGeminiApiKey` / `geminiCliApiKey` 隔离配额）
-   - （可选）如需在 `run_script` 中使用 Python，可配置 `hub/config.json` 的 `pythonPath`（留空则自动查找系统 `python`）
+   - **公网穿透（三选一，不买域名也能用）**：
+     - **[Tailscale](https://tailscale.com/)（最推荐）**：开启 `--tailscale` 免费拿到永久固定的 `*.ts.net` HTTPS 地址；
+     - **[`cloudflared`](https://github.com/cloudflare/cloudflared/releases)**：适合已有自己域名（也支持免配置临时地址），下载放到 `hub/bin/cloudflared.exe` 或加入 `PATH`；
+     - **[ngrok](https://ngrok.com/)**：已有 ngrok 账号可直接用 `--ngrok` 启动。
+   - （Windows 桌面控制可选）安装独立版 **`cua-driver 0.73.1+`**（默认路径 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`；macOS / Linux 核心代码、终端、浏览器调试与多 AI 派活无需安装）
+   - （可选）如需用 `vision_inspect` 识图或 `dispatch_gemini_cli`，配置 `GEMINI_API_KEY`（或在 `hub/config.json` 单独填 `visionGeminiApiKey` / `geminiCliApiKey`）；如需在 `run_script` 里跑 Python，留空会自动查找系统 `python`。
 2. **克隆并一键初始化**：
    ```powershell
    git clone https://github.com/441777523/gemini-local-master-hub.git
    cd gemini-local-master-hub
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -AllowedRoots @("D:\projects") -RegisterTask
    ```
-   > 首次运行会自动生成无 BOM UTF-8 的 `hub/config.json` 及高熵随机 `secretPath`（已被 `.gitignore` 忽略，切勿提交）。
+   > 首次运行会自动生成无 BOM UTF-8 的 `hub/config.json` 与随机高强度连接密钥（已被 `.gitignore` 忽略，切勿提交到仓库）。
    >
-   > **提示（自由配置 Antigravity 模型）**：可在 `hub/config.json` 按需配置 `agyStandardModel` 和 `agyHeavyModel`（运行 `agy models` 查看本机可用模型 ID）；留空则跟随本机 `agy.exe` 默认模型，**也可在每次派活时通过 `model` 参数随时切换**。
+   > **提示（自选派活 AI）**：`setup.ps1` 会扫描你电脑里装了哪些本机 AI 命令行，默认**一个都不自动开启**；想让 Gemini 派活给谁，打开本地控制台勾选，或运行 `.\scripts\setup.ps1 -ScanAgents -EnableAgents claude,dsh` 即可（随时可关）。
    >
-   > **提示（自选派活智能体）**：`setup.ps1` 会扫描你电脑里装了哪些 CLI 智能体（结果写入 `hub/agents-detected.json`），默认**一个都不自动开启**；想让 Gemini 派活给谁就运行 `.\scripts\setup.ps1 -ScanAgents -EnableAgents claude,dsh`（或直接改 `hub/config.json -> agents.<id>.enabled`），随时可 `-DisableAgents` 关掉。
-3. **（推荐）选择永久公网固定地址（两种方式任选其一）**：
-   - **方案 1 — Tailscale Funnel（无需买域名，免费永久 `*.ts.net`）**：安装并登录 [Tailscale](https://tailscale.com/) 后，直接运行：
+   > **提示（常用维护命令）**：
+   > - 一键环境体检排错：`npx -y gemini-local-master-hub doctor`
+   > - 一键写入 AI 协作规则：`npx -y gemini-local-master-hub install-rule --agent antigravity`（也支持 `claude` / `cursor`）
+3. **启动永久公网直连（三选一）**：
+   - **方案 1 — Tailscale Funnel（免买域名，免费永久 `*.ts.net`）**：安装并登录 [Tailscale](https://tailscale.com/) 后运行：
      ```powershell
      # Windows
      node .\hub\run-all.mjs --tailscale --open-ui
@@ -233,33 +235,41 @@ npx -y gemini-local-master-hub --stdio
      cloudflared tunnel create gemini-hub
      cloudflared tunnel route dns gemini-hub mcp.yourdomain.com
      ```
-     复制 `hub/tunnel-config.example.yml` 为 `hub/tunnel-config.yml` 并填入你的 Tunnel UUID 与域名，在 `hub/config.json` 中设置 `"publicDomain": "mcp.yourdomain.com"`，然后重启计划任务 `GeminiLocalMasterHub`。
-4. **打开本地 Studio 控制台（仅限本机 `http://127.0.0.1:28791`）**：
-   - 双击 `scripts/start-ui.bat`（或浏览器访问 `http://127.0.0.1:28791`）即可可视化管理：
-     - **二选一鉴权模式**：默认 **快速直连链接（`SecretPath`，推荐 Gemini 使用）**，支持**一键换锁**即时吊销旧链接；如需高安全门禁或接入 Claude/ChatGPT，可一键切换为 **OAuth 2.1 + 一次性本地 PIN** 并支持随时一键全撤权；
-     - 实时切换 **只读模式 / 禁 Shell / Secret Shield / 敏感目录红线**、弹窗选项目白名单目录、一键勾选接入本机 8 大 AI Agent 及实时查阅 JSONL 审计日志。
-5. **端到端验收**：
+     复制 `hub/tunnel-config.example.yml` 为 `hub/tunnel-config.yml` 并填入 Tunnel UUID 与域名，在 `hub/config.json` 设置 `"publicDomain": "mcp.yourdomain.com"` 后重启计划任务 `GeminiLocalMasterHub`。
+   - **方案 3 — ngrok**：
+     ```powershell
+     node .\hub\run-all.mjs --ngrok --open-ui
+     ```
+4. **打开本地 Studio 控制台（仅限本机 `http://127.0.0.1:28791`，外网无法访问）**：
+   - 双击 `scripts/start-ui.bat` 或浏览器访问 `http://127.0.0.1:28791`，全部点点鼠标就能管：
+     - **二选一登录方式**：默认**快速直连链接（推荐 Gemini 使用）**，支持**一键换锁**立刻作废旧链接；需要更高门禁或接入 Claude / ChatGPT 时，可一键切换 **OAuth 2.1 + 一次性本地 PIN**，并支持一键全部吊销；
+     - **权限与急停开关**：随时切换 **全功能 / 仅改码禁命令 / 纯只读** 三档权限、**一键暂停全部写入**、弹窗选允许访问的文件夹、一键勾选开启哪些 **9 大工具分组**；
+     - **可观测与一键还原**：实时看**单工具调用量 / 出错率 / P95 耗时看板**、翻看 JSONL 操作审计、点一下还原历史**改码检查点（Checkpoints）**、查看/强释多端防抢锁、以及一键挂载 `ast-grep` / `serena` / `context7` 外部插件。
+5. **一键验收**：
    ```powershell
    node .\scripts\verify.mjs
    ```
-6. **接入 Gemini 并设置「始终允许」（避免频繁弹窗）**：
-   - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → 关联应用（Apps / Custom apps）→ 添加自定义应用**
-   - 填入 `hub/current-public-url.txt` 中的完整 MCP URL 并保存。
-   - **开启「始终允许」步骤**：
-     1. 保存后，在 **设置 → 关联应用（Apps / Custom apps）** 列表中点进 **`Gemini Local Master Hub`**；
-     2. 在工具权限选项里自定义设为 **「始终允许（Always allow）」**，平时调用就不会反复弹窗要你点确认了。
-     3. **更新提醒**：每次更新本插件（新增/变更工具并刷新列表）后，Gemini 可能会重置权限，**只需要在关联应用里重新点一次「始终允许」即可**。
-   - **手机远程使用提示**：在电脑网页版/桌面端已开启的会话，切到**手机 Gemini App** 里可以继续正常触发 MCP；如需在手机上**新开会话**使用 MCP，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起。
+6. **接入 Gemini 并开启「始终允许」（主力推荐）**：
+   - 打开 **Gemini 网页版（`gemini.google.com`）或 Gemini 桌面端 → 设置 → 关联应用（Apps / Custom apps）→ 添加自定义应用**；
+   - 粘贴 `hub/current-public-url.txt` 里的完整链接并保存；
+   - **开启「始终允许」免反复弹窗**：
+     1. 保存后，在 **关联应用** 列表中点进 **`Gemini Local Master Hub`**；
+     2. 把工具权限设为 **「始终允许（Always allow）」**，平时干活就不会每步都弹窗要你点确认；
+     3. **小提醒**：每次更新本工具（工具数量有变动并刷新列表）后，Gemini 可能会重置权限，重新点一次「始终允许」即可。
+   - **手机远程用**：电脑上开过的对话，切到**手机 Gemini App** 里可以接着调用你电脑；如果想在手机上**新开对话**控电脑，用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）即可。
+7. **（可选）顺带把 Meta Muse / Today / Manus Cue / ChatGPT 等云端 AI 也接进来**：
+   - **支持远程 MCP 的产品（Meta Muse / Today / Manus Cue / Claude / ChatGPT 开发者模式等）**：在本地控制台给它开一条独立入口（或直接用主入口链接），把地址填进对应产品的远程 MCP / 自定义连接器里就能直接用；如果对方限制工具总数，在控制台只勾 2–3 个常用分组即可。
+   - **只支持接口 / Actions 的产品（ChatGPT Custom GPT / Open WebUI / Dify 等）**：直接把内建接口描述地址 `<你的主地址>/openapi.json` 填进去就能自动导入全部勾选的工具，不用额外部署转换器。
 
 ---
 
 ## 安全与合规声明
 
 ### 隐私与访问安全
-- 默认 `allowAllPaths: false`，仅允许访问 `hub/config.json` 中 `allowedRoots` 指定的目录，并强制 `fs.realpathSync` 校验阻断符号链接/Junction 逃逸；如需全盘访问请自行修改。
-- `secretPath` 等同于公网访问凭证，采用常量时间比对 + 防伪造请求头按源 IP 403 限流；如客户端支持自定义 Header，可开启 `requireBearerHeader: true` 启用双重校验。
-- `vision_inspect` 使用临时 `curl -K` 配置文件在请求头传递 `x-goog-api-key`，不在系统进程列表中暴露密钥。
-- 所有敏感配置文件、审计日志、临时截图和二进制均已列入 `.gitignore`。
+- **文件夹白名单 + 严防越狱**：默认只允许访问你点名放行的 `allowedRoots` 目录；自动拦截符号链接/快捷方式逃逸，以及 Windows 各种偏门路径绕过（`\\?\` / `\\.\` 设备前缀、`::$DATA` 隐藏数据流、8.3 短路径）。
+- **敏感文件死守不放**：`.ssh`、`.aws`、各大 AI 客户端登录凭证、浏览器 Cookie 数据库以及本工具自己的配置文件一律硬拦截，绝不泄露给云端；返回结果还会自动给常见密钥打码（Secret Shield）。
+- **三档权限 + 一键急刹 + 防爆破**：支持在控制台随时切换 **强力 / 标准（仅改码禁命令）/ 只读**，发现异常点一下「紧急暂停写入」立刻锁死全部写入与命令（返回 `423 Locked`）；公网入口带常量时间比对 + 全局与按来源 IP 双层限流。
+- **密钥隔离与仓库洁癖**：识图接口通过临时 `curl -K` 在请求头传密钥，不在进程列表暴露；所有配置文件、日志、临时截图和二进制均已加入 `.gitignore`。
 
 ### Google / Antigravity 账号合规说明（不会因本插件本身封号）
 本仓库严格遵守官方服务条款（包含 Antigravity Additional Terms of Service Clause 6）：
