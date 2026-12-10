@@ -3,7 +3,7 @@
   "name": "io.github.441777523/gemini-local-master-hub",
   "title": "Gemini Local Master Hub",
   "description": "Cross-platform MCP hub (48 tools): OAuth 2.1+PIN, Secret Shield, Admin UI, Tailscale & agents.",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "websiteUrl": "https://github.com/441777523/gemini-local-master-hub",
   "repository": {
     "url": "https://github.com/441777523/gemini-local-master-hub",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "gemini-local-master-hub",
-      "version": "1.7.1",
+      "version": "1.7.2",
       "runtimeHint": "npx",
       "packageArguments": [
         {

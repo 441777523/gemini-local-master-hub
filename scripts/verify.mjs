@@ -67,22 +67,28 @@ async function mcpPost(body) {
   if (!tools.length) throw new Error("tools/list returned 0 tools");
   console.log(`2. tools/list: ${tools.length} tools`);
 
-  const winRes = await mcpPost({
-    jsonrpc: "2.0", id: 2, method: "tools/call",
-    params: { name: "desktop_list_windows", arguments: { on_screen_only: true } }
-  });
-  if (winRes.result?.isError) throw new Error(`desktop_list_windows failed: ${winRes.result?.content?.[0]?.text || "unknown"}`);
-  const winText = winRes.result?.content?.[0]?.text || "";
-  console.log("3. desktop_list_windows:", true, winText.split("\n")[0]);
+  const isWinServer = !health?.platform || health.platform === "win32";
+  if (!isWinServer) {
+    console.log(`3. desktop_list_windows: SKIP (server platform=${health.platform})`);
+    console.log(`4. desktop_ocr_find: SKIP (server platform=${health.platform})`);
+  } else {
+    const winRes = await mcpPost({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "desktop_list_windows", arguments: { on_screen_only: true } }
+    });
+    if (winRes.result?.isError) throw new Error(`desktop_list_windows failed: ${winRes.result?.content?.[0]?.text || "unknown"}`);
+    const winText = winRes.result?.content?.[0]?.text || "";
+    console.log("3. desktop_list_windows:", true, winText.split("\n")[0]);
 
-  const t0 = Date.now();
-  const ocrRes = await mcpPost({
-    jsonrpc: "2.0", id: 3, method: "tools/call",
-    params: { name: "desktop_ocr_find", arguments: { query: "" } }
-  });
-  if (ocrRes.result?.isError) throw new Error(`desktop_ocr_find failed: ${ocrRes.result?.content?.[0]?.text || "unknown"}`);
-  const ocrJson = JSON.parse(ocrRes.result?.content?.[0]?.text || "{}");
-  console.log(`4. desktop_ocr_find (${Date.now() - t0}ms): ok=true, size=${ocrJson.width}x${ocrJson.height}, lines=${ocrJson.lineCount}`);
+    const t0 = Date.now();
+    const ocrRes = await mcpPost({
+      jsonrpc: "2.0", id: 3, method: "tools/call",
+      params: { name: "desktop_ocr_find", arguments: { query: "" } }
+    });
+    if (ocrRes.result?.isError) throw new Error(`desktop_ocr_find failed: ${ocrRes.result?.content?.[0]?.text || "unknown"}`);
+    const ocrJson = JSON.parse(ocrRes.result?.content?.[0]?.text || "{}");
+    console.log(`4. desktop_ocr_find (${Date.now() - t0}ms): ok=true, size=${ocrJson.width}x${ocrJson.height}, lines=${ocrJson.lineCount}`);
+  }
 
   const agRes = await mcpPost({
     jsonrpc: "2.0", id: 4, method: "tools/call",

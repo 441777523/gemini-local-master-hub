@@ -1046,8 +1046,10 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
       if (!dryRun) {
         const bk = saveEditBackup(st.filePath, st.origBuf);
-        fs.writeFileSync(st.filePath, outBuf);
-        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, backupPath: bk });
+        const tmpFile = `${st.filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, backupPath: bk, tmpFile });
+        fs.writeFileSync(tmpFile, outBuf);
+        fs.renameSync(tmpFile, st.filePath);
       }
       filesSummary.push({
         filePath: st.filePath,
@@ -1063,6 +1065,9 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
     let rolledBack = 0;
     for (let i = writtenBackups.length - 1; i >= 0; i--) {
       try {
+        if (writtenBackups[i].tmpFile) {
+          try { fs.rmSync(writtenBackups[i].tmpFile, { force: true }); } catch {}
+        }
         fs.writeFileSync(writtenBackups[i].filePath, writtenBackups[i].origBuf);
         rolledBack++;
       } catch {}

@@ -4,6 +4,18 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [1.7.2] - 2026-12-10
+
+### Fixed
+- **Task Reconciliation Cache Race (`hub/server.mjs`)**: `loadTask` & `reconcileTaskIfDead` now re-read the disk task record before marking a non-owned `running` task as `orphaned`, preventing an observing hub instance from overwriting a completed `done` record.
+- **Atomic Batch Edit Rollback (`hub/local-tools.mjs`)**: `batchEditSafe` now writes via a same-directory temporary file + `fs.renameSync` and registers the file in `writtenBackups` before committing, ensuring a failed mid-write never leaves a truncated file behind.
+- **Restart-Safe Write Deduplication (`hub/security-core.mjs`)**: `createFileReceiptLedger` now hydrates recent receipts within the dedupe window from `file-receipts.jsonl` on startup so retries after a restart do not double-append.
+- **Batch `wait_task` Missing IDs & Incremental Offsets (`hub/server.mjs`)**: `allFinished` is now `false` when `missingIds.length > 0`, and batch `wait_task` honors per-task `offsets[taskId]` (or `stdoutOffset`/`stderrOffset`) via `sliceIncremental` instead of resetting to `0`.
+- **Sync Command Spill Integrity (`hub/server.mjs`)**: Awaits `spillStream.end()` before resolving, surfaces `spillWriteError` / 50 MB `spillTruncated` state accurately instead of always claiming `full output saved`, and exposes `spillComplete`.
+- **Cross-Platform `scripts/verify.mjs`**: Reads `health.platform` and skips Windows-only `desktop_list_windows` / `desktop_ocr_find` checks on non-Windows servers instead of failing healthy Linux/macOS hubs.
+
+---
+
 ## [1.7.1] - 2026-12-10
 
 ### Security

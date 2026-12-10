@@ -50,7 +50,7 @@ import { startAdminConsole } from "./admin-console.mjs";
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.resolve(import.meta.dirname);
-let HUB_VERSION = "1.7.1";
+let HUB_VERSION = "1.7.2";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -416,6 +416,17 @@ function saveTask(task) {
 function reconcileTaskIfDead(task) {
   if (!task || task.status !== "running") return task;
   if (taskProcesses.has(task.id) || activeTaskCancels.has(task.id)) return task;
+  const file = path.join(TASKS_DIR, `${task.id}.json`);
+  try {
+    if (fs.existsSync(file)) {
+      const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (disk && disk.status !== "running") {
+        tasks.set(task.id, disk);
+        return disk;
+      }
+      if (disk) task = disk;
+    }
+  } catch {}
   if (task.pid && isPidAlive(task.pid)) return task;
   task.status = "orphaned";
   task.finishedAt = task.finishedAt || new Date().toISOString();
@@ -427,7 +438,9 @@ function reconcileTaskIfDead(task) {
 
 function loadTask(taskId) {
   if (!isValidTaskId(taskId)) return null;
-  if (tasks.has(taskId)) return reconcileTaskIfDead(tasks.get(taskId));
+  if (tasks.has(taskId) && (taskProcesses.has(taskId) || activeTaskCancels.has(taskId))) {
+    return reconcileTaskIfDead(tasks.get(taskId));
+  }
   const file = path.join(TASKS_DIR, `${taskId}.json`);
   if (fs.existsSync(file)) {
     try {
@@ -439,6 +452,7 @@ function loadTask(taskId) {
       return null;
     }
   }
+  if (tasks.has(taskId)) return reconcileTaskIfDead(tasks.get(taskId));
   return null;
 }
 
@@ -1356,13 +1370,29 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
     let spillStream = null;
     let spillPath = null;
     let spillBytes = 0;
+    let spillTruncated = false;
+    let spillWriteError = null;
     const MAX_SPILL_BYTES = 50 * 1024 * 1024;
     const headBudget = Math.max(1000, Math.floor(maxOutputChars * 0.4));
     const tailBudget = Math.max(1000, maxOutputChars - headBudget);
     let stderr = "";
     let timer = null;
 
-    const finish = (exitCode, spawnErr = null) => {
+    const closeSpillStream = () => {
+      if (!spillStream) return Promise.resolve();
+      const s = spillStream;
+      return new Promise((res) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; res(); } };
+        const t = setTimeout(fin, 1500);
+        if (typeof t.unref === "function") t.unref();
+        s.once("finish", fin);
+        s.once("error", fin);
+        try { s.end(); } catch { fin(); }
+      });
+    };
+
+    const finish = async (exitCode, spawnErr = null) => {
       if (settled) return;
       settled = true;
       if (timer) { clearTimeout(timer); timer = null; }
@@ -1372,11 +1402,21 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
       if (timedOut) {
         stderr = (stderr + `\n[Timed out after ${Math.round(timeoutMs / 1000)}s; process tree terminated]`).slice(-maxStderrChars);
       }
+      await closeSpillStream();
       let finalStdout = stdoutHead + stdout;
       if (stdoutTotal > maxOutputChars) {
         const omitted = stdoutTotal - stdoutHead.length - stdout.length;
-        try { spillStream?.end(); } catch {}
-        finalStdout = `${stdoutHead}\n... [${Math.max(0, omitted)} chars omitted from middle (total ${stdoutTotal})${spillPath ? `; full output saved to ${spillPath}` : ""}] ...\n${stdout}`;
+        let spillNote = "";
+        if (spillPath) {
+          if (spillWriteError) {
+            spillNote = `; spill write failed (${spillWriteError}) at ${spillPath}`;
+          } else if (spillTruncated) {
+            spillNote = `; partial spill (50MB cap) saved to ${spillPath}`;
+          } else {
+            spillNote = `; full output saved to ${spillPath}`;
+          }
+        }
+        finalStdout = `${stdoutHead}\n... [${Math.max(0, omitted)} chars omitted from middle (total ${stdoutTotal})${spillNote}] ...\n${stdout}`;
       }
       resolve({
         exitCode: timedOut ? 124 : (exitCode ?? (spawnErr ? 1 : 0)),
@@ -1384,7 +1424,7 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
         isError: timedOut || Boolean(spawnErr) || (exitCode !== 0),
         stdout: finalStdout,
         stderr,
-        ...(spillPath ? { spillPath } : {})
+        ...(spillPath ? { spillPath, spillComplete: !spillTruncated && !spillWriteError } : {})
       });
     };
 
@@ -1406,12 +1446,15 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
       if (typeof timer.unref === "function") timer.unref();
     }
 
-    child.stdout.on("data", (c) => {
-      const s = c.toString("utf8");
+    child.stdout.setEncoding("utf8").on("data", (s) => {
       stdoutTotal += s.length;
-      if (spillStream && spillBytes < MAX_SPILL_BYTES) {
-        spillStream.write(s);
-        spillBytes += s.length;
+      if (spillStream && !spillWriteError) {
+        if (spillBytes < MAX_SPILL_BYTES) {
+          spillStream.write(s);
+          spillBytes += s.length;
+        } else {
+          spillTruncated = true;
+        }
       }
       if (stdoutHead.length < headBudget) {
         const take = s.slice(0, headBudget - stdoutHead.length);
@@ -1427,10 +1470,13 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
             fs.mkdirSync(SPILL_DIR, { recursive: true });
             spillPath = path.join(SPILL_DIR, `spill_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.log`);
             spillStream = fs.createWriteStream(spillPath, { encoding: "utf8" });
-            spillStream.on("error", () => {});
+            spillStream.on("error", (err) => {
+              spillWriteError = err?.message || "write error";
+            });
             spillStream.write(stdoutHead + stdout);
             spillBytes = stdoutHead.length + stdout.length;
-          } catch {
+          } catch (err) {
+            spillWriteError = err?.message || "open error";
             spillStream = null;
             spillPath = null;
           }
@@ -3532,9 +3578,13 @@ function createMcpServer(requestContext = {}) {
       raw: z.boolean().optional().default(false),
       stdoutOffset: z.number().int().min(0).optional().default(0),
       stderrOffset: z.number().int().min(0).optional().default(0),
+      offsets: z.record(z.string(), z.object({
+        stdoutOffset: z.number().int().min(0).optional(),
+        stderrOffset: z.number().int().min(0).optional()
+      })).optional().describe("Optional per-task incremental offsets keyed by taskId for taskIds[] batch polling"),
       sendInput: z.string().optional().describe("Optional text to write to a single running task's stdin before waiting (include \\n if needed)")
     },
-    async ({ taskId, taskIds, waitMode, maxWaitSec, pollMs, raw, stdoutOffset, stderrOffset, sendInput }) => {
+    async ({ taskId, taskIds, waitMode, maxWaitSec, pollMs, raw, stdoutOffset, stderrOffset, offsets, sendInput }) => {
       const hasMulti = Array.isArray(taskIds) && taskIds.length > 0;
       if (!taskId && !hasMulti) {
         return { content: [{ type: "text", text: "Either taskId or taskIds[] is required." }], isError: true };
@@ -3578,10 +3628,15 @@ function createMcpServer(requestContext = {}) {
           if (task.status === "running") runningIds.push(id);
           else completedIds.push(id);
 
-          const outRaw = task.stdoutTail || "(no stdout yet)";
-          const errRaw = task.stderrTail || "";
-          const outCompact = raw ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: perOutChars });
-          const errCompact = raw ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: perErrChars });
+          const taskOffsets = offsets?.[id] || {};
+          const reqOutOffset = Number(taskOffsets.stdoutOffset ?? stdoutOffset ?? 0) || 0;
+          const reqErrOffset = Number(taskOffsets.stderrOffset ?? stderrOffset ?? 0) || 0;
+          const outSlice = sliceIncremental(task.stdoutTail, task.stdoutTotalChars, reqOutOffset);
+          const errSlice = sliceIncremental(task.stderrTail, task.stderrTotalChars, reqErrOffset);
+          const outRaw = outSlice.text || (reqOutOffset > 0 ? "" : "(no stdout yet)");
+          const errRaw = errSlice.text || "";
+          const outCompact = raw || reqOutOffset > 0 ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: perOutChars });
+          const errCompact = raw || reqErrOffset > 0 ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: perErrChars });
           taskSummaries.push({
             id: task.id,
             status: task.status,
@@ -3589,8 +3644,12 @@ function createMcpServer(requestContext = {}) {
             cwd: task.cwd,
             startedAt: task.startedAt,
             finishedAt: task.finishedAt,
-            nextStdoutOffset: task.stdoutTotalChars ?? (task.stdoutTail || "").length,
-            nextStderrOffset: task.stderrTotalChars ?? (task.stderrTail || "").length,
+            nextStdoutOffset: outSlice.nextOffset,
+            nextStderrOffset: errSlice.nextOffset,
+            firstStdoutOffset: outSlice.firstOffset,
+            firstStderrOffset: errSlice.firstOffset,
+            stdoutDroppedBeforeOffset: outSlice.droppedBeforeTail,
+            stderrDroppedBeforeOffset: errSlice.droppedBeforeTail,
             compacted: Boolean(outCompact.compacted || errCompact.compacted),
             output: outCompact.text,
             errors: errCompact.text
@@ -3603,7 +3662,7 @@ function createMcpServer(requestContext = {}) {
             text: JSON.stringify({
               waitMode,
               waitedSec: Math.round((Date.now() - started) / 1000),
-              allFinished: runningIds.length === 0,
+              allFinished: runningIds.length === 0 && missingIds.length === 0,
               completedIds,
               runningIds,
               ...(missingIds.length ? { missingIds } : {}),

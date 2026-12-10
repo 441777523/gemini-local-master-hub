@@ -597,6 +597,31 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
   fs.mkdirSync(dataDir, { recursive: true });
   const recentByKey = new Map();
   const MAX_MEM_KEYS = 300;
+  const maxWindowMs = Math.max(dedupeWindowMs, 300_000);
+
+  function makeDedupeKey({ op, filePath, payloadHash, idempotencyKey }) {
+    const normFile = CASE_INSENSITIVE ? path.resolve(filePath).toLowerCase() : path.resolve(filePath);
+    if (idempotencyKey) return `idem:${op}:${normFile}:${String(idempotencyKey).slice(0, 128)}`;
+    return `auto:${op}:${normFile}:${payloadHash}`;
+  }
+
+  try {
+    if (fs.existsSync(receiptsPath)) {
+      const lines = fs.readFileSync(receiptsPath, "utf8").split(/\r?\n/).filter(Boolean);
+      const now = Date.now();
+      for (const line of lines.slice(-MAX_MEM_KEYS)) {
+        try {
+          const rec = JSON.parse(line);
+          const atMs = Date.parse(rec?.ts || "");
+          if (!Number.isFinite(atMs) || now - atMs > maxWindowMs) continue;
+          const key = rec.key || (rec.op && rec.filePath && rec.payloadHash
+            ? makeDedupeKey({ op: rec.op, filePath: rec.filePath, payloadHash: rec.payloadHash })
+            : null);
+          if (key) recentByKey.set(key, { atMs, receipt: rec });
+        } catch {}
+      }
+    }
+  } catch {}
 
   function pruneMem() {
     const now = Date.now();
@@ -617,12 +642,6 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
     } catch {
       return null;
     }
-  }
-
-  function makeDedupeKey({ op, filePath, payloadHash, idempotencyKey }) {
-    const normFile = CASE_INSENSITIVE ? path.resolve(filePath).toLowerCase() : path.resolve(filePath);
-    if (idempotencyKey) return `idem:${op}:${normFile}:${String(idempotencyKey).slice(0, 128)}`;
-    return `auto:${op}:${normFile}:${payloadHash}`;
   }
 
   function checkDuplicate({ op, filePath, payload, idempotencyKey = "" }) {
@@ -652,6 +671,7 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
       bytesBefore: bytesBefore ?? 0,
       bytesAfter: bytesAfter ?? 0,
       changed: Boolean(changed),
+      key: key || null,
       payloadHash
     };
     if (key) recentByKey.set(key, { atMs: Date.now(), receipt });
