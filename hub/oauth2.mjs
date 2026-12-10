@@ -224,9 +224,19 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
 
   rotatePin();
 
-  // Single-use authorization codes & form CSRF tokens (in-memory, short TTL)
+  // Single-use authorization codes & form CSRF tokens (in-memory, short TTL, bounded size)
   const authCodes = new Map();
   const formCsrfTokens = new Map();
+  const MAX_CSRF_TOKENS = 500;
+  const MAX_AUTH_CODES = 200;
+
+  function setBoundedMap(map, key, val, maxSize) {
+    if (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, val);
+  }
 
   function pruneEphemeral() {
     const now = Date.now();
@@ -493,7 +503,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
       }
 
       const csrfToken = crypto.randomBytes(24).toString("hex");
-      formCsrfTokens.set(csrfToken, Date.now() + 10 * 60 * 1000);
+      setBoundedMap(formCsrfTokens, csrfToken, Date.now() + 10 * 60 * 1000, MAX_CSRF_TOKENS);
 
       const html = renderApprovalHtml({
         clientName: client?.client_name || clientId,
@@ -578,7 +588,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
       const client = state.clients[clientId];
       if (pinLockedUntil > Date.now()) {
         const nextCsrf = crypto.randomBytes(24).toString("hex");
-        formCsrfTokens.set(nextCsrf, Date.now() + 10 * 60 * 1000);
+        setBoundedMap(formCsrfTokens, nextCsrf, Date.now() + 10 * 60 * 1000, MAX_CSRF_TOKENS);
         res.writeHead(429, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(renderApprovalHtml({
           clientName: client?.client_name || clientId,
@@ -603,7 +613,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         }
         onAudit("oauth_pin_failed", { client_id: clientId, locked: pinLockedUntil > Date.now() }, { ok: false });
         const nextCsrf = crypto.randomBytes(24).toString("hex");
-        formCsrfTokens.set(nextCsrf, Date.now() + 10 * 60 * 1000);
+        setBoundedMap(formCsrfTokens, nextCsrf, Date.now() + 10 * 60 * 1000, MAX_CSRF_TOKENS);
         res.writeHead(403, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(renderApprovalHtml({
           clientName: client?.client_name || clientId,
@@ -623,7 +633,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
       // Approved! Immediately rotate one-time PIN so it can never be reused
       rotatePin();
       const code = `gmh_code_${crypto.randomBytes(24).toString("base64url")}`;
-      authCodes.set(code, {
+      setBoundedMap(authCodes, code, {
         client_id: clientId,
         client_name: client?.client_name || clientId,
         redirect_uri: redirectUri,
@@ -632,7 +642,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         scope,
         resource,
         expiresAt: Date.now() + AUTH_CODE_TTL_MS
-      });
+      }, MAX_AUTH_CODES);
       onAudit("oauth_approved", { client_id: clientId, redirectHost: vUri.url.hostname, scope });
       redirectWith({ code, state: stateParam });
       return true;

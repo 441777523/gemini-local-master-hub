@@ -28,6 +28,15 @@ async function probeJson(url, timeoutMs = 1200) {
   }
 }
 
+async function probeHttpOk(url, timeoutMs = 1200) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
 export async function runDoctor({ dataDir, rootDir } = {}) {
   const checks = [];
   const add = (name, level, detail) => checks.push({ name, level, detail });
@@ -62,11 +71,17 @@ export async function runDoctor({ dataDir, rootDir } = {}) {
     add("hub_health", "WARN", `not reachable on http://127.0.0.1:${port}/health (${health.error || "offline"})`);
   }
 
-  const adminHealth = await probeJson(`http://127.0.0.1:${adminPort}/`);
+  const adminHealth = await probeHttpOk(`http://127.0.0.1:${adminPort}/`);
   add("admin_console", adminHealth.ok ? "OK" : "WARN", adminHealth.ok ? `listening on http://127.0.0.1:${adminPort}` : `not reachable on :${adminPort}`);
 
   // 4. Tunnels
-  const cfBin = checkBinary(["cloudflared", "cloudflared.exe"]);
+  const binDir = path.join(rootDir || dataDir, "bin");
+  const cfBin = checkBinary([
+    path.join(binDir, "cloudflared.exe"),
+    path.join(binDir, "cloudflared"),
+    "cloudflared",
+    "cloudflared.exe"
+  ]);
   const tsBin = checkBinary(["tailscale", "tailscale.exe"]);
   const ngBin = checkBinary(["ngrok", "ngrok.exe"]);
   const urlFile = path.join(dataDir, "current-public-url.txt");

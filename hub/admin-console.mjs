@@ -213,6 +213,7 @@ function renderConsoleHtml(csrfToken) {
           <option value="tailscale-funnel">Tailscale Funnel (固定免域名)</option>
           <option value="cloudflare-quick">Cloudflare Quick Tunnel</option>
           <option value="cloudflare-named">Cloudflare Named Tunnel</option>
+          <option value="ngrok">ngrok Tunnel</option>
           <option value="none">Local Only (仅本机)</option>
         </select>
       </div>
@@ -244,6 +245,18 @@ function renderConsoleHtml(csrfToken) {
     <!-- Card 3: Security Switches -->
     <div class="card">
       <h2><span data-i18n="secTitle">实时安全策略（立即生效）</span></h2>
+      <div class="row">
+        <div><div class="row-label" data-i18n="secProfile">安全权限档位 (securityProfile)</div><div class="row-desc" data-i18n="secProfileDesc">power 全权 / standard 允许改码与 checks 禁用 shell / readonly 只读</div></div>
+        <select id="secProfileSel">
+          <option value="power">power (全权)</option>
+          <option value="standard">standard (改码+checks)</option>
+          <option value="readonly">readonly (纯只读)</option>
+        </select>
+      </div>
+      <div class="row">
+        <div><div class="row-label" data-i18n="pauseWrites">紧急暂停所有写入与执行 (423 Locked)</div><div class="row-desc" data-i18n="pauseWritesDesc">一键熔断远程改码、文件写入、命令与外部 MCP 调用</div></div>
+        <label class="switch warn"><input type="checkbox" id="swPauseWrites"><span class="slider"></span></label>
+      </div>
       <div class="row">
         <div><div class="row-label" data-i18n="readOnly">只读模式 (Read-Only)</div><div class="row-desc" data-i18n="readOnlyDesc">禁止写文件、改码、执行脚本、点击桌面或操作浏览器</div></div>
         <label class="switch warn"><input type="checkbox" id="swReadOnly"><span class="slider"></span></label>
@@ -290,6 +303,46 @@ function renderConsoleHtml(csrfToken) {
       <div class="agents-grid" id="agentsGrid"></div>
     </div>
 
+    <!-- Card 5b: Checkpoints -->
+    <div class="card">
+      <h2><span data-i18n="cpTitle">整批改码 Checkpoints（一键回滚）</span><button id="refreshCpBtn">Refresh</button></h2>
+      <div id="cpList" style="max-height:190px;overflow:auto;"></div>
+    </div>
+
+    <!-- Card 5c: External MCP Hub -->
+    <div class="card">
+      <h2><span data-i18n="mcpHubTitle">外部 stdio MCP 聚合（mcp_hub）</span><button id="scanMcpBtn" data-i18n="scanMcp">扫描本机 IDE</button></h2>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <button data-action="mcp-preset" data-val="ast-grep">+ ast-grep</button>
+        <button data-action="mcp-preset" data-val="serena">+ serena</button>
+        <button data-action="mcp-preset" data-val="context7">+ context7</button>
+      </div>
+      <div id="mcpHubList" style="max-height:190px;overflow:auto;"></div>
+    </div>
+
+    <!-- Card 5d: Tool Groups Profile -->
+    <div class="card">
+      <h2><span data-i18n="toolGroupsTitle">按需工具组裁剪（节省上下文 Token）</span><button id="resetToolGroupsBtn">All</button></h2>
+      <div id="toolGroupsList" style="display:flex;flex-wrap:wrap;gap:8px;padding:6px 0;"></div>
+    </div>
+
+    <!-- Card 5e: Multi-Client & Resource Locks -->
+    <div class="card">
+      <h2><span data-i18n="clientsLocksTitle">多端路由与实时资源锁</span><button id="releaseAllLocksBtn" class="danger">Release All</button></h2>
+      <div id="clientsLocksList" style="max-height:190px;overflow:auto;"></div>
+    </div>
+
+    <!-- Card 5f: Tool Metrics (Calls / Error Rate / P95 Latency) -->
+    <div class="card wide">
+      <h2><span data-i18n="metricsTitle">单工具调用统计与耗时看板（P95 / 错误率）</span><button id="refreshMetricsBtn">Refresh</button></h2>
+      <div style="max-height:200px;overflow:auto;">
+        <table class="audit-table">
+          <thead><tr><th>Tool</th><th>Calls</th><th>OK</th><th>Err/Blk</th><th>Error %</th><th>Avg</th><th>P95</th><th>Max</th></tr></thead>
+          <tbody id="metricsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- Card 6: Live Audit Log -->
     <div class="card wide">
       <h2>
@@ -329,6 +382,10 @@ const I18N = {
     rotatePin: "换新 PIN",
     revokeAll: "紧急吊销全部 OAuth Token（立即断开所有远端会话）",
     secTitle: "实时安全策略（立即生效）",
+    secProfile: "安全权限档位 (securityProfile)",
+    secProfileDesc: "power 全权 / standard 允许改码与 checks 禁用 shell / readonly 只读",
+    pauseWrites: "紧急暂停所有写入与执行 (423 Locked)",
+    pauseWritesDesc: "一键熔断远程改码、文件写入、命令与外部 MCP 调用",
     readOnly: "只读模式 (Read-Only)",
     readOnlyDesc: "禁止写文件、改码、执行脚本、点击桌面或操作浏览器",
     disableShell: "禁用 Shell / 派活执行",
@@ -348,6 +405,12 @@ const I18N = {
     add: "添加",
     agentsTitle: "本机可插拔多智能体（dispatch_agent）",
     agentsHint: "仅你明确开启的 CLI 会开放给云端派活",
+    cpTitle: "整批改码 Checkpoints（一键回滚）",
+    mcpHubTitle: "外部 stdio MCP 聚合（mcp_hub）",
+    scanMcp: "扫描本机 IDE",
+    toolGroupsTitle: "按需工具组裁剪（节省上下文 Token）",
+    clientsLocksTitle: "多端路由与实时资源锁",
+    metricsTitle: "单工具调用统计与耗时看板（P95 / 错误率）",
     auditTitle: "实时工具调用审计日志（JSONL · 已脱敏）"
   },
   en: {
@@ -365,6 +428,10 @@ const I18N = {
     rotatePin: "Rotate PIN",
     revokeAll: "Emergency Revoke All OAuth Tokens",
     secTitle: "Live Security Policy (instant effect)",
+    secProfile: "Security Profile (securityProfile)",
+    secProfileDesc: "power (full) / standard (edits + checks, no shell) / readonly",
+    pauseWrites: "Emergency Pause Writes & Exec (423 Locked)",
+    pauseWritesDesc: "Immediately blocks all remote edits, writes, shell & external MCP calls",
     readOnly: "Read-Only Mode",
     readOnlyDesc: "Blocks file writes, edits, scripts, desktop clicks, and browser mutations",
     disableShell: "Disable Shell & Agent Execution",
@@ -384,6 +451,12 @@ const I18N = {
     add: "Add",
     agentsTitle: "Pluggable Local Agents (dispatch_agent)",
     agentsHint: "Only explicitly enabled CLIs can be dispatched by cloud models",
+    cpTitle: "Atomic Edit Checkpoints (1-Click Rollback)",
+    mcpHubTitle: "External stdio MCP Aggregator (mcp_hub)",
+    scanMcp: "Scan Local IDEs",
+    toolGroupsTitle: "Tool Groups Profile (Save Context Tokens)",
+    clientsLocksTitle: "Multi-Client Routes & Active Locks",
+    metricsTitle: "Per-Tool Latency & Error Rate Metrics (P95)",
     auditTitle: "Live Tool Audit Log (JSONL · Secret-Redacted)"
   }
 };
@@ -461,6 +534,8 @@ async function refreshAll() {
     ).join("");
   }
 
+  document.getElementById("secProfileSel").value = s.policy.securityProfile || "power";
+  document.getElementById("swPauseWrites").checked = Boolean(s.policy.pauseWrites);
   document.getElementById("swReadOnly").checked = Boolean(s.policy.readOnlyMode);
   document.getElementById("swDisableShell").checked = Boolean(s.policy.disableShell);
   document.getElementById("swSecretShield").checked = Boolean(s.policy.secretShield);
@@ -480,7 +555,104 @@ async function refreshAll() {
     '<div class="row-desc mono" style="font-size:11px;word-break:break-all;">' + esc(a.resolvedCommand || a.command || "-") + '</div></div>'
   ).join("");
 
-  await refreshAudit();
+  renderToolGroups(s);
+  renderClientsLocks(s);
+
+  await Promise.all([refreshAudit(), refreshCheckpoints(), refreshMcpHub(), refreshMetrics()]);
+}
+
+async function refreshMetrics() {
+  try {
+    const res = await apiGet("/api/metrics");
+    const body = document.getElementById("metricsBody");
+    const list = (res.tools || []).slice(0, 20);
+    body.innerHTML = list.map((m) =>
+      '<tr><td class="mono">' + esc(m.tool) + '</td><td class="mono">' + m.calls + '</td><td class="mono">' + m.okCount + '</td><td class="mono">' + (m.errorCount + m.blockedCount) + '</td><td class="mono">' + m.errorRate + '%</td><td class="mono">' + m.avgMs + 'ms</td><td class="mono">' + m.p95Ms + 'ms</td><td class="mono">' + m.maxMs + 'ms</td></tr>'
+    ).join("") || '<tr><td colspan="8" style="color:var(--muted);padding:10px;">No tool metrics yet.</td></tr>';
+  } catch {}
+}
+
+function renderToolGroups(s) {
+  const box = document.getElementById("toolGroupsList");
+  const catalog = s.toolGroupsCatalog || {};
+  const names = Object.keys(catalog);
+  const active = Array.isArray(s.policy?.enabledToolGroups) && s.policy.enabledToolGroups.length ? s.policy.enabledToolGroups : names;
+  box.innerHTML = names.map((g) => {
+    const cnt = (catalog[g] || []).length;
+    const checked = active.includes(g) ? "checked" : "";
+    return '<label style="display:flex;align-items:center;gap:5px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;"><input type="checkbox" data-action="toggle-tool-group" data-val="' + encodeURIComponent(g) + '" ' + checked + '> <span class="mono">' + esc(g) + '</span> <span style="color:var(--muted);">(' + cnt + ')</span></label>';
+  }).join("") || '<div class="row-desc">All tools active.</div>';
+}
+
+function renderClientsLocks(s) {
+  const box = document.getElementById("clientsLocksList");
+  const clients = s.clientsState?.clients || [];
+  const locks = s.clientsState?.activeLocks || {};
+  const lockKeys = Object.keys(locks);
+  let html = "";
+  if (clients.length) {
+    html += clients.map((c) => {
+      const tags = [
+        c.readOnlyMode ? "RO" : "",
+        c.disableShell ? "NoShell" : "",
+        c.securityProfile ? c.securityProfile : "",
+        c.pauseWrites ? "423" : "",
+        c.enabledToolGroups ? ("groups:" + c.enabledToolGroups.join(",")) : "all-tools"
+      ].filter(Boolean).join(" · ");
+      return '<div class="row" style="padding:5px 0;"><div><div class="row-label mono" style="font-size:12px;">' + esc(c.id) + '</div><div class="row-desc">' + esc(tags) + '</div></div></div>';
+    }).join("");
+  } else {
+    html += '<div class="row-desc">Single-client SecretPath / OAuth2 mode (no clientPaths configured).</div>';
+  }
+  if (lockKeys.length) {
+    html += '<div class="row-desc" style="margin-top:6px;">Active Resource Locks:</div>' + lockKeys.map((slot) => {
+      const lk = locks[slot];
+      return '<div class="row" style="padding:5px 0;"><div><div class="row-label mono" style="font-size:12px;">🔒 ' + esc(slot) + ' → ' + esc(lk.owner) + '</div><div class="row-desc">' + esc(lk.tool) + ' · ' + (lk.inFlight ? "running" : (lk.remainingSec + "s grace")) + '</div></div><button class="danger" data-action="release-lock" data-val="' + encodeURIComponent(slot) + '">Release</button></div>';
+    }).join("");
+  } else {
+    html += '<div class="row-desc" style="margin-top:6px;">No active desktop/browser locks.</div>';
+  }
+  box.innerHTML = html;
+}
+
+async function refreshCheckpoints() {
+  try {
+    const res = await apiGet("/api/checkpoints?limit=12");
+    const box = document.getElementById("cpList");
+    const list = res.checkpoints || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="row-desc">No checkpoints recorded yet.</div>';
+      return;
+    }
+    box.innerHTML = list.map((cp) =>
+      '<div class="row" style="padding:6px 0;"><div><div class="row-label mono" style="font-size:12px;">' + esc(cp.id) + '</div><div class="row-desc">' + esc(cp.tool) + ' · ' + (cp.files?.length || 0) + ' file(s) · ' + esc((cp.ts || "").replace("T"," ").slice(0,19)) + '</div></div><button class="danger" data-action="restore-cp" data-val="' + encodeURIComponent(cp.id) + '">Restore</button></div>'
+    ).join("");
+  } catch {}
+}
+
+let LAST_SCANNED_MCP = [];
+
+async function refreshMcpHub() {
+  try {
+    const res = await apiGet("/api/mcp-hub");
+    const box = document.getElementById("mcpHubList");
+    const list = res.servers || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="row-desc">No externalMcpServers configured in config.json. Click Scan to discover local IDE MCPs.</div>';
+      return;
+    }
+    box.innerHTML = list.map((srv) =>
+      '<div class="row" style="padding:6px 0;gap:6px;">' +
+      '<div style="min-width:0;flex:1;"><div class="row-label">' + esc(srv.id) + ' <span class="tag ' + (srv.connected ? "ok" : (srv.enabled ? "off" : "warn")) + '">' + (srv.connected ? ("connected · " + srv.toolCount) : (srv.enabled ? srv.mode : "disabled")) + '</span></div>' +
+      '<div class="row-desc mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;">' + esc(srv.command + " " + (srv.args || []).join(" ")) + '</div></div>' +
+      '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+      '<button data-action="mcp-toggle" data-val="' + encodeURIComponent(srv.id) + '">' + (srv.enabled ? "Off" : "On") + '</button>' +
+      '<button data-action="mcp-mode" data-val="' + encodeURIComponent(srv.id) + '">' + (srv.mode === "direct" ? "→catalog" : "→direct") + '</button>' +
+      '<button data-action="mcp-reconnect" data-val="' + encodeURIComponent(srv.id) + '">↻</button>' +
+      '<button class="danger" data-action="mcp-remove" data-val="' + encodeURIComponent(srv.id) + '">×</button>' +
+      '</div></div>'
+    ).join("");
+  } catch {}
 }
 
 async function refreshAudit() {
@@ -497,8 +669,13 @@ async function refreshAudit() {
 }
 
 async function savePolicy(patch) {
-  await apiPost("/api/policy", patch);
-  toast("Saved");
+  const r = await apiPost("/api/policy", patch);
+  if (r && r.ok === false) {
+    toast(r.error || "Policy rejected");
+    return;
+  }
+  const rr = Array.isArray(r?.restartRequired) && r.restartRequired.length ? (" (Restart required: " + r.restartRequired.join(", ") + ")") : "";
+  toast("Saved" + rr);
   await refreshAll();
 }
 async function toggleAgent(id, enabled) {
@@ -516,6 +693,8 @@ async function removeRoot(rootPath) {
   await savePolicy({ allowedRoots: next });
 }
 
+document.getElementById("secProfileSel").onchange = (e) => savePolicy({ securityProfile: e.target.value });
+document.getElementById("swPauseWrites").onchange = (e) => savePolicy({ pauseWrites: e.target.checked });
 document.getElementById("swReadOnly").onchange = (e) => savePolicy({ readOnlyMode: e.target.checked });
 document.getElementById("swDisableShell").onchange = (e) => savePolicy({ disableShell: e.target.checked });
 document.getElementById("swSecretShield").onchange = (e) => savePolicy({ secretShield: e.target.checked });
@@ -561,6 +740,25 @@ document.getElementById("revokeAllBtn").onclick = async () => {
   toast("Revoked " + r.revokedTokens + " token(s) & rotated PIN");
   await refreshAll();
 };
+document.getElementById("refreshCpBtn").onclick = () => refreshCheckpoints();
+document.getElementById("refreshMetricsBtn").onclick = () => refreshMetrics();
+document.getElementById("scanMcpBtn").onclick = async () => {
+  const r = await apiPost("/api/mcp-hub/scan");
+  const found = r.discovered || [];
+  LAST_SCANNED_MCP = found;
+  const box = document.getElementById("mcpHubList");
+  if (!found.length) { toast("No IDE MCP configs found"); return; }
+  box.innerHTML = '<div class="row-desc" style="margin-bottom:6px;">Discovered ' + found.length + ' local IDE MCP server(s):</div>' + found.map((d) =>
+    '<div class="row" style="padding:5px 0;gap:6px;"><div style="min-width:0;flex:1;"><div class="row-label">' + esc(d.id) + ' <span class="tag off">' + esc(d.source) + '</span></div><div class="row-desc mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;">' + esc(d.command + " " + (d.args || []).join(" ")) + '</div></div><button class="primary" data-action="mcp-import" data-val="' + encodeURIComponent(d.id) + '">Import</button></div>'
+  ).join("");
+  toast("Found " + found.length + " MCP server(s)");
+};
+document.getElementById("resetToolGroupsBtn").onclick = () => savePolicy({ enabledToolGroups: [] });
+document.getElementById("releaseAllLocksBtn").onclick = async () => {
+  const r = await apiPost("/api/locks/release", {});
+  toast("Released " + (r.released || 0) + " lock(s)");
+  await refreshAll();
+};
 document.getElementById("refreshBtn").onclick = () => refreshAll();
 document.getElementById("langBtn").onclick = () => { LANG = LANG === "zh" ? "en" : "zh"; applyI18n(); };
 document.getElementById("auditFilter").oninput = () => refreshAudit();
@@ -573,11 +771,64 @@ document.addEventListener("click", (e) => {
   const val = decodeURIComponent(btn.getAttribute("data-val") || "");
   if (action === "remove-root") removeRoot(val);
   else if (action === "revoke-token") revokeOne(val);
+  else if (action === "restore-cp") {
+    if (!confirm("Restore checkpoint " + val + "?")) return;
+    apiPost("/api/checkpoints/restore", { id: val }).then((r) => {
+      toast(r.ok ? ("Restored " + r.restoredCount + " file(s)") : (r.error || "Restore failed"));
+      refreshAll();
+    });
+  } else if (action === "release-lock") {
+    apiPost("/api/locks/release", { slot: val }).then(() => { toast("Lock released: " + val); refreshAll(); });
+  } else if (action === "mcp-import") {
+    const item = LAST_SCANNED_MCP.find((x) => x.id === val);
+    if (!item) return;
+    const cur = { ...(STATE?.policy?.externalMcpServers || {}) };
+    cur[item.id] = { command: item.command, args: item.args || [], ...(item.cwd ? { cwd: item.cwd } : {}), mode: "catalog", enabled: true };
+    savePolicy({ externalMcpServers: cur });
+  } else if (action === "mcp-toggle") {
+    const cur = { ...(STATE?.policy?.externalMcpServers || {}) };
+    if (!cur[val]) return;
+    cur[val] = { ...cur[val], enabled: cur[val].enabled === false };
+    savePolicy({ externalMcpServers: cur });
+  } else if (action === "mcp-mode") {
+    const cur = { ...(STATE?.policy?.externalMcpServers || {}) };
+    if (!cur[val]) return;
+    cur[val] = { ...cur[val], mode: cur[val].mode === "direct" ? "catalog" : "direct" };
+    savePolicy({ externalMcpServers: cur });
+  } else if (action === "mcp-reconnect") {
+    apiPost("/api/mcp-hub/reconnect", { server: val }).then((r) => {
+      toast(r.ok ? ("Reconnected " + val) : (r.error || "Reconnect failed"));
+      refreshAll();
+    });
+  } else if (action === "mcp-remove") {
+    const cur = { ...(STATE?.policy?.externalMcpServers || {}) };
+    delete cur[val];
+    savePolicy({ externalMcpServers: cur });
+  } else if (action === "mcp-preset") {
+    const PRESETS = {
+      "ast-grep": { command: "uvx", args: ["--from", "git+https://github.com/ast-grep/ast-grep-mcp", "ast-grep-server"], mode: "catalog", enabled: true },
+      "serena": { command: "uvx", args: ["--from", "git+https://github.com/oraios/serena", "serena-mcp-server"], mode: "catalog", enabled: true },
+      "context7": { command: "npx", args: ["-y", "@upstash/context7-mcp"], mode: "catalog", enabled: true }
+    };
+    const tpl = PRESETS[val];
+    if (!tpl) return;
+    const cur = { ...(STATE?.policy?.externalMcpServers || {}) };
+    cur[val] = tpl;
+    savePolicy({ externalMcpServers: cur });
+  }
 });
 document.addEventListener("change", (e) => {
   const inp = e.target?.closest?.('input[data-action="toggle-agent"]');
-  if (!inp) return;
-  toggleAgent(decodeURIComponent(inp.getAttribute("data-val") || ""), Boolean(inp.checked));
+  if (inp) {
+    toggleAgent(decodeURIComponent(inp.getAttribute("data-val") || ""), Boolean(inp.checked));
+    return;
+  }
+  const tg = e.target?.closest?.('input[data-action="toggle-tool-group"]');
+  if (tg) {
+    const checked = [...document.querySelectorAll('input[data-action="toggle-tool-group"]:checked')].map((el) => decodeURIComponent(el.getAttribute("data-val") || ""));
+    const allNames = Object.keys(STATE?.toolGroupsCatalog || {});
+    savePolicy({ enabledToolGroups: checked.length >= allNames.length ? [] : checked });
+  }
 });
 
 applyI18n();
@@ -603,10 +854,16 @@ export function startAdminConsole({
   getAgents,
   setAgentEnabled,
   readAuditRecent,
+  getMetrics = () => ({ totalEvents: 0, tools: [] }),
+  validatePolicyPatch = () => ({ ok: true, errors: [], restartRequired: [] }),
   getCheckpoints = () => [],
   restoreCheckpoint = () => ({ ok: false }),
   getMcpHubStatus = () => [],
   scanMcpHub = () => [],
+  reconnectMcpHub = async () => ({ ok: false }),
+  toolGroupsCatalog = {},
+  getClientsState = () => ({ clients: [], activeLocks: {} }),
+  releaseLock = () => ({ released: 0 }),
   maskSecretPath
 }) {
   const csrfToken = crypto.randomBytes(24).toString("hex");
@@ -641,7 +898,8 @@ export function startAdminConsole({
         return;
       }
     }
-    if (!isLoopbackHost(req.headers.host, port)) {
+    const effectivePort = server.address()?.port || port;
+    if (!isLoopbackHost(req.headers.host, effectivePort)) {
       writeJson(res, 403, { error: "Invalid Host header for local Admin Console." });
       return;
     }
@@ -686,12 +944,20 @@ export function startAdminConsole({
           policy: {
             readOnlyMode: Boolean(cfg.readOnlyMode),
             disableShell: Boolean(cfg.disableShell),
+            securityProfile: ["power", "standard", "readonly"].includes(String(cfg.securityProfile || "").toLowerCase())
+              ? String(cfg.securityProfile).toLowerCase()
+              : "power",
+            pauseWrites: Boolean(cfg.pauseWrites),
             secretShield: cfg.secretShield !== false,
             sensitivePathGuard: cfg.sensitivePathGuard !== false,
             authMode: String(cfg.authMode || "").trim().toLowerCase() === "oauth2" ? "oauth2" : "legacy",
             allowAllPaths: Boolean(cfg.allowAllPaths),
-            allowedRoots: Array.isArray(cfg.allowedRoots) ? cfg.allowedRoots : []
+            allowedRoots: Array.isArray(cfg.allowedRoots) ? cfg.allowedRoots : [],
+            enabledToolGroups: Array.isArray(cfg.enabledToolGroups) ? cfg.enabledToolGroups : [],
+            externalMcpServers: (cfg.externalMcpServers && typeof cfg.externalMcpServers === "object") ? cfg.externalMcpServers : {}
           },
+          toolGroupsCatalog,
+          clientsState: getClientsState(),
           agents: getAgents()
         });
         return;
@@ -705,21 +971,36 @@ export function startAdminConsole({
         return;
       }
 
+      if (url.pathname === "/api/metrics" && req.method === "GET") {
+        writeJson(res, 200, getMetrics());
+        return;
+      }
+
       if (url.pathname === "/api/policy" && req.method === "POST") {
         const body = await readJsonBody(req);
-        const allowedKeys = ["readOnlyMode", "disableShell", "secretShield", "sensitivePathGuard", "authMode", "allowAllPaths", "allowedRoots", "tunnelMode", "securityProfile", "pauseWrites", "externalMcpServers"];
+        const allowedKeys = ["readOnlyMode", "disableShell", "secretShield", "sensitivePathGuard", "authMode", "allowAllPaths", "allowedRoots", "tunnelMode", "securityProfile", "pauseWrites", "externalMcpServers", "enabledToolGroups", "visionProxyUrl", "allowedOrigins"];
         const patch = {};
         for (const k of allowedKeys) {
           if (Object.prototype.hasOwnProperty.call(body, k)) {
             if (k === "authMode") {
               patch[k] = String(body[k] || "").trim().toLowerCase() === "oauth2" ? "oauth2" : "legacy";
+            } else if (k === "securityProfile") {
+              const sp = String(body[k] || "power").trim().toLowerCase();
+              patch[k] = ["power", "standard", "readonly"].includes(sp) ? sp : "power";
+            } else if (k === "pauseWrites") {
+              patch[k] = Boolean(body[k]);
             } else {
               patch[k] = body[k];
             }
           }
         }
+        const validation = validatePolicyPatch(patch, getConfig());
+        if (!validation.ok) {
+          writeJson(res, 400, { ok: false, error: validation.errors.join("; "), errors: validation.errors });
+          return;
+        }
         const updated = updateConfig(patch);
-        writeJson(res, 200, { ok: true, policy: patch, version, updatedKeys: Object.keys(patch), allowedRoots: updated.allowedRoots });
+        writeJson(res, 200, { ok: true, policy: patch, version, updatedKeys: Object.keys(patch), restartRequired: validation.restartRequired || [], allowedRoots: updated.allowedRoots });
         return;
       }
 
@@ -781,8 +1062,13 @@ export function startAdminConsole({
           writeJson(res, 400, { error: "Missing checkpoint id" });
           return;
         }
-        const restored = restoreCheckpoint(String(body.id));
-        writeJson(res, 200, restored);
+        try {
+          const restored = restoreCheckpoint(String(body.id));
+          writeJson(res, 200, restored);
+        } catch (cpErr) {
+          console.error("[admin-console] Checkpoint restore failed:", cpErr?.message || cpErr);
+          writeJson(res, 400, { ok: false, error: "Checkpoint restore failed (invalid id or missing backup)" });
+        }
         return;
       }
 
@@ -793,6 +1079,25 @@ export function startAdminConsole({
 
       if (url.pathname === "/api/mcp-hub/scan" && req.method === "POST") {
         writeJson(res, 200, { discovered: scanMcpHub() });
+        return;
+      }
+
+      if (url.pathname === "/api/mcp-hub/reconnect" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const out = await reconnectMcpHub(body?.server ? String(body.server) : undefined);
+          writeJson(res, 200, { ok: true, ...out });
+        } catch (err) {
+          console.error("[admin-console] MCP Hub reconnect failed:", err?.message || err);
+          writeJson(res, 400, { ok: false, error: "MCP Hub reconnect failed" });
+        }
+        return;
+      }
+
+      if (url.pathname === "/api/locks/release" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const out = releaseLock(body?.slot ? String(body.slot) : "");
+        writeJson(res, 200, { ok: true, ...out });
         return;
       }
 

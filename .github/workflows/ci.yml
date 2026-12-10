@@ -37,6 +37,19 @@ jobs:
           node --check hub/admin-console.mjs
           node --check hub/mcp-hub.mjs
           node --check hub/doctor.mjs
+          node --check hub/lib/exec-utils.mjs
+          node --check hub/lib/vision.mjs
+          node --check hub/lib/storage-memory.mjs
+          node --check hub/lib/system-inspect.mjs
+          node --check hub/lib/openapi-bridge.mjs
+          node --check hub/lib/terminal-sessions.mjs
+          node --check hub/tools/tool-groups.mjs
+          node --check hub/tools/desktop-tools.mjs
+          node --check hub/tools/browser-tools.mjs
+          node --check hub/tools/system-tools.mjs
+          node --check hub/tools/agent-task-tools.mjs
+          node --check hub/tools/pipeline-tools.mjs
+          node --check hub/tools/terminal-tools.mjs
           node --check scripts/verify.mjs
       - name: Run unit tests
         run: node --test tests/*.test.mjs

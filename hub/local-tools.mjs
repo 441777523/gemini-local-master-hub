@@ -3,6 +3,35 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
+import {
+  execFileAsync,
+  formatLocalDate,
+  formatLocalTimestamp,
+  buildPowershellInvocation,
+  configureEditBackupDir,
+  getEditBackupDir,
+  saveEditBackup
+} from "./lib/exec-utils.mjs";
+
+export {
+  formatLocalTimestamp,
+  buildPowershellInvocation,
+  configureEditBackupDir,
+  getEditBackupDir
+} from "./lib/exec-utils.mjs";
+export { detectProxyUrl, visionInspectGemini } from "./lib/vision.mjs";
+export {
+  createCheckpointStore,
+  notifyDesktop,
+  localMemorySafe,
+  pruneHubStorage,
+  createSharedMemorySync
+} from "./lib/storage-memory.mjs";
+export {
+  formatBytesHuman,
+  detectFileEncoding,
+  systemInspectSafe
+} from "./lib/system-inspect.mjs";
 
 const DEFAULT_EXCLUDES = new Set([
   ".git",
@@ -16,21 +45,22 @@ const DEFAULT_EXCLUDES = new Set([
   ".venv",
   "venv",
   "tmp_captures",
+  "trash",
+  "edit_backups",
+  "checkpoints",
   "_backup"
 ]);
 
-function execFileAsync(exe, args, opts = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(exe, args, { maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...opts }, (err, stdout, stderr) => {
-      if (err) {
-        err.stdout = stdout;
-        err.stderr = stderr;
-        reject(err);
-      } else {
-        resolve({ stdout, stderr });
-      }
-    });
-  });
+function isExcludedDirName(name, excludes) {
+  const lower = String(name || "").toLowerCase();
+  return excludes.has(lower) || lower.startsWith("_backup");
+}
+
+function shouldSkipHubAuditFile(name, fileGlob) {
+  const lower = String(name || "").toLowerCase();
+  if (lower !== "audit.log" && lower !== "audit.jsonl") return false;
+  const g = String(fileGlob || "*").toLowerCase();
+  return !g.includes("audit") && !g.includes(".log") && !g.includes(".jsonl");
 }
 
 function killTreeSyncOrAsync(pid, child) {
@@ -118,33 +148,6 @@ function execManagedProcess(exe, args, { cwd, env, timeoutMs = 45000, maxOutputB
   });
 }
 
-function formatLocalDate(d = new Date()) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-// 1. Safe surgical edit_file (preserves UTF-8 BOM and CRLF/LF)
-let EDIT_BACKUP_DIR = path.join(os.tmpdir(), "gemini-hub-edit-backups");
-export function configureEditBackupDir(dir) {
-  if (dir && typeof dir === "string") EDIT_BACKUP_DIR = dir;
-}
-export function getEditBackupDir() {
-  return EDIT_BACKUP_DIR;
-}
-function saveEditBackup(filePath, origBuf) {
-  try {
-    fs.mkdirSync(EDIT_BACKUP_DIR, { recursive: true });
-    const safeBase = path.basename(filePath).replace(/[^\w.\-]+/g, "_").slice(0, 80);
-    const p = path.join(EDIT_BACKUP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.bak`);
-    fs.writeFileSync(p, origBuf);
-    fs.writeFileSync(`${p}.json`, JSON.stringify({ originalPath: filePath, savedAt: new Date().toISOString(), bytes: origBuf.length }));
-    return p;
-  } catch {
-    return null;
-  }
-}
 function findUniqueTrimmedBlockMatch(normRaw, normTarget) {
   const rawLines = normRaw.split("\n");
   const targetLines = normTarget.split("\n");
@@ -308,7 +311,14 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
   let backupPath = null;
   if (!dryRun) {
     backupPath = saveEditBackup(filePath, buf);
-    fs.writeFileSync(filePath, outBuf);
+    const tmpFile = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
+    try {
+      fs.writeFileSync(tmpFile, outBuf);
+      fs.renameSync(tmpFile, filePath);
+    } catch (writeErr) {
+      try { fs.rmSync(tmpFile, { force: true }); } catch {}
+      throw writeErr;
+    }
   }
   const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
   return {
@@ -377,7 +387,7 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
       }
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!excludes.has(e.name.toLowerCase())) {
+        if (!isExcludedDirName(e.name, excludes)) {
           walk(full);
         }
       } else if (e.isFile()) {
@@ -421,14 +431,16 @@ export function grepSearchSafe({
     : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "" : "i");
 
   const matches = [];
+  let realMatchCount = 0;
   let filesSearched = 0;
   let truncated = false;
   let limitReason = null;
   const MAX_FILE_BYTES = 2 * 1024 * 1024;
+  const MAX_EMITTED_LINES = ctx > 0 ? Math.max(maxResults * (ctx * 2 + 2), 200) : maxResults;
   const deadline = Date.now() + maxScanMs;
 
   function walk(dir) {
-    if (matches.length >= maxResults) {
+    if (realMatchCount >= maxResults || matches.length >= MAX_EMITTED_LINES) {
       truncated = true;
       limitReason = limitReason || "maxResults";
       return;
@@ -450,7 +462,7 @@ export function grepSearchSafe({
       return;
     }
     for (const e of entries) {
-      if (matches.length >= maxResults) {
+      if (realMatchCount >= maxResults || matches.length >= MAX_EMITTED_LINES) {
         truncated = true;
         limitReason = limitReason || "maxResults";
         return;
@@ -462,10 +474,11 @@ export function grepSearchSafe({
       }
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!excludes.has(e.name.toLowerCase())) walk(full);
+        if (!isExcludedDirName(e.name, excludes)) walk(full);
         continue;
       }
       if (!e.isFile()) continue;
+      if (shouldSkipHubAuditFile(e.name, fileGlob)) continue;
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       if (!fileRe.test(e.name) && !fileRe.test(rel)) continue;
 
@@ -503,7 +516,8 @@ export function grepSearchSafe({
       if (hitIndices.length === 0) continue;
       if (filesOnly) {
         matches.push(rel);
-        if (matches.length >= maxResults) {
+        realMatchCount++;
+        if (realMatchCount >= maxResults) {
           truncated = true;
           return;
         }
@@ -513,21 +527,28 @@ export function grepSearchSafe({
       const emittedLines = ctx > 0 ? new Set() : null;
       for (const i of hitIndices) {
         if (ctx > 0) {
+          if (realMatchCount >= maxResults) {
+            truncated = true;
+            return;
+          }
           const lo = Math.max(0, i - ctx);
           const hi = Math.min(lines.length - 1, i + ctx);
           for (let j = lo; j <= hi; j++) {
             if (emittedLines.has(j)) continue;
             emittedLines.add(j);
-            const mark = hitSet.has(j) ? ":" : "-";
+            const isHit = hitSet.has(j);
+            const mark = isHit ? ":" : "-";
             matches.push(`${rel}${mark}${j + 1}${mark} ${lines[j].trim().slice(0, 220)}`);
-            if (matches.length >= maxResults) {
+            if (isHit) realMatchCount++;
+            if (matches.length >= MAX_EMITTED_LINES) {
               truncated = true;
               return;
             }
           }
         } else {
           matches.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 220)}`);
-          if (matches.length >= maxResults) {
+          realMatchCount++;
+          if (realMatchCount >= maxResults) {
             truncated = true;
             return;
           }
@@ -537,294 +558,27 @@ export function grepSearchSafe({
   }
 
   walk(rootDir);
-  return { rootDir, query, matchCount: matches.length, filesSearched, truncated, ...(limitReason ? { limitReason } : {}), matches };
+  return {
+    rootDir,
+    query,
+    matchCount: realMatchCount,
+    ...(ctx > 0 ? { returnedLines: matches.length } : {}),
+    filesSearched,
+    truncated,
+    ...(limitReason ? { limitReason } : {}),
+    matches
+  };
 }
 
-// Helper: detect system proxy if HTTPS_PROXY isn't explicitly set (Windows registry on win32; env on macOS/Linux)
-export async function detectProxyUrl() {
-  if (process.env.HTTPS_PROXY) return process.env.HTTPS_PROXY;
-  if (process.env.HTTP_PROXY) return process.env.HTTP_PROXY;
-  if (process.env.https_proxy) return process.env.https_proxy;
-  if (process.env.http_proxy) return process.env.http_proxy;
-  if (process.platform !== "win32") return "";
-  try {
-    const { stdout } = await execFileAsync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      "$p = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' -ErrorAction SilentlyContinue; if ($p.ProxyEnable -eq 1 -and $p.ProxyServer) { $p.ProxyServer }"
-    ], { timeout: 5000 });
-    const val = stdout.trim();
-    if (!val) return "";
-    if (/^(https?|socks[45]h?):\/\//i.test(val)) return val;
-    if (val.includes("=")) {
-      const entries = Object.fromEntries(
-        val
-          .split(";")
-          .map((seg) => seg.trim())
-          .filter(Boolean)
-          .map((seg) => {
-            const idx = seg.indexOf("=");
-            return idx > 0 ? [seg.slice(0, idx).trim().toLowerCase(), seg.slice(idx + 1).trim()] : null;
-          })
-          .filter(Boolean)
-      );
-      if (entries.https) return /^https?:\/\//i.test(entries.https) ? entries.https : `http://${entries.https}`;
-      if (entries.http) return /^https?:\/\//i.test(entries.http) ? entries.http : `http://${entries.http}`;
-      if (entries.socks) return /^socks/i.test(entries.socks) ? entries.socks : `socks5h://${entries.socks}`;
-      const firstVal = Object.values(entries)[0];
-      return firstVal ? `http://${firstVal}` : "";
-    }
-    return `http://${val}`;
-  } catch {
-    return "";
-  }
-}
-
-// Helper: get image dimensions, optionally crop region, and downscale to maxDim (Windows .NET, macOS sips, or raw fallback)
-async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = null) {
-  fs.mkdirSync(tmpDir, { recursive: true });
-  const outPath = path.join(tmpDir, `vis_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.jpg`);
-  const hasCrop = Boolean(crop && Number.isFinite(crop.width) && Number.isFinite(crop.height) && crop.width > 0 && crop.height > 0);
-  if (process.platform !== "win32") {
-    if (process.platform === "darwin") {
-      try {
-        await execFileAsync("sips", ["-s", "format", "jpeg", "-Z", String(Math.max(256, maxDim)), inputPath, "--out", outPath], { timeout: 15000 });
-        return { jpegPath: outPath, origW: 0, origH: 0, sentW: 0, sentH: 0, cropApplied: null };
-      } catch {}
-    }
-    fs.copyFileSync(inputPath, outPath);
-    return { jpegPath: outPath, origW: 0, origH: 0, sentW: 0, sentH: 0, cropApplied: null };
-  }
-  const cx = hasCrop ? Math.max(0, Math.round(Number(crop.x) || 0)) : 0;
-  const cy = hasCrop ? Math.max(0, Math.round(Number(crop.y) || 0)) : 0;
-  const cw = hasCrop ? Math.max(1, Math.round(Number(crop.width))) : 0;
-  const ch = hasCrop ? Math.max(1, Math.round(Number(crop.height))) : 0;
-
-  const ps = [
-    "$ErrorActionPreference = 'Stop'",
-    "Add-Type -AssemblyName System.Drawing",
-    "$raw = $null; $src = $null; $dst = $null",
-    "try {",
-    `  $raw = [System.Drawing.Bitmap]::new('${inputPath.replace(/'/g, "''")}')`,
-    "  $fw = $raw.Width; $fh = $raw.Height",
-    hasCrop
-      ? `  $rx = [Math]::Min($fw - 1, ${cx}); $ry = [Math]::Min($fh - 1, ${cy}); $rw = [Math]::Max(1, [Math]::Min(${cw}, $fw - $rx)); $rh = [Math]::Max(1, [Math]::Min(${ch}, $fh - $ry)); $src = $raw.Clone([System.Drawing.Rectangle]::new($rx, $ry, $rw, $rh), $raw.PixelFormat)`
-      : "  $rx = 0; $ry = 0; $rw = $fw; $rh = $fh; $src = $raw",
-    "  $ow = $src.Width; $oh = $src.Height",
-    `  $maxD = ${Math.max(256, maxDim)}`,
-    "  $scale = 1.0",
-    "  if ($ow -gt $maxD -or $oh -gt $maxD) { $scale = [Math]::Min($maxD / $ow, $maxD / $oh) }",
-    "  $nw = [Math]::Max(1, [int][Math]::Round($ow * $scale))",
-    "  $nh = [Math]::Max(1, [int][Math]::Round($oh * $scale))",
-    "  $dst = [System.Drawing.Bitmap]::new($src, [System.Drawing.Size]::new($nw, $nh))",
-    `  $dst.Save('${outPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`,
-    '  Write-Output "$ow,$oh,$nw,$nh,$rx,$ry,$fw,$fh"',
-    "} finally {",
-    "  if ($dst) { $dst.Dispose() }",
-    "  if ($src -and -not [object]::ReferenceEquals($src, $raw)) { $src.Dispose() }",
-    "  if ($raw) { $raw.Dispose() }",
-    "}"
-  ].join("\r\n");
-
-  const inv = buildPowershellInvocation(ps, { tmpDir, prefix: "vis_prep" });
-  try {
-    const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
-    const [origW, origH, sentW, sentH, cropX, cropY, fullW, fullH] = stdout.trim().split(",").map(Number);
-    return {
-      jpegPath: outPath,
-      origW,
-      origH,
-      sentW,
-      sentH,
-      cropApplied: hasCrop ? { x: cropX, y: cropY, width: origW, height: origH, fullWidth: fullW, fullHeight: fullH } : null
-    };
-  } finally {
-    inv.cleanup();
-  }
-}
-
-// 4. Local Vision Inspect via free-tier Gemini Flash API (bypasses client image stripping)
-export async function visionInspectGemini({
-  imagePath,
-  prompt,
-  tmpDir,
-  model = "gemini-3.5-flash-lite",
-  maxDimension = 1280,
-  crop = null,
-  apiKey,
-  fallbackUrl = "",
-  fallbackModels
-}) {
-  const key = apiKey || process.env.GEMINI_API_KEY || "";
-
-  let prepared = null;
-  let bodyFile = null;
-  let curlCfgFile = null;
-  try {
-    prepared = await prepareImageForVision(imagePath, tmpDir, maxDimension, crop);
-    const b64 = fs.readFileSync(prepared.jpegPath).toString("base64");
-    const systemHint = [
-      `Image original resolution: ${prepared.origW}x${prepared.origH} pixels.`,
-      `IMPORTANT: Whenever the user asks for UI element coordinates (x, y) or a click target, you MUST ALWAYS return normalized coordinates in the 0 to 1000 range (top-left origin 0,0; bottom-right 1000,1000) — NEVER raw pixel coordinates — and include a compact JSON object in the exact format {"x": 0..1000, "y": 0..1000} (for example {"x": 500, "y": 850}) where x is horizontal (0=left, 1000=right) and y is vertical (0=top, 1000=bottom).`
-    ].join(" ");
-
-    const payload = {
-      contents: [
-        {
-          parts: [
-            { text: `${systemHint}\n\nUser request: ${prompt}` },
-            { inline_data: { mime_type: "image/jpeg", data: b64 } }
-          ]
-        }
-      ],
-      generationConfig: { temperature: 0.1 }
-    };
-
-    fs.mkdirSync(tmpDir, { recursive: true });
-    bodyFile = path.join(tmpDir, `vis_req_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.json`);
-    fs.writeFileSync(bodyFile, JSON.stringify(payload), "utf8");
-
-    const proxy = await detectProxyUrl();
-    let answerText = "";
-    let usedModel = model;
-    let fallbackUsed = false;
-    let primaryErr = null;
-
-    if (key) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-        // Pass API key via curl config file header instead of CLI URL query string so it never leaks in process lists or error output
-        curlCfgFile = path.join(tmpDir, `vis_cfg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.cfg`);
-        const safeKeyHeader = String(key).replace(/[\r\n"\\]/g, "");
-        fs.writeFileSync(curlCfgFile, `header = "x-goog-api-key: ${safeKeyHeader}"\n`, { encoding: "utf8", mode: 0o600 });
-        const curlArgs = [
-          "-sS",
-          "-X", "POST",
-          "-H", "Content-Type: application/json",
-          "-K", curlCfgFile,
-          "--data-binary", `@${bodyFile}`,
-          "--max-time", "45"
-        ];
-        if (proxy) {
-          curlArgs.push("--proxy", proxy);
-        }
-        curlArgs.push(url);
-
-        const { stdout } = await execFileAsync("curl.exe", curlArgs, { timeout: 50000 });
-        const resp = JSON.parse(stdout);
-        if (resp.error) {
-          throw new Error(`Gemini API error ${resp.error.code || ""}: ${resp.error.message || JSON.stringify(resp.error)}`);
-        }
-        answerText = (resp.candidates?.[0]?.content?.parts || [])
-          .map((p) => p.text || "")
-          .filter(Boolean)
-          .join("\n")
-          .trim();
-        if (!answerText) {
-          const blockReason = resp.promptFeedback?.blockReason;
-          const finishReason = resp.candidates?.[0]?.finishReason;
-          primaryErr = new Error(
-            `Empty primary vision response${blockReason ? ` (blockReason=${blockReason})` : ""}${finishReason ? ` (finishReason=${finishReason})` : ""}`
-          );
-        }
-      } catch (err) {
-        const sanitizedMsg = String(err?.message || err).replace(/([?&]key=)[^&\s"']+/gi, "$1***");
-        primaryErr = new Error(sanitizedMsg);
-      }
-    } else {
-      primaryErr = new Error("GEMINI_API_KEY not set");
-    }
-
-    // Optional fallback OpenAI-compatible vision endpoint (configured via config.json or VISION_FALLBACK_URL)
-    const resolvedFallbackUrl = (fallbackUrl || process.env.VISION_FALLBACK_URL || "").trim();
-    if (!answerText && resolvedFallbackUrl) {
-      const fbModels = Array.isArray(fallbackModels) && fallbackModels.length
-        ? fallbackModels
-        : (process.env.VISION_FALLBACK_MODELS ? process.env.VISION_FALLBACK_MODELS.split(",").map((s) => s.trim()).filter(Boolean) : ["Kimi-K2.5", "DeepSeek-V4-Flash"]);
-      let lastFbErr = null;
-      const isLocalFb = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(resolvedFallbackUrl);
-      for (const fbModel of fbModels) {
-        let fbBodyFile = null;
-        try {
-          const fbPayload = JSON.stringify({
-            model: fbModel,
-            stream: false,
-            max_tokens: 1024,
-            messages: [
-              {
-                role: "user",
-                content: [
-                  { type: "text", text: `${systemHint}\n\nUser request: ${prompt}` },
-                  { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } }
-                ]
-              }
-            ]
-          });
-          let fbJson;
-          if (!isLocalFb && proxy) {
-            fbBodyFile = path.join(tmpDir, `vis_fb_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.json`);
-            fs.writeFileSync(fbBodyFile, fbPayload, "utf8");
-            const { stdout: fbStdout } = await execFileAsync("curl.exe", [
-              "-sS",
-              "-X", "POST",
-              "-H", "Content-Type: application/json",
-              "--data-binary", `@${fbBodyFile}`,
-              "--max-time", "35",
-              "--proxy", proxy,
-              resolvedFallbackUrl
-            ], { timeout: 40000 });
-            fbJson = JSON.parse(fbStdout);
-          } else {
-            const fbRes = await fetch(resolvedFallbackUrl, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: fbPayload,
-              signal: AbortSignal.timeout(35000)
-            });
-            if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
-            fbJson = await fbRes.json();
-          }
-          const txt = String(fbJson?.choices?.[0]?.message?.content || "").trim();
-          if (txt) {
-            answerText = txt;
-            usedModel = fbModel;
-            fallbackUsed = true;
-            break;
-          }
-        } catch (fbErr) {
-          lastFbErr = fbErr;
-        } finally {
-          if (fbBodyFile) {
-            try { fs.unlinkSync(fbBodyFile); } catch {}
-          }
-        }
-      }
-      if (!answerText) {
-        throw new Error(`Primary vision failed (${primaryErr?.message || "empty primary response"}); fallback failed (${lastFbErr?.message || "empty"})`);
-      }
-    } else if (!answerText) {
-      throw new Error(`Primary vision failed (${primaryErr?.message || "empty primary response"}); no visionFallbackUrl configured.`);
-    }
-
-    return {
-      model: usedModel,
-      ...(fallbackUsed ? { fallbackUsed: true, primaryError: primaryErr?.message } : {}),
-      originalSize: { width: prepared.origW, height: prepared.origH },
-      sentSize: { width: prepared.sentW, height: prepared.sentH },
-      ...(prepared.cropApplied ? { cropApplied: prepared.cropApplied } : {}),
-      answer: answerText || "(empty model response)"
-    };
-  } finally {
-    if (prepared?.jpegPath) fs.rmSync(prepared.jpegPath, { force: true });
-    if (bodyFile) fs.rmSync(bodyFile, { force: true });
-    if (curlCfgFile) fs.rmSync(curlCfgFile, { force: true });
-  }
-}
-
-// 5. Zero-dependency code outline extractor (saves 80-90% context on large files)
 export function codeOutlineSafe(filePath, { maxItems = 200, maxChars = 12000 } = {}) {
+  const st = fs.statSync(filePath);
+  if (!st.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+  if (st.size > 5 * 1024 * 1024) {
+    throw new Error(`File too large for code_outline (${(st.size / (1024 * 1024)).toFixed(1)} MB > 5 MB limit). Use read_file with line ranges.`);
+  }
   const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
-  const lines = raw.split(/\r?\n/);
+  const lines = raw.length === 0 ? [] : raw.split(/\r?\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
   const ext = path.extname(filePath).toLowerCase();
   const items = [];
 
@@ -898,7 +652,18 @@ export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 16000 } 
     const endLine = Math.max(startLine, item.endLine || (startLine + 120));
     try {
       const resolved = resolvePathSafe(item.filePath);
-      const lines = fs.readFileSync(resolved, "utf8").split(/\r?\n/);
+      const st = fs.statSync(resolved);
+      if (!st.isFile()) throw new Error(`Not a regular file: ${resolved}`);
+      if (st.size > 10 * 1024 * 1024) {
+        throw new Error(`File too large for batch_read (${(st.size / (1024 * 1024)).toFixed(1)} MB > 10 MB limit); use read_file with line ranges.`);
+      }
+      const rawBuf = fs.readFileSync(resolved);
+      const probeLen = Math.min(rawBuf.length, 4096);
+      for (let b = 0; b < probeLen; b++) {
+        if (rawBuf[b] === 0) throw new Error("Binary file skipped in batch_read; use system_inspect(file_stat) or vision_inspect.");
+      }
+      const lines = rawBuf.length === 0 ? [] : rawBuf.toString("utf8").split(/\r?\n/);
+      if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
       const slice = lines.slice(startLine - 1, endLine);
       const body = slice.map((l, idx) => `${startLine + idx}: ${l}`).join("\n");
       prepared.push({
@@ -1163,230 +928,6 @@ export function compactLogSafe(rawText, { maxChars = 6000, headLines = 30, tailL
   };
 }
 
-export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
-  const cpDir = path.join(dataDir, "checkpoints");
-  fs.mkdirSync(cpDir, { recursive: true });
-
-  function pruneOld() {
-    try {
-      const files = fs.readdirSync(cpDir)
-        .filter((f) => f.endsWith(".json"))
-        .map((f) => ({ name: f, full: path.join(cpDir, f), mtime: fs.statSync(path.join(cpDir, f)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime);
-      for (const old of files.slice(maxCheckpoints)) {
-        try { fs.rmSync(old.full, { force: true }); } catch {}
-      }
-    } catch {}
-  }
-
-  function recordCheckpoint({ tool, files = [] } = {}) {
-    const id = `cp_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
-    const entry = {
-      id,
-      ts: new Date().toISOString(),
-      tool: String(tool || "edit"),
-      files: (files || []).map((f) => ({
-        filePath: f.filePath,
-        backupPath: f.backupPath || null,
-        sha256Before: f.sha256Before || null,
-        sha256After: f.sha256After || null,
-        bytesBefore: f.bytesBefore ?? 0,
-        bytesAfter: f.bytesAfter ?? 0
-      }))
-    };
-    fs.writeFileSync(path.join(cpDir, `${id}.json`), JSON.stringify(entry, null, 2), "utf8");
-    pruneOld();
-    return entry;
-  }
-
-  function listCheckpoints({ limit = 20 } = {}) {
-    const cap = Math.max(1, Math.min(50, Number(limit) || 20));
-    const files = fs.readdirSync(cpDir)
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => ({ full: path.join(cpDir, f), mtime: fs.statSync(path.join(cpDir, f)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, cap);
-    const out = [];
-    for (const f of files) {
-      try { out.push(JSON.parse(fs.readFileSync(f.full, "utf8"))); } catch {}
-    }
-    return out;
-  }
-
-  function restoreCheckpoint(checkpointId) {
-    if (!checkpointId || !/^[a-zA-Z0-9_-]{3,80}$/.test(checkpointId)) {
-      throw new Error(`Invalid checkpointId: ${checkpointId}`);
-    }
-    const cpFile = path.join(cpDir, `${checkpointId}.json`);
-    if (!fs.existsSync(cpFile)) throw new Error(`Checkpoint not found: ${checkpointId}`);
-    const cp = JSON.parse(fs.readFileSync(cpFile, "utf8"));
-    const restored = [];
-    for (const f of cp.files || []) {
-      if (!f.backupPath || !fs.existsSync(f.backupPath)) {
-        throw new Error(`Backup missing for ${f.filePath}; cannot restore checkpoint ${checkpointId}`);
-      }
-      const origBuf = fs.readFileSync(f.backupPath);
-      const tmp = `${f.filePath}.cp-${process.pid}-${Date.now()}`;
-      fs.writeFileSync(tmp, origBuf);
-      fs.renameSync(tmp, f.filePath);
-      restored.push(f.filePath);
-    }
-    return { ok: true, id: checkpointId, restoredCount: restored.length, restoredFiles: restored };
-  }
-
-  return { cpDir, recordCheckpoint, listCheckpoints, restoreCheckpoint };
-}
-
-let lastDesktopNotifyMs = 0;
-export function notifyDesktop(title, message, { minIntervalMs = 5000 } = {}) {
-  if (process.env.GEMINI_HUB_NO_NOTIFY === "1") return false;
-  const now = Date.now();
-  if (now - lastDesktopNotifyMs < minIntervalMs) return false;
-  lastDesktopNotifyMs = now;
-  const safeTitle = String(title || "Gemini Hub").replace(/[\r\n]+/g, " ").slice(0, 80);
-  const safeMsg = String(message || "").replace(/[\r\n]+/g, " ").slice(0, 200);
-  try {
-    if (process.platform === "win32") {
-      const ps = [
-        "Add-Type -AssemblyName System.Windows.Forms;",
-        "$n = New-Object System.Windows.Forms.NotifyIcon;",
-        "$n.Icon = [System.Drawing.SystemIcons]::Information;",
-        "$n.Visible = $true;",
-        `$n.ShowBalloonTip(4000, '${safeTitle.replace(/'/g, "''")}', '${safeMsg.replace(/'/g, "''")}', [System.Windows.Forms.ToolTipIcon]::Info);`,
-        "Start-Sleep -Seconds 4; $n.Dispose()"
-      ].join(" ");
-      execFile("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], { windowsHide: true, timeout: 8000 }, () => {});
-      return true;
-    }
-    if (process.platform === "darwin") {
-      execFile("osascript", ["-e", "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", safeMsg, safeTitle], { timeout: 4000 }, () => {});
-      return true;
-    }
-    execFile("notify-send", [safeTitle, safeMsg], { timeout: 4000 }, () => {});
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// 9. Safe shared local memory bridge (read/search MEMORY.md, guarded append with 100-line overflow to sidecar)
-function boundMemoryTail(text, { maxChars = 12000, tailLines = 0 } = {}) {
-  const raw = String(text || "");
-  const totalChars = raw.length;
-  const allLines = raw ? raw.split(/\r?\n/) : [];
-  let working = raw;
-  let truncated = false;
-
-  if (tailLines > 0 && allLines.length > tailLines) {
-    working = allLines.slice(-tailLines).join("\n");
-    truncated = true;
-  }
-  if (maxChars > 0 && working.length > maxChars) {
-    let sliced = working.slice(-maxChars);
-    const firstNl = sliced.indexOf("\n");
-    if (firstNl > 0 && firstNl < Math.min(240, Math.floor(maxChars * 0.2))) {
-      sliced = sliced.slice(firstNl + 1);
-    }
-    working = sliced;
-    truncated = true;
-  }
-  return {
-    text: working,
-    truncated,
-    totalChars,
-    returnedChars: working.length,
-    totalLines: allLines.length
-  };
-}
-
-export function localMemorySafe({ action = "read", query = "", entry = "", memoryPath, sidecarPath, maxMainLines = 100, maxChars = 12000, tailLines = 0 }) {
-  const readIfExists = (p) => (p && fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "");
-
-  if (action === "read") {
-    const mainText = readIfExists(memoryPath);
-    const sideText = readIfExists(sidecarPath);
-    const cap = Math.max(1000, Math.min(48000, Number(maxChars) || 12000));
-    const sideBudget = sideText ? Math.min(sideText.length, Math.max(1500, Math.floor(cap * 0.35))) : 0;
-    const mainBudget = Math.max(1000, cap - sideBudget);
-    const mainBounded = boundMemoryTail(mainText, { maxChars: mainBudget, tailLines });
-    const sideBounded = boundMemoryTail(sideText, { maxChars: sideBudget || cap, tailLines });
-    const truncated = Boolean(mainBounded.truncated || sideBounded.truncated);
-    return {
-      ok: true,
-      action: "read",
-      memoryPath,
-      mainLines: mainBounded.totalLines,
-      mainTotalChars: mainBounded.totalChars,
-      sidecarPath,
-      sidecarLines: sideBounded.totalLines,
-      sidecarTotalChars: sideBounded.totalChars,
-      truncated,
-      ...(truncated ? { hint: "Returned newest tail to protect context budget. Use action='search' for older notes or increase maxChars (up to 48000)." } : {}),
-      mainContent: mainBounded.text || "(MEMORY.md not found)",
-      sidecarContent: sideBounded.text || ""
-    };
-  }
-
-  if (action === "search") {
-    if (!query || !query.trim()) throw new Error("query is required for action='search'.");
-    const q = query.trim().toLowerCase();
-    const hits = [];
-    for (const [label, p] of [["MEMORY.md", memoryPath], ["MEMORY.gemini.md", sidecarPath]]) {
-      const txt = readIfExists(p);
-      if (!txt) continue;
-      txt.split(/\r?\n/).forEach((line, idx) => {
-        if (line.toLowerCase().includes(q)) {
-          hits.push(`${label}:${idx + 1}: ${line}`);
-        }
-      });
-    }
-    return { ok: true, action: "search", query, matchCount: hits.length, matches: hits.slice(0, 60) };
-  }
-
-  if (action === "append") {
-    const cleaned = (entry || "").trim();
-    if (!cleaned) throw new Error("entry is required for action='append'.");
-    const entryLines = cleaned.split(/\r?\n/);
-    if (entryLines.length > 10) {
-      throw new Error(`Append rejected: entry has ${entryLines.length} lines (max 10 lines per append to keep memory concise).`);
-    }
-    const today = formatLocalDate();
-    const formatted = cleaned.startsWith("## ") || cleaned.startsWith("- ")
-      ? `\n${cleaned}\n`
-      : `\n## [${today}] Gemini Note\n- ${cleaned}\n`;
-
-    const mainText = readIfExists(memoryPath);
-    const mainLineCount = mainText ? mainText.split(/\r?\n/).length : 0;
-    const useSidecar = Boolean(sidecarPath) && (!memoryPath || (mainLineCount + entryLines.length + 2 > maxMainLines));
-    const targetPath = useSidecar ? sidecarPath : memoryPath;
-    if (!targetPath) {
-      throw new Error("Neither memoryPath nor sidecarPath is configured.");
-    }
-
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    if (!fs.existsSync(targetPath)) {
-      const header = useSidecar
-        ? `# MEMORY (Gemini Shared Sidecar)\n\n> Overflow / Gemini-authored notes (main MEMORY.md stays within ${maxMainLines} lines).\n`
-        : `# MEMORY\n`;
-      fs.writeFileSync(targetPath, header, "utf8");
-    }
-    fs.appendFileSync(targetPath, formatted, "utf8");
-    return {
-      ok: true,
-      action: "append",
-      targetPath,
-      routedToSidecar: useSidecar,
-      reason: useSidecar ? `Main MEMORY.md has ${mainLineCount} lines (threshold ${maxMainLines}); safely appended to sidecar.` : "Appended to main MEMORY.md."
-    };
-  }
-
-  throw new Error(`Unsupported action: ${action}`);
-}
-
-// =========================================================================
-// v2.6.0 Batch Outline, Safe File Management & Project Diagnostics
-// =========================================================================
-
 export function batchOutlineSafe(filePaths, resolvePathSafe, { maxItemsPerFile = 60, maxTotalChars = 16000 } = {}) {
   const prepared = [];
   for (const rawPath of filePaths) {
@@ -1454,10 +995,11 @@ export function fsManageSafe({
   resolvePathSafe
 }) {
   if (action === "restore_backup") {
-    const backupRoot = path.resolve(EDIT_BACKUP_DIR).toLowerCase() + path.sep;
+    const backupDir = getEditBackupDir();
+    const backupRoot = path.resolve(backupDir).toLowerCase() + path.sep;
     const bk = path.resolve(String(sourcePath || ""));
     if (!bk.toLowerCase().startsWith(backupRoot) || !bk.toLowerCase().endsWith(".bak")) {
-      throw new Error(`restore_backup only accepts .bak files inside the hub edit backup directory (${EDIT_BACKUP_DIR}).`);
+      throw new Error(`restore_backup only accepts .bak files inside the hub edit backup directory (${backupDir}).`);
     }
     if (!fs.existsSync(bk)) throw new Error(`Backup not found: ${bk}`);
     let originalPath = "";
@@ -1715,16 +1257,17 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
       if (q.kind === "grep") {
         if (!q.query) throw new Error("query is required for kind='grep'");
         const grepArgs = {
+          rgPath,
           rootDir,
           query: q.query,
-          isRegex: Boolean(q.isRegex),
+          isRegex: typeof q.isRegex === "boolean" ? q.isRegex : undefined,
           caseSensitive: Boolean(q.caseSensitive),
           fileGlob: q.fileGlob || "*",
           maxResults: q.maxResults || 40,
           contextLines: q.contextLines || 0,
           filesOnly: Boolean(q.filesOnly)
         };
-        data = (rgPath && !grepArgs.contextLines ? grepSearchRipgrep({ rgPath, ...grepArgs }) : null) || grepSearchSafe(grepArgs);
+        data = grepSearchSmart(grepArgs);
       } else if (q.kind === "find") {
         data = findFilesSafe({
           rootDir,
@@ -1733,12 +1276,18 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
         });
       } else if (q.kind === "git") {
         const mode = q.mode || "status";
+        const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+        try {
+          await execFileAsync("git", ["-C", rootDir, "rev-parse", "--is-inside-work-tree"], { cwd: rootDir, timeout: 4000, env: gitEnv });
+        } catch {
+          throw new Error(`not a git repository: ${rootDir}`);
+        }
         let args = ["-C", rootDir];
         if (mode === "status") args.push("status", "--short", "-b");
         else if (mode === "diff_stat") args.push("diff", "--stat");
         else if (mode === "log") args.push("log", `-n${Math.min(20, q.maxResults || 10)}`, "--oneline");
         else throw new Error(`Unsupported git mode in batch_search: ${mode}`);
-        const { stdout } = await execFileAsync("git", args, { cwd: rootDir, timeout: 10000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+        const { stdout } = await execFileAsync("git", args, { cwd: rootDir, timeout: 10000, env: gitEnv });
         data = { rootDir, mode, output: (stdout || "").trim() };
       } else {
         throw new Error(`Unsupported batch_search kind: ${q.kind}`);
@@ -1746,7 +1295,9 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
       const rawSize = JSON.stringify({ kind: q.kind, ok: true, ...data }).length;
       prepared.push({ ok: true, kind: q.kind, data, rawSize });
     } catch (err) {
-      const errObj = { kind: q.kind, ok: false, error: err?.message || String(err) };
+      const rawErr = String(err?.message || err || "Unknown error").replace(/\s+/g, " ").trim();
+      const shortErr = rawErr.length > 500 ? rawErr.slice(0, 500) + "... [truncated]" : rawErr;
+      const errObj = { kind: q.kind, ok: false, error: shortErr };
       prepared.push({ ok: false, kind: q.kind, errObj, rawSize: JSON.stringify(errObj).length });
     }
   }
@@ -1785,34 +1336,6 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
   });
 
   return { count: results.length, usedChars, maxTotalChars, results };
-}
-
-export function buildPowershellInvocation(command, { tmpDir, prefix = "hub_ps" } = {}) {
-  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\n";
-  const wrapped = utf8Prefix + String(command || "");
-  const encoded = Buffer.from(wrapped, "utf16le").toString("base64");
-  if (encoded.length <= 28000) {
-    return {
-      args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
-      tmpFile: null,
-      mode: "encoded",
-      cleanup: () => {}
-    };
-  }
-  const dir = tmpDir || os.tmpdir();
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpFile = path.join(dir, `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.ps1`);
-  // Write UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII script characters reliably
-  const bomBuf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(wrapped, "utf8")]);
-  fs.writeFileSync(tmpFile, bomBuf);
-  return {
-    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmpFile],
-    tmpFile,
-    mode: "file",
-    cleanup: () => {
-      try { fs.rmSync(tmpFile, { force: true }); } catch {}
-    }
-  };
 }
 
 export function buildShellInvocation(command, { tmpDir, prefix = "hub_sh" } = {}) {
@@ -1957,88 +1480,6 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
   return out;
 }
 
-export function pruneHubStorage({ auditLog, tasksDir, trashDir, spillDir, maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
-  const report = { auditTrimmed: false, tasksRemoved: 0, trashRemoved: 0 };
-  try {
-    if (auditLog && fs.existsSync(auditLog)) {
-      const st = fs.statSync(auditLog);
-      if (st.size > maxAuditBytes) {
-        const keepBytes = Math.floor(maxAuditBytes * 0.4);
-        const buf = fs.readFileSync(auditLog);
-        let slice = buf.subarray(buf.length - keepBytes);
-        const nlIdx = slice.indexOf(0x0a);
-        if (nlIdx >= 0 && nlIdx + 1 < slice.length) {
-          slice = slice.subarray(nlIdx + 1);
-        }
-        fs.writeFileSync(auditLog, slice);
-        report.auditTrimmed = true;
-      }
-    }
-  } catch {}
-
-  try {
-    if (tasksDir && fs.existsSync(tasksDir)) {
-      const files = fs.readdirSync(tasksDir)
-        .filter((f) => f.endsWith(".json"))
-        .map((f) => {
-          const full = path.join(tasksDir, f);
-          try {
-            return { name: f, full, mtime: fs.statSync(full).mtimeMs };
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean)
-        .sort((a, b) => b.mtime - a.mtime);
-      for (const f of files.slice(maxTasks)) {
-        try {
-          const t = JSON.parse(fs.readFileSync(f.full, "utf8"));
-          if (t.status === "running") continue;
-          fs.rmSync(f.full, { force: true });
-          report.tasksRemoved++;
-        } catch {}
-      }
-    }
-  } catch {}
-
-  try {
-    if (trashDir && fs.existsSync(trashDir)) {
-      const cutoff = Date.now() - maxTrashAgeDays * 86400 * 1000;
-      for (const name of fs.readdirSync(trashDir)) {
-        const full = path.join(trashDir, name);
-        try {
-          if (fs.statSync(full).mtimeMs < cutoff) {
-            fs.rmSync(full, { recursive: true, force: true });
-            report.trashRemoved++;
-          }
-        } catch {}
-      }
-    }
-  } catch {}
-
-  report.editBackupsRemoved = 0;
-  report.spillsRemoved = 0;
-  const pruneOld = (dir, maxAgeDays, key) => {
-    try {
-      if (!dir || !fs.existsSync(dir)) return;
-      const cutoff = Date.now() - maxAgeDays * 86400 * 1000;
-      for (const name of fs.readdirSync(dir)) {
-        const full = path.join(dir, name);
-        try {
-          if (fs.statSync(full).mtimeMs < cutoff) {
-            fs.rmSync(full, { recursive: true, force: true });
-            report[key]++;
-          }
-        } catch {}
-      }
-    } catch {}
-  };
-  pruneOld(EDIT_BACKUP_DIR, 7, "editBackupsRemoved");
-  pruneOld(spillDir, 2, "spillsRemoved");
-
-  return report;
-}
-
 // ---- Optional ripgrep fast path for grep_search (falls back to pure Node when unavailable) ----
 let RG_PATH_CACHE;
 export function resolveRipgrepPath(configured = "") {
@@ -2063,14 +1504,19 @@ export function resolveRipgrepPath(configured = "") {
 
 export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, caseSensitive = false, fileGlob = "*", maxResults = 80, excludeDirs = [], filesOnly = false, maxScanMs = 15000 }) {
   if (!rgPath || !fs.existsSync(rootDir)) return null;
-  const args = ["--no-heading", "--color", "never", "--no-ignore", "--max-filesize", "2M", "--max-columns", "400", "--max-columns-preview"];
+  const args = ["--no-heading", "--color", "never", "--no-ignore", "--encoding", "auto", "--max-filesize", "2M", "--max-columns", "400", "--max-columns-preview"];
   if (!caseSensitive) args.push("-i");
   if (!isRegex) args.push("-F");
   if (filesOnly) args.push("-l");
   else args.push("-n", "-m", String(Math.max(1, maxResults + 1)));
   for (const d of [...DEFAULT_EXCLUDES, ...excludeDirs]) args.push("-g", `!**/${d}/**`);
+  args.push("-g", "!**/_backup*/**");
+  const gLower = String(fileGlob || "*").toLowerCase();
+  if (!gLower.includes("audit") && !gLower.includes(".log") && !gLower.includes(".jsonl")) {
+    args.push("-g", "!audit.log", "-g", "!audit.jsonl");
+  }
   if (fileGlob && fileGlob !== "*") args.push("-g", fileGlob);
-  args.push("-e", query, ".");
+  args.push("-e", query, "--", ".");
   const r = spawnSync(rgPath, args, { cwd: rootDir, encoding: "utf8", windowsHide: true, timeout: maxScanMs, maxBuffer: 16 * 1024 * 1024 });
   if (r.error || (r.status !== 0 && r.status !== 1)) return null;
   const lines = (r.stdout || "").split(/\r?\n/).filter(Boolean);
@@ -2090,4 +1536,83 @@ export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, cas
   return { rootDir, query, matchCount: matches.length, engine: "ripgrep", truncated, ...(truncated ? { limitReason: "maxResults" } : {}), matches };
 }
 
+export function looksLikeRegexPattern(query) {
+  const q = String(query || "");
+  if (q.length < 2) return false;
+  const hasAlternation = /[^\\|]\|[^|]/.test(q);
+  const hasEscapedMeta = /\\[.sdwbSDWB()[\]+*?^$]/.test(q);
+  const hasCharClass = /(^|[^\\])\[[^\]\s]{2,}\]/.test(q);
+  const hasGroup = /(^|[^\\])\([^)]*\|[^)]*\)/.test(q);
+  if (!hasAlternation && !hasEscapedMeta && !hasCharClass && !hasGroup) return false;
+  try {
+    new RegExp(q);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+export function grepSearchSmart({
+  rgPath = null,
+  rootDir,
+  query,
+  isRegex,
+  caseSensitive = false,
+  fileGlob = "*",
+  maxResults = 80,
+  excludeDirs = [],
+  contextLines = 0,
+  filesOnly = false,
+  maxScanMs = 15000
+}) {
+  const runOnce = (regexFlag) => {
+    let res = null;
+    if (rgPath && (!contextLines || contextLines === 0)) {
+      res = grepSearchRipgrep({
+        rgPath,
+        rootDir,
+        query,
+        isRegex: regexFlag,
+        caseSensitive,
+        fileGlob,
+        maxResults,
+        excludeDirs,
+        filesOnly,
+        maxScanMs
+      });
+    }
+    if (!res) {
+      res = grepSearchSafe({
+        rootDir,
+        query,
+        isRegex: regexFlag,
+        caseSensitive,
+        fileGlob,
+        maxResults,
+        excludeDirs,
+        contextLines,
+        filesOnly,
+        maxScanMs
+      });
+    }
+    return res;
+  };
+
+  if (typeof isRegex === "boolean") {
+    return runOnce(isRegex);
+  }
+
+  const literalRes = runOnce(false);
+  if (literalRes && literalRes.matchCount === 0 && looksLikeRegexPattern(query)) {
+    try {
+      const regexRes = runOnce(true);
+      if (regexRes && regexRes.matchCount > 0) {
+        return { ...regexRes, isRegex: true, autoRegexFallback: true };
+      }
+    } catch {}
+  }
+  return literalRes;
+}
+
+// =========================================================================
+// Cross-Client Shared Memory Delta Sync & Auto Rolling Handoff Log

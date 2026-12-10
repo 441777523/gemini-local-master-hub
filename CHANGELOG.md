@@ -4,6 +4,47 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.0] - 2026-12-10
+
+### Highlights — Universal Multi-Cloud-AI Local Master Hub (53 Tools / 9 Tool Groups)
+Built to connect **every major cloud AI product** — **Gemini (Web / Desktop / Mobile)**, **Meta Muse**, **Today**, **Manus Cue**, **Claude**, **ChatGPT (Developer Mode / Custom GPT Actions)**, **Open WebUI**, **Dify**, and any **Streamable HTTP MCP / OpenAPI 3.1 / stdio** client — to one shared, hardened local machine hub without collisions.
+
+### Added
+- **Universal Multi-Client Virtual Routes (`clientPaths`) + Anti-Collision Locks + Cross-Client Shared Memory Sync**:
+  - Give each cloud AI (`gemini`, `muse`, `today`, `cue`, etc.) its own isolated endpoint, `clientId`, optional `bearerToken`, independent policy (`readOnlyMode`, `disableShell`, `securityProfile`, `pauseWrites`), and per-client `enabledToolGroups` trimming.
+  - `createClientResourceLocker` prevents concurrent desktop/browser takeovers across clients; **DevTools Per-Client Tab Isolation** (`clientPageBindings`) automatically restores each client's bound Chrome tab on switch; `createSharedMemorySync` tracks cross-client `MEMORY.handoff.md` deltas (filtering temp-dir noise and embedding `_sharedMemorySync` cleanly inside JSON responses).
+- **Built-in OpenAPI 3.1 Facade + Explicit CORS Whitelist (`hub/lib/openapi-bridge.mjs`)**:
+  - Exposes `GET <authorizedBase>/openapi.json?groups=core,git&maxOps=30` and `POST <authorizedBase>/rest/<toolName>` reusing full auth, security policies (`423 Locked`), resource locks, Secret Shield, and audit logging — enabling non-MCP platforms (ChatGPT Custom GPT Actions, Open WebUI, Dify, Coze) out of the box.
+  - Optional explicit `allowedOrigins` CORS whitelist (rejects `*` wildcards and unauthorized `OPTIONS` preflights with `403`).
+- **Declarative Multi-Step Pipeline (`run_pipeline`, Tool #51, `hub/tools/pipeline-tools.mjs`)**:
+  - Safe Code Mode without `vm` or `eval`: execute 1–15 chained Hub tool calls in one remote round-trip with `{{steps.<idOrIdx>.text}}` / `{{steps.<idOrIdx>.json.path}}` interpolation, prototype-pollution (`hasOwnProperty` + `__proto__`) guard, recursion guard, and exact `completedSteps` / `executedSteps` / `failedSteps` reporting.
+- **Pure-Node Persistent Interactive Terminal (`terminal_session`, Tool #52, `hub/lib/terminal-sessions.mjs`)**:
+  - Persistent `powershell`, `bash` (auto-detects Git Bash on Windows), `python` (UTF-8), and `node` REPL sessions across turns without native `node-pty` compilation.
+  - Windows PowerShell 5.1 uses a UTF-8 Base64-framed stdin loop + dot-sourced scriptblock (`*>&1`) with `-InputFormat Text -OutputFormat Text` — preserving local & global session variables, Chinese/emoji I/O, `Write-Error`, cmdlet errors, `Write-Host`, and native `stderr` with **zero CP936 mojibake and zero `#< CLIXML` noise**.
+  - Supports `expectRegex` / `idleReadyMs`, 8-session cap, 600s idle reaper, 256 KB ring buffer, Secret Shield redaction, process-tree cleanup, and policy gating (`pauseWrites`, `readonly`, `disableShell`, `standard`).
+- **Human-in-the-Loop Browser Handoff (`browser_ask_user`, Tool #53, `hub/tools/browser-tools.mjs`)**:
+  - Triggers a local OS desktop notification asking the owner to complete login, 2FA, or CAPTCHA manually in the open tab without ever attempting to bypass security checks.
+- **Zero-Shell System & Hardware Inspector (`system_inspect`, Tool #50, `hub/lib/system-inspect.mjs`)**:
+  - 7 read-only actions (`disk_space` with MB/human display for small drives, `dir_size`, `file_stat`, `toolchains` with `<hubDir>/bin/cloudflared` detection & stderr/exit-code parsing, `processes`, `services_and_tasks`, `machine_overview`).
+- **9 Selectable Tool Groups (`enabledToolGroups`, `hub/tools/tool-groups.mjs`)**:
+  - Trim exposed tools by group (`core`, `git`, `exec`, `agents`, `memory`, `desktop`, `browser`, `cocos`, `mcp_hub`) globally or per client to save 60%+ context tokens and satisfy platform tool-count caps.
+- **Gateway Observability, Spellcheck, Safe Hot-Reload & Admin Console Presets**:
+  - Per-tool **Calls / Errors / Error Rate / Avg / P95 / Max latency** metrics (`GET /api/metrics` + Admin Console P95 card).
+  - Levenshtein **"Did you mean?"** unknown-tool suggestions across MCP and REST endpoints.
+  - `validatePolicyPatch` blocks unsafe/unauthenticated `secretPath` or wildcard `*` CORS reloads and surfaces `restartRequired` keys.
+  - Admin Console 1-click `+ ast-grep`, `+ serena`, `+ context7` external MCP presets; `mcp_hub` process-tree cleanup and `GEMINI_HUB_DEPTH >= 1` self-recursion guard.
+- **Modular 23-File Architecture (`hub/lib/` + `hub/tools/`) & Shared CUA Socket Attach**:
+  - Split `server.mjs` and `local-tools.mjs` into clean domain modules under `hub/lib/` and `hub/tools/`.
+  - `cua-bridge.mjs` auto-detects and attaches to a running `cua-driver` shared socket (`\\.\pipe\cua-driver`).
+
+### Security & Bug Fixes
+- **Windows Path Canonicalization Hardening (`hub/security-core.mjs`)**: Blocked Windows extended-length/device prefixes (`\\?\`, `\\.\`), NTFS Alternate Data Streams (`::$DATA`), and expanded 8.3 short filenames via `fs.realpathSync.native` inside `SensitivePathGuard`.
+- **Browser & Desktop Policy / Path Guard Hardening (`hub/security-core.mjs`, `hub/tools/browser-tools.mjs`)**: Added `take_heapsnapshot`, `screencast_start/stop`, `performance_start/stop_trace`, `set_logpoints`, `move_cursor`, `zoom`, and `page` to mutating policy sets; enforced `resolvePathSafe` across all `browser_devtools` and `browser_cua` file-path arguments.
+- **Multi-Text-Block Overwrite Fix (`hub/cua-bridge.mjs`, `hub/devtools-bridge.mjs`, `hub/server.mjs`)**: Collapsed multi-block text tool responses into a single text block so cloud clients that only render the last text block never drop UIA trees or summaries.
+- **Reliability & Parity Fixes**: Fixed `batch_edit(rollbackOnFail=true)` checking `res.verify.ok`; fixed missing `ctx` destructures (`cocosProjectLocks`, `loadTask`, `TMP_CAPTURES_DIR`, `resolveCmdShimTarget`) and missing `resolveBinary` in `hub/run-all.mjs`; enforced global auth rate-limit ceiling; bounded OAuth CSRF/code maps; made `editFileSafe` atomic; added OOM/binary guards to `batch_read` & `code_outline`; unified line-count parity (`file_stat` === `read_file` === `batch_read` === `code_outline`); deduplicated `manage_process(list_ports)` with `localAddress`; fixed `batch_search` non-git `diff_stat`, `grep_search` `matchCount` with `contextLines`, default `_backup*`/`trash`/`audit.log` excludes, cross-platform `curl` in `vision.mjs`, and checkpoint-protected `edit_backups` pruning. Expanded CI suite to **23 automated tests**.
+
+---
+
 ## [1.8.1] - 2026-12-10
 
 ### Added

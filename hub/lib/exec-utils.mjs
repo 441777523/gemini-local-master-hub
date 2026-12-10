@@ -1,0 +1,83 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
+
+export function execFileAsync(exe, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(exe, args, { maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...opts }, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+  });
+}
+
+export function formatLocalDate(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function formatLocalTimestamp(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${y}-${m}-${d} ${hh}:${mm}`;
+}
+
+export function buildPowershellInvocation(command, { tmpDir, prefix = "hub_ps" } = {}) {
+  const utf8Prefix = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n$ProgressPreference = 'SilentlyContinue'\r\n";
+  const wrapped = utf8Prefix + String(command || "");
+  const encoded = Buffer.from(wrapped, "utf16le").toString("base64");
+  if (encoded.length <= 28000) {
+    return {
+      args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      tmpFile: null,
+      mode: "encoded",
+      cleanup: () => {}
+    };
+  }
+  const dir = tmpDir || os.tmpdir();
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpFile = path.join(dir, `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.ps1`);
+  // Write UTF-8 with BOM so Windows PowerShell 5.1 decodes non-ASCII script characters reliably
+  const bomBuf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(wrapped, "utf8")]);
+  fs.writeFileSync(tmpFile, bomBuf);
+  return {
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmpFile],
+    tmpFile,
+    mode: "file",
+    cleanup: () => {
+      try { fs.rmSync(tmpFile, { force: true }); } catch {}
+    }
+  };
+}
+
+let EDIT_BACKUP_DIR = path.join(os.tmpdir(), "gemini-hub-edit-backups");
+export function configureEditBackupDir(dir) {
+  if (dir && typeof dir === "string") EDIT_BACKUP_DIR = dir;
+}
+export function getEditBackupDir() {
+  return EDIT_BACKUP_DIR;
+}
+export function saveEditBackup(filePath, origBuf) {
+  try {
+    fs.mkdirSync(EDIT_BACKUP_DIR, { recursive: true });
+    const safeBase = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 48);
+    const p = path.join(EDIT_BACKUP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.bak`);
+    fs.writeFileSync(p, origBuf);
+    fs.writeFileSync(`${p}.json`, JSON.stringify({ originalPath: filePath, savedAt: new Date().toISOString(), bytes: origBuf.length }));
+    return p;
+  } catch {
+    return null;
+  }
+}

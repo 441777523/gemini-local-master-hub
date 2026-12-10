@@ -1,0 +1,263 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export function levenshteinDistance(a, b) {
+  const s = String(a || "").toLowerCase();
+  const t = String(b || "").toLowerCase();
+  const m = s.length;
+  const n = t.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  let cur = new Array(n + 1);
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    [prev, cur] = [cur, prev];
+  }
+  return prev[n];
+}
+
+export function suggestClosestTools(unknownName, validNames = [], limit = 3) {
+  const target = String(unknownName || "").trim().toLowerCase();
+  if (!target || !Array.isArray(validNames) || !validNames.length) return [];
+  const scored = validNames.map((name) => {
+    const low = name.toLowerCase();
+    const dist = levenshteinDistance(target, low);
+    const subBonus = low.includes(target) || target.includes(low) ? -2 : 0;
+    return { name, score: dist + subBonus, dist };
+  });
+  const maxDist = Math.max(4, Math.ceil(target.length * 0.55));
+  return scored
+    .filter((x) => x.dist <= maxDist || x.score <= 2)
+    .sort((a, b) => a.score - b.score || a.dist - b.dist)
+    .slice(0, limit)
+    .map((x) => x.name);
+}
+
+export function computeToolMetrics({ dataDir, maxEntries = 2000 } = {}) {
+  const jsonlPath = path.join(dataDir, "audit.jsonl");
+  if (!fs.existsSync(jsonlPath)) {
+    return { totalEvents: 0, tools: [] };
+  }
+  let raw = "";
+  try {
+    const st = fs.statSync(jsonlPath);
+    const readBytes = Math.min(st.size, 2 * 1024 * 1024);
+    const fd = fs.openSync(jsonlPath, "r");
+    try {
+      const buf = Buffer.alloc(readBytes);
+      fs.readSync(fd, buf, 0, readBytes, st.size - readBytes);
+      raw = buf.toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return { totalEvents: 0, tools: [] };
+  }
+
+  const lines = raw.split(/\r?\n/).filter(Boolean).slice(-maxEntries);
+  const byTool = new Map();
+  let totalEvents = 0;
+
+  for (const line of lines) {
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!rec?.tool) continue;
+    totalEvents++;
+    const name = String(rec.tool);
+    if (!byTool.has(name)) {
+      byTool.set(name, {
+        tool: name,
+        calls: 0,
+        okCount: 0,
+        errorCount: 0,
+        blockedCount: 0,
+        durations: [],
+        lastCalledAt: null
+      });
+    }
+    const stat = byTool.get(name);
+    stat.calls++;
+    if (rec.blockedBy) stat.blockedCount++;
+    else if (rec.ok === false) stat.errorCount++;
+    else stat.okCount++;
+    if (typeof rec.durationMs === "number" && Number.isFinite(rec.durationMs) && rec.durationMs >= 0) {
+      stat.durations.push(rec.durationMs);
+    }
+    if (rec.ts && (!stat.lastCalledAt || rec.ts > stat.lastCalledAt)) {
+      stat.lastCalledAt = rec.ts;
+    }
+  }
+
+  const tools = [...byTool.values()].map((s) => {
+    const sorted = [...s.durations].sort((a, b) => a - b);
+    const avgMs = sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : 0;
+    const p95Idx = sorted.length ? Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95)) : 0;
+    const p95Ms = sorted.length ? sorted[p95Idx] : 0;
+    const maxMs = sorted.length ? sorted[sorted.length - 1] : 0;
+    const errorRate = s.calls > 0 ? Number((((s.errorCount + s.blockedCount) / s.calls) * 100).toFixed(1)) : 0;
+    return {
+      tool: s.tool,
+      calls: s.calls,
+      okCount: s.okCount,
+      errorCount: s.errorCount,
+      blockedCount: s.blockedCount,
+      errorRate,
+      avgMs,
+      p95Ms,
+      maxMs,
+      lastCalledAt: s.lastCalledAt
+    };
+  }).sort((a, b) => b.calls - a.calls || b.p95Ms - a.p95Ms);
+
+  return { totalEvents, tools };
+}
+
+const RESTART_REQUIRED_KEYS = new Set([
+  "port",
+  "adminPort",
+  "host",
+  "tunnelMode",
+  "disableAdminConsole",
+  "cuaSocketPath"
+]);
+
+const VALID_ORIGIN_RE = /^(?:https?:\/\/[a-z0-9.-]+(?::\d+)?|(?:chrome|moz)-extension:\/\/[a-z0-9-]+)$/i;
+
+export function validatePolicyPatch(patch = {}, currentConfig = {}) {
+  const errors = [];
+  const restartRequired = [];
+
+  if (Object.prototype.hasOwnProperty.call(patch, "secretPath")) {
+    const sp = String(patch.secretPath || "").trim();
+    if (!sp.startsWith("/") || sp.length < 10 || sp === "/mcp" || sp === "/health") {
+      errors.push("Unsafe secretPath: must start with '/' and be at least 10 characters (not '/' or '/mcp').");
+    }
+  }
+
+  const nextAuthMode = Object.prototype.hasOwnProperty.call(patch, "authMode")
+    ? String(patch.authMode || "").trim().toLowerCase()
+    : String(currentConfig.authMode || "legacy").trim().toLowerCase();
+  const nextSecretPath = Object.prototype.hasOwnProperty.call(patch, "secretPath")
+    ? String(patch.secretPath || "").trim()
+    : String(currentConfig.secretPath || "").trim();
+  if (nextAuthMode !== "oauth2" && (!nextSecretPath || nextSecretPath === "/" || nextSecretPath.length < 8)) {
+    errors.push("Refusing reload: legacy authMode requires a non-trivial secretPath (>= 8 chars) to prevent unauthenticated exposure.");
+  }
+
+  if (Object.prototype.hasOwnProperty.call(patch, "allowedOrigins")) {
+    if (!Array.isArray(patch.allowedOrigins)) {
+      errors.push("allowedOrigins must be an array of explicit origin strings.");
+    } else {
+      for (const orig of patch.allowedOrigins) {
+        const s = String(orig || "").trim();
+        if (s === "*" || !VALID_ORIGIN_RE.test(s)) {
+          errors.push(`Invalid or wildcard CORS origin rejected: "${s}". Specify explicit http(s)/chrome-extension/moz-extension origins.`);
+        }
+      }
+    }
+  }
+
+  for (const k of Object.keys(patch)) {
+    if (RESTART_REQUIRED_KEYS.has(k) && patch[k] !== currentConfig[k]) {
+      restartRequired.push(k);
+    }
+  }
+
+  return { ok: errors.length === 0, errors, restartRequired };
+}
+
+export function matchAllowedCorsOrigin(originHeader, allowedOrigins = []) {
+  if (!originHeader || !Array.isArray(allowedOrigins) || !allowedOrigins.length) return null;
+  const reqOrigin = String(originHeader).trim();
+  if (!VALID_ORIGIN_RE.test(reqOrigin)) return null;
+  for (const allowed of allowedOrigins) {
+    if (String(allowed || "").trim().toLowerCase() === reqOrigin.toLowerCase()) {
+      return reqOrigin;
+    }
+  }
+  return null;
+}
+
+export function applyCorsHeaders(req, res, allowedOrigins = []) {
+  const matched = matchAllowedCorsOrigin(req.headers?.origin, allowedOrigins);
+  if (!matched) return false;
+  res.setHeader("Access-Control-Allow-Origin", matched);
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id");
+  res.setHeader("Access-Control-Max-Age", "600");
+  return true;
+}
+
+export function buildOpenApiSpec({
+  tools = [],
+  serverUrl = "http://127.0.0.1:28790/mcp/rest",
+  version = "1.8.2",
+  title = "Gemini Local Master Hub (OpenAPI Bridge)",
+  maxOps = 30
+} = {}) {
+  const capped = Array.isArray(tools) ? tools.slice(0, Math.max(1, Math.min(60, Number(maxOps) || 30))) : [];
+  const paths = {};
+  for (const t of capped) {
+    if (!t?.name) continue;
+    const schema = (t.inputSchema && typeof t.inputSchema === "object")
+      ? { ...t.inputSchema }
+      : { type: "object", properties: {} };
+    delete schema.$schema;
+    paths[`/${t.name}`] = {
+      post: {
+        operationId: t.name,
+        summary: String(t.description || t.name).slice(0, 180),
+        description: String(t.description || t.name).slice(0, 600),
+        requestBody: {
+          required: false,
+          content: {
+            "application/json": {
+              schema
+            }
+          }
+        },
+        responses: {
+          "200": {
+            description: "Tool execution result",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    ok: { type: "boolean" },
+                    tool: { type: "string" },
+                    text: { type: "string" },
+                    content: { type: "array", items: { type: "object" } }
+                  }
+                }
+              }
+            }
+          },
+          "400": { description: "Invalid arguments or policy blocked" },
+          "403": { description: "Forbidden" }
+        }
+      }
+    };
+  }
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title,
+      version,
+      description: "Auto-generated OpenAPI 3.1 facade over Gemini Local Master Hub MCP tools. Respects active Tool Groups, Security Policy, Resource Locks, Secret Shield, and Audit Logging."
+    },
+    servers: [{ url: serverUrl }],
+    paths
+  };
+}

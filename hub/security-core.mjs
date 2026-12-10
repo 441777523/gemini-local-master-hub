@@ -62,7 +62,7 @@ const SECRET_RULES = [
   },
   {
     type: "hub_secret_path",
-    re: /\/mcp-[0-9a-f]{24,}\b/gi,
+    re: /\/mcp-(?:[a-z0-9_-]{1,24}-)?[0-9a-f]{24,}\b/gi,
     replace: () => "/mcp-[REDACTED:secret_path]"
   },
   {
@@ -210,11 +210,7 @@ export function redactMcpToolResult(result, { enabled = true } = {}) {
 
 function normPathForCompare(p) {
   const resolved = path.resolve(String(p || ""));
-  let end = resolved.length;
-  while (end > 0 && (resolved[end - 1] === "/" || resolved[end - 1] === "\\")) {
-    end--;
-  }
-  const cleaned = end > 0 ? resolved.slice(0, end) : resolved;
+  const cleaned = resolved.replace(/[\\/]+$/, "") || resolved;
   return CASE_INSENSITIVE ? cleaned.toLowerCase() : cleaned;
 }
 
@@ -268,10 +264,22 @@ export function buildSensitivePathRules({ userHome = os.homedir(), dataDir = "",
     files.push(path.join(dataDir, "oauth-state.json.tmp"));
     files.push(path.join(dataDir, "tunnel-config.yml"));
     files.push(path.join(dataDir, "current-public-url.txt"));
+    files.push(path.join(dataDir, "client-urls.txt"));
+    files.push(path.join(dataDir, "client-sync-state.json"));
   }
 
   for (const raw of extraBlocked || []) {
-    if (typeof raw === "string" && raw.trim()) dirs.push(path.resolve(raw.trim()));
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const resolved = path.resolve(raw.trim());
+    let isFile = false;
+    try {
+      if (fs.existsSync(resolved)) isFile = fs.statSync(resolved).isFile();
+      else isFile = Boolean(path.extname(resolved));
+    } catch {
+      isFile = Boolean(path.extname(resolved));
+    }
+    if (isFile) files.push(resolved);
+    else dirs.push(resolved);
   }
 
   return { dirs, files };
@@ -314,7 +322,14 @@ export function resolvePathWithSecurity(targetPath, {
   if (!targetPath || typeof targetPath !== "string") {
     throw new Error("Path is required.");
   }
-  const resolved = path.resolve(targetPath);
+  const rawTrimmed = targetPath.trim();
+  if (IS_WIN && (/^\\\\[?.]\\/.test(rawTrimmed) || /^\/\/[?.]\//.test(rawTrimmed))) {
+    throw new Error("Access denied (SensitivePathGuard): Windows extended-length or device namespace paths (\\\\?\\, \\\\.\\) are blocked.");
+  }
+  const resolved = path.resolve(rawTrimmed);
+  if (IS_WIN && (/^\\\\[?.]\\/.test(resolved) || resolved.slice(2).includes(":"))) {
+    throw new Error("Access denied (SensitivePathGuard): Windows device paths or NTFS Alternate Data Streams (:) are blocked.");
+  }
 
   const normalizedRoots = [...new Set((allowedRoots || []).flatMap((p) => {
     const abs = normPathForCompare(p);
@@ -377,6 +392,19 @@ export function resolvePathWithSecurity(targetPath, {
         throw new Error(`Access denied: "${resolved}" resolves via symlink outside allowedRoots (${effective})`);
       }
       assertNotSensitive(effective);
+    } else if (IS_WIN && typeof fs.realpathSync?.native === "function") {
+      // Canonicalize Windows 8.3 short names (e.g. ADMINI~1 -> Administrator) so short paths cannot bypass guards
+      try {
+        const nativeCur = fs.realpathSync.native(cur);
+        const tail = parts.slice(i + 1);
+        const effective = tail.length ? path.join(nativeCur, ...tail) : nativeCur;
+        if (!allowAllPaths && !isAllowedRoot(effective)) {
+          throw new Error(`Access denied: "${resolved}" resolves outside allowedRoots (${effective})`);
+        }
+        assertNotSensitive(effective);
+      } catch (e) {
+        if (String(e?.message || "").startsWith("Access denied")) throw e;
+      }
     }
   }
 
@@ -412,13 +440,15 @@ const ALWAYS_SHELL_TOOLS = new Set([
   "git_action"
 ]);
 
-const MUTATING_FS_ACTIONS = new Set(["mkdir", "move", "copy", "delete", "restore_backup"]);
+const MUTATING_FS_ACTIONS = new Set(["mkdir", "move", "copy", "delete", "restore_backup", "restore_checkpoint"]);
+const MUTATING_MCP_HUB_ACTIONS = new Set(["call", "reconnect"]);
+const SPAWNING_MCP_HUB_ACTIONS = new Set(["call", "search", "reconnect"]);
+const MUTATING_TERMINAL_ACTIONS = new Set(["start", "send", "close"]);
 const MUTATING_MEMORY_ACTIONS = new Set(["append", "replace_section", "write"]);
-const MUTATING_MAINTENANCE_ACTIONS = new Set(["prune", "purge_tasks", "purge_captures", "purge_backups"]);
 const MUTATING_DESKTOP_WINDOW_ACTIONS = new Set([
   "launch_app", "kill_app", "bring_to_front", "set_window_frame", "invoke_menu",
-  "clipboard_write", "set_config", "set_value", "start_recording", "stop_recording",
-  "replay_trajectory", "run_steps", "run_script"
+  "clipboard_write", "set_config", "set_value", "move_cursor", "zoom", "page",
+  "start_recording", "stop_recording", "replay_trajectory", "run_steps", "run_script"
 ]);
 const SHELL_DESKTOP_WINDOW_ACTIONS = new Set(["launch_app", "kill_app", "run_script", "run_steps"]);
 const MUTATING_BROWSER_CUA_ACTIONS = new Set([
@@ -426,7 +456,10 @@ const MUTATING_BROWSER_CUA_ACTIONS = new Set([
 ]);
 const MUTATING_DEVTOOLS_ACTIONS = new Set([
   "click", "fill", "fill_form", "type_text", "press_key", "drag", "hover",
-  "upload_file", "handle_dialog", "navigate_page", "new_page", "close_page", "evaluate_script", "resize_page", "emulate"
+  "upload_file", "handle_dialog", "navigate_page", "new_page", "close_page",
+  "evaluate_script", "resize_page", "emulate", "set_logpoints",
+  "take_heapsnapshot", "screencast_start", "screencast_stop",
+  "performance_start_trace", "performance_stop_trace"
 ]);
 const MUTATING_MANAGE_PROCESS_ACTIONS = new Set(["start_detached", "stop_pid", "safe_cleanup"]);
 const CLICK_CAPABLE_VISION_TOOLS = new Set(["desktop_ocr_find", "desktop_find_image", "vision_inspect"]);
@@ -445,11 +478,13 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     (name === "wait_task" && args?.sendInput !== undefined && args?.sendInput !== "") ||
     (name === "fs_manage" && MUTATING_FS_ACTIONS.has(action)) ||
     (name === "local_memory" && MUTATING_MEMORY_ACTIONS.has(action)) ||
-    (name === "hub_maintenance" && MUTATING_MAINTENANCE_ACTIONS.has(action)) ||
     (name === "desktop_window_control" && MUTATING_DESKTOP_WINDOW_ACTIONS.has(action)) ||
     (name === "desktop_clipboard" && (action === "write" || args?.text !== undefined || args?.image_path || args?.file_path)) ||
     (name === "browser_cua" && MUTATING_BROWSER_CUA_ACTIONS.has(action)) ||
-    (name === "browser_devtools" && MUTATING_DEVTOOLS_ACTIONS.has(action));
+    (name === "browser_devtools" && MUTATING_DEVTOOLS_ACTIONS.has(action)) ||
+    (name === "mcp_hub" && MUTATING_MCP_HUB_ACTIONS.has(action)) ||
+    (name === "terminal_session" && MUTATING_TERMINAL_ACTIONS.has(action)) ||
+    name.startsWith("mcp_ext_");
 
   if (policy.pauseWrites && (isWriteOrMutation || ALWAYS_SHELL_TOOLS.has(name))) {
     return { allowed: false, reason: `Blocked by policy [423 Locked]: Writes and executions are currently paused (${name}).` };
@@ -468,6 +503,12 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     }
     if (name === "desktop_window_control" && SHELL_DESKTOP_WINDOW_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy (securityProfile=standard): desktop_window_control(${action}) requires securityProfile=power.` };
+    }
+    if ((name === "mcp_hub" && MUTATING_MCP_HUB_ACTIONS.has(action)) || name.startsWith("mcp_ext_")) {
+      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): external MCP execution (${name}) requires securityProfile=power.` };
+    }
+    if (name === "terminal_session" && MUTATING_TERMINAL_ACTIONS.has(action)) {
+      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): terminal_session(${action}) requires securityProfile=power.` };
     }
   }
 
@@ -489,6 +530,12 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     }
     if (name === "wait_task" && args?.sendInput !== undefined && args?.sendInput !== "") {
       return { allowed: false, reason: "Blocked by policy: wait_task(sendInput) is disabled while disableShell=true." };
+    }
+    if ((name === "mcp_hub" && SPAWNING_MCP_HUB_ACTIONS.has(action)) || name.startsWith("mcp_ext_")) {
+      return { allowed: false, reason: `Blocked by policy: external stdio MCP execution (${name}) is disabled while disableShell=true.` };
+    }
+    if (name === "terminal_session" && MUTATING_TERMINAL_ACTIONS.has(action)) {
+      return { allowed: false, reason: `Blocked by policy: terminal_session(${action}) is disabled while disableShell=true.` };
     }
   }
 
@@ -517,9 +564,6 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     if (name === "local_memory" && MUTATING_MEMORY_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks local_memory(${action}).` };
     }
-    if (name === "hub_maintenance" && MUTATING_MAINTENANCE_ACTIONS.has(action)) {
-      return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks hub_maintenance(${action}).` };
-    }
     if (name === "desktop_window_control" && MUTATING_DESKTOP_WINDOW_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks desktop_window_control(${action}).` };
     }
@@ -531,6 +575,12 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     }
     if (name === "browser_devtools" && MUTATING_DEVTOOLS_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks browser_devtools(${action}).` };
+    }
+    if ((name === "mcp_hub" && MUTATING_MCP_HUB_ACTIONS.has(action)) || name.startsWith("mcp_ext_")) {
+      return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks external MCP tool execution (${name}).` };
+    }
+    if (name === "terminal_session" && MUTATING_TERMINAL_ACTIONS.has(action)) {
+      return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks terminal_session(${action}).` };
     }
   }
 
@@ -635,12 +685,6 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
   const MAX_MEM_KEYS = 300;
   const maxWindowMs = Math.max(dedupeWindowMs, 300_000);
 
-  function makeDedupeKey({ op, filePath, payloadHash, idempotencyKey }) {
-    const normFile = CASE_INSENSITIVE ? path.resolve(filePath).toLowerCase() : path.resolve(filePath);
-    if (idempotencyKey) return `idem:${op}:${normFile}:${String(idempotencyKey).slice(0, 128)}`;
-    return `auto:${op}:${normFile}:${payloadHash}`;
-  }
-
   try {
     if (fs.existsSync(receiptsPath)) {
       const lines = fs.readFileSync(receiptsPath, "utf8").split(/\r?\n/).filter(Boolean);
@@ -649,11 +693,9 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
         try {
           const rec = JSON.parse(line);
           const atMs = Date.parse(rec?.ts || "");
-          if (!Number.isFinite(atMs) || now - atMs > maxWindowMs) continue;
-          const key = rec.key || (rec.op && rec.filePath && rec.payloadHash
-            ? makeDedupeKey({ op: rec.op, filePath: rec.filePath, payloadHash: rec.payloadHash })
-            : null);
-          if (key) recentByKey.set(key, { atMs, receipt: rec });
+          if (rec?.key && Number.isFinite(atMs) && now - atMs <= maxWindowMs) {
+            recentByKey.set(rec.key, { atMs, receipt: rec });
+          }
         } catch {}
       }
     }
@@ -678,6 +720,12 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
     } catch {
       return null;
     }
+  }
+
+  function makeDedupeKey({ op, filePath, payloadHash, idempotencyKey }) {
+    const normFile = CASE_INSENSITIVE ? path.resolve(filePath).toLowerCase() : path.resolve(filePath);
+    if (idempotencyKey) return `idem:${op}:${normFile}:${String(idempotencyKey).slice(0, 128)}`;
+    return `auto:${op}:${normFile}:${payloadHash}`;
   }
 
   function checkDuplicate({ op, filePath, payload, idempotencyKey = "" }) {
@@ -723,4 +771,125 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
   }
 
   return { receiptsPath, computeFileSha256, checkDuplicate, record };
+}
+
+// ---- Multi-Client Resource Mutex (Desktop & Browser anti-collision lock) ----
+
+const ALWAYS_DESKTOP_LOCK_TOOLS = new Set([
+  "desktop_bring_to_front",
+  "desktop_click",
+  "desktop_drag",
+  "desktop_type_text",
+  "desktop_hotkey",
+  "desktop_scroll",
+  "desktop_run_steps"
+]);
+
+export function resolveResourceLockSlot(toolName, args = {}) {
+  const name = String(toolName || "");
+  const action = String(args?.action || "").toLowerCase();
+
+  if (ALWAYS_DESKTOP_LOCK_TOOLS.has(name)) return "desktop";
+  if (name === "desktop_clipboard" && (action === "write" || args?.text !== undefined || args?.image_path || args?.file_path)) {
+    return "desktop";
+  }
+  if (name === "desktop_window_control" && MUTATING_DESKTOP_WINDOW_ACTIONS.has(action)) {
+    return "desktop";
+  }
+  if (CLICK_CAPABLE_VISION_TOOLS.has(name) && args?.click === true) {
+    return "desktop";
+  }
+  if (name === "browser_cua" && MUTATING_BROWSER_CUA_ACTIONS.has(action)) {
+    return "browser";
+  }
+  if (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || action === "select_page")) {
+    return "browser";
+  }
+  return null;
+}
+
+export function createClientResourceLocker({ defaultStickyMs = 15000 } = {}) {
+  const slots = new Map();
+
+  function acquire(slot, clientId, toolName, { stickyMs = defaultStickyMs, force = false } = {}) {
+    if (!slot) return { acquired: true, release: () => {} };
+    const now = Date.now();
+    const who = String(clientId || "anonymous");
+    const holdMs = Math.max(0, Number(stickyMs) || 0);
+    const existing = slots.get(slot);
+
+    if (
+      existing &&
+      !force &&
+      existing.clientId !== who &&
+      (existing.inFlightCount > 0 || now < existing.stickyUntil)
+    ) {
+      const waitSec = existing.inFlightCount > 0
+        ? Math.max(2, Math.ceil(holdMs / 1000))
+        : Math.max(1, Math.ceil((existing.stickyUntil - now) / 1000));
+      return {
+        acquired: false,
+        slot,
+        owner: existing.clientId,
+        ownerTool: existing.toolName,
+        inFlight: existing.inFlightCount > 0,
+        waitSec,
+        message: `[Resource Lock] "${slot}" is currently held by client "${existing.clientId}" (tool: ${existing.toolName}${existing.inFlightCount > 0 ? ", running now" : `, idle grace ~${waitSec}s left`}). Retry shortly or coordinate before taking over ${slot}.`
+      };
+    }
+
+    const entry = (existing && existing.clientId === who)
+      ? existing
+      : { clientId: who, toolName, inFlightCount: 0, acquiredAt: now, lastActivityAt: now, stickyUntil: now + holdMs };
+
+    entry.toolName = toolName;
+    entry.inFlightCount += 1;
+    entry.lastActivityAt = now;
+    entry.stickyUntil = now + holdMs;
+    slots.set(slot, entry);
+
+    let released = false;
+    return {
+      acquired: true,
+      slot,
+      release: () => {
+        if (released) return;
+        released = true;
+        const cur = slots.get(slot);
+        if (!cur || cur !== entry) return;
+        cur.inFlightCount = Math.max(0, cur.inFlightCount - 1);
+        const doneAt = Date.now();
+        cur.lastActivityAt = doneAt;
+        cur.stickyUntil = doneAt + holdMs;
+      }
+    };
+  }
+
+  function getLocks() {
+    const now = Date.now();
+    const out = {};
+    for (const [slot, cur] of slots.entries()) {
+      if (cur.inFlightCount > 0 || now < cur.stickyUntil) {
+        out[slot] = {
+          owner: cur.clientId,
+          tool: cur.toolName,
+          inFlight: cur.inFlightCount > 0,
+          remainingSec: Math.max(0, Math.ceil((cur.stickyUntil - now) / 1000))
+        };
+      }
+    }
+    return out;
+  }
+
+  function forceRelease(slot) {
+    if (!slot) {
+      const count = slots.size;
+      slots.clear();
+      return { released: count };
+    }
+    const existed = slots.delete(String(slot));
+    return { released: existed ? 1 : 0, slot: String(slot) };
+  }
+
+  return { acquire, getLocks, forceRelease };
 }

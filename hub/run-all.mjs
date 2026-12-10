@@ -29,6 +29,9 @@ if (cliCmd === "doctor" || cliCmd === "install-rule") {
     process.exit(res.ok ? 0 : 1);
   } else {
     const getArg = (flag, def = "") => {
+      const eqPrefix = `${flag}=`;
+      const eqArg = process.argv.find((a) => a.startsWith(eqPrefix));
+      if (eqArg) return eqArg.slice(eqPrefix.length);
       const idx = process.argv.indexOf(flag);
       return idx !== -1 && idx + 1 < process.argv.length ? process.argv[idx + 1] : def;
     };
@@ -140,6 +143,21 @@ const tsCandidates = IS_WIN
     ? ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
     : ["/usr/bin/tailscale", "/usr/local/bin/tailscale"]);
 const tsBin = tsCandidates.find((p) => fs.existsSync(p)) || "tailscale";
+
+function resolveBinary(candidates = []) {
+  const probeCmd = IS_WIN ? "where.exe" : "which";
+  for (const c of candidates) {
+    if (!c) continue;
+    if (path.isAbsolute(c) && fs.existsSync(c)) return c;
+    try {
+      const r = spawnSync(probeCmd, [c], { encoding: "utf8", timeout: 3000, windowsHide: true });
+      if (r.status === 0 && r.stdout && r.stdout.trim()) {
+        return r.stdout.trim().split(/\r?\n/)[0].trim();
+      }
+    } catch {}
+  }
+  return null;
+}
 
 let shuttingDown = false;
 let mcpChild = null;
@@ -344,21 +362,29 @@ function startTunnel() {
     const ngArgs = ["http", String(port)];
     if (cfg.ngrokDomain) ngArgs.push(`--domain=${cfg.ngrokDomain}`);
     console.log(`[hub-daemon] Starting ngrok tunnel -> 127.0.0.1:${port}${cfg.ngrokDomain ? ` (${cfg.ngrokDomain})` : ""}...`);
-    child = spawn(ngBin, ngArgs, { cwd: ROOT, stdio: "ignore", windowsHide: true, detached: !IS_WIN });
-    setTimeout(async () => {
-      try {
-        const res = await fetch("http://127.0.0.1:4040/api/tunnels", { signal: AbortSignal.timeout(1500) });
-        if (res.ok) {
-          const data = await res.json();
-          const pub = data?.tunnels?.find((t) => /^https:/i.test(t.public_url))?.public_url;
-          if (pub) {
-            const activeEndpoint = isOAuth ? `${pub}/mcp` : `${pub}${cfg.secretPath}`;
-            try { fs.writeFileSync(URL_FILE, activeEndpoint, "utf8"); } catch {}
-            console.log(`[READY] ngrok MCP Endpoint: ${isOAuth ? `${pub}/mcp` : `${pub}${maskSecretPath(cfg.secretPath)}`}`);
+    child = spawn(ngBin, ngArgs, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !IS_WIN });
+    child.stderr?.on("data", (buf) => process.stderr.write(buf));
+    let ngExited = false;
+    child.once("exit", () => { ngExited = true; });
+    (async () => {
+      for (let attempt = 0; attempt < 10 && !ngExited && !shuttingDown; attempt++) {
+        await new Promise((r) => { const t = setTimeout(r, 1500); if (typeof t.unref === "function") t.unref(); });
+        if (ngExited || shuttingDown) break;
+        try {
+          const res = await fetch("http://127.0.0.1:4040/api/tunnels", { signal: AbortSignal.timeout(1500) });
+          if (res.ok) {
+            const data = await res.json();
+            const pub = data?.tunnels?.find((t) => /^https:/i.test(t.public_url))?.public_url;
+            if (pub) {
+              const activeEndpoint = isOAuth ? `${pub}/mcp` : `${pub}${cfg.secretPath}`;
+              try { fs.writeFileSync(URL_FILE, activeEndpoint, "utf8"); } catch {}
+              console.log(`[READY] ngrok MCP Endpoint: ${isOAuth ? `${pub}/mcp` : `${pub}${maskSecretPath(cfg.secretPath)}`}`);
+              return;
+            }
           }
-        }
-      } catch {}
-    }, 3000).unref();
+        } catch {}
+      }
+    })();
   } else if (TUNNEL_MODE === "cloudflare-named") {
     if (!fs.existsSync(TUNNEL_CFG)) {
       console.error(`[hub-daemon] Named tunnel configuration missing: ${TUNNEL_CFG}. Tunnel stopped; local MCP remains available.`);

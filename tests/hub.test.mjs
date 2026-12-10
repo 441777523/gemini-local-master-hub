@@ -1,22 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   evaluateToolPolicy,
   createFileReceiptLedger,
-  redactSecrets
+  redactSecrets,
+  checkSensitivePath,
+  resolvePathWithSecurity,
+  createClientResourceLocker
 } from "../hub/security-core.mjs";
 import {
   editFileSafe,
+  batchReadSafe,
   batchEditSafe,
+  batchSearchSafe,
+  grepSearchSafe,
+  findFilesSafe,
   compactLogSafe,
-  createCheckpointStore
+  createCheckpointStore,
+  createSharedMemorySync,
+  pruneHubStorage,
+  configureEditBackupDir
 } from "../hub/local-tools.mjs";
 import { createMcpHubManager, scanLocalMcpConfigs } from "../hub/mcp-hub.mjs";
 import { runDoctor, installAgentRule } from "../hub/doctor.mjs";
 import { notifyDesktop } from "../hub/local-tools.mjs";
+import { startAdminConsole } from "../hub/admin-console.mjs";
+import { createOAuth2Manager } from "../hub/oauth2.mjs";
+import { TOOL_GROUPS, isToolEnabledForGroups } from "../hub/tools/tool-groups.mjs";
+import {
+  suggestClosestTools,
+  computeToolMetrics,
+  validatePolicyPatch,
+  buildOpenApiSpec,
+  matchAllowedCorsOrigin
+} from "../hub/lib/openapi-bridge.mjs";
+import { createTerminalSessionManager } from "../hub/lib/terminal-sessions.mjs";
 
 test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profiles", () => {
   const paused = evaluateToolPolicy("edit_file", {}, { pauseWrites: true });
@@ -34,6 +58,17 @@ test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profil
 
   const roEdit = evaluateToolPolicy("edit_file", {}, { securityProfile: "readonly" });
   assert.equal(roEdit.allowed, false);
+
+  // Regression: restore_checkpoint & mcp_hub(call) must not bypass pauseWrites / readonly / disableShell / standard
+  assert.equal(evaluateToolPolicy("fs_manage", { action: "restore_checkpoint" }, { pauseWrites: true }).allowed, false);
+  assert.equal(evaluateToolPolicy("fs_manage", { action: "restore_checkpoint" }, { securityProfile: "readonly" }).allowed, false);
+  assert.equal(evaluateToolPolicy("fs_manage", { action: "list_checkpoints" }, { pauseWrites: true }).allowed, true);
+  assert.equal(evaluateToolPolicy("mcp_hub", { action: "call" }, { pauseWrites: true }).allowed, false);
+  assert.equal(evaluateToolPolicy("mcp_hub", { action: "call" }, { securityProfile: "readonly" }).allowed, false);
+  assert.equal(evaluateToolPolicy("mcp_hub", { action: "call" }, { securityProfile: "standard" }).allowed, false);
+  assert.equal(evaluateToolPolicy("mcp_hub", { action: "search" }, { disableShell: true }).allowed, false);
+  assert.equal(evaluateToolPolicy("mcp_hub", { action: "list_servers" }, { pauseWrites: true }).allowed, true);
+  assert.equal(evaluateToolPolicy("mcp_ext_demo__echo", {}, { pauseWrites: true }).allowed, false);
 });
 
 test("editFileSafe detects expectedSha256 conflicts before writing", () => {
@@ -177,6 +212,739 @@ test("runDoctor & installAgentRule work cleanly in isolated directories", async 
     assert.equal(notifyDesktop("Test", "Msg"), false);
     delete process.env.GEMINI_HUB_NO_NOTIFY;
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restoreCheckpoint is atomic when a later file backup is missing", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-atomic-cp-"));
+  const dataDir = path.join(dir, "data");
+  try {
+    const f1 = path.join(dir, "f1.txt");
+    const f2 = path.join(dir, "f2.txt");
+    const bak1 = path.join(dataDir, "bak1");
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(f1, "current-1\n", "utf8");
+    fs.writeFileSync(f2, "current-2\n", "utf8");
+    fs.writeFileSync(bak1, "old-1\n", "utf8");
+
+    const cpStore = createCheckpointStore({ dataDir });
+    const cp = cpStore.recordCheckpoint({
+      tool: "batch_edit",
+      files: [
+        { filePath: f1, backupPath: bak1 },
+        { filePath: f2, backupPath: path.join(dataDir, "missing-bak2") }
+      ]
+    });
+
+    assert.throws(() => cpStore.restoreCheckpoint(cp.id), /Backup missing/);
+    assert.equal(fs.readFileSync(f1, "utf8"), "current-1\n");
+    assert.equal(fs.readFileSync(f2, "utf8"), "current-2\n");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runDoctor reports admin_console OK for HTML 200 response", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-doc-html-"));
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body>Studio</body></html>");
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const adminPort = srv.address().port;
+  try {
+    fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ port: 29989, adminPort }, null, 2));
+    const doc = await runDoctor({ dataDir: dir, rootDir: dir });
+    const adm = doc.checks.find((c) => c.name === "admin_console");
+    assert.equal(adm?.level, "OK");
+  } finally {
+    srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcpHub startup crash trips circuit breaker after 3 failures", async () => {
+  const mgr = createMcpHubManager({
+    getServersConfig: () => ({
+      broken: { command: process.execPath, args: ["-e", "process.exit(1)"], mode: "catalog", enabled: true }
+    })
+  });
+  try {
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(() => mgr.callTool({ server: "broken", tool: "ping" }), /Failed to connect/);
+    }
+    await assert.rejects(() => mgr.callTool({ server: "broken", tool: "ping" }), /circuit breaker open/);
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("stdio server regression: chained edit_file expectedSha256 + mcp_hub(call) + pauseWrites guard", async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const hubDir = path.join(repoRoot, "hub");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-e2e-"));
+  const workDir = path.join(dir, "work");
+  fs.mkdirSync(workDir, { recursive: true });
+  const demoFile = path.join(workDir, "demo.txt");
+  fs.writeFileSync(demoFile, "v=1\n", "utf8");
+
+  const dummyMcp = path.join(dir, "dummy-mcp.mjs");
+  const sdkServerUrl = `file:///${path.join(hubDir, "node_modules/@modelcontextprotocol/sdk/dist/esm/server/mcp.js").replace(/\\/g, "/")}`;
+  const sdkStdioUrl = `file:///${path.join(hubDir, "node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js").replace(/\\/g, "/")}`;
+  const zodUrl = `file:///${path.join(hubDir, "node_modules/zod/index.js").replace(/\\/g, "/")}`;
+  fs.writeFileSync(dummyMcp, `
+import { McpServer } from ${JSON.stringify(sdkServerUrl)};
+import { StdioServerTransport } from ${JSON.stringify(sdkStdioUrl)};
+import { z } from ${JSON.stringify(zodUrl)};
+const s = new McpServer({ name: "dummy", version: "1.0.0" });
+s.tool("echo", "echo text", { text: z.string() }, async ({ text }) => ({ content: [{ type: "text", text: "ECHO:" + text }] }));
+s.tool("multi", "multi text blocks", {}, async () => ({ content: [{ type: "text", text: "BLOCK_1" }, { type: "text", text: "BLOCK_2" }] }));
+await s.connect(new StdioServerTransport());
+`, "utf8");
+
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
+    host: "127.0.0.1", port: 29987, adminPort: 29988,
+    allowedRoots: [dir], defaultCwd: workDir,
+    disableUpdateCheck: true, disableAdminConsole: true, sharedMemorySync: false,
+    externalMcpServers: {
+      dummy: { command: process.execPath, args: [dummyMcp], mode: "catalog", enabled: true }
+    }
+  }, null, 2));
+
+  const child = spawn(process.execPath, [path.join(hubDir, "server.mjs"), "--stdio"], {
+    env: { ...process.env, GEMINI_HUB_DATA_DIR: dir, GEMINI_HUB_NO_NOTIFY: "1" },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  let buf = "", nextId = 1;
+  const pending = new Map();
+  child.stdout.on("data", (d) => {
+    buf += d.toString();
+    const lines = buf.split(/\r?\n/); buf = lines.pop() || "";
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const m = JSON.parse(l);
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    }
+  });
+  const rpc = (method, params) => new Promise((res, rej) => {
+    const id = nextId++;
+    const t = setTimeout(() => rej(new Error("timeout " + method)), 15000);
+    pending.set(id, (m) => { clearTimeout(t); res(m); });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+
+  try {
+    await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1.0" } });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
+    const callRes = await rpc("tools/call", { name: "mcp_hub", arguments: { action: "call", server: "dummy", tool: "echo", arguments: { text: "hello" } } });
+    assert.equal(Boolean(callRes.result?.isError), false);
+    assert.equal(callRes.result?.content?.[0]?.text, "ECHO:hello");
+
+    const multiRes = await rpc("tools/call", { name: "mcp_hub", arguments: { action: "call", server: "dummy", tool: "multi", arguments: {} } });
+    assert.equal(Boolean(multiRes.result?.isError), false);
+    assert.equal(multiRes.result?.content?.length, 1);
+    assert.equal(multiRes.result?.content?.[0]?.text, "BLOCK_1\n\nBLOCK_2");
+
+    const e1 = await rpc("tools/call", { name: "edit_file", arguments: { filePath: demoFile, target: "v=1", replacement: "v=2" } });
+    const e1Obj = JSON.parse(e1.result.content[0].text);
+    assert.equal(e1Obj.ok, true);
+    assert.equal(e1Obj.sha256After.length, 64);
+
+    const e2 = await rpc("tools/call", { name: "edit_file", arguments: { filePath: demoFile, target: "v=2", replacement: "v=3", expectedSha256: e1Obj.sha256After } });
+    const e2Obj = JSON.parse(e2.result.content[0].text);
+    assert.equal(e2Obj.ok, true);
+    assert.equal(fs.readFileSync(demoFile, "utf8"), "v=3\n");
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("batchSearchSafe returns short error on non-git diff_stat and caps errors <= 520 chars", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-nogit-"));
+  try {
+    const res = await batchSearchSafe(
+      [{ kind: "git", rootDir: dir, mode: "diff_stat" }],
+      (p) => path.resolve(p)
+    );
+    assert.equal(res.results[0].ok, false);
+    assert.match(res.results[0].error, /not a git repository/i);
+    assert.ok(res.results[0].error.length < 520);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("grepSearchSafe counts real hits with contextLines > 0 and excludes _backup*, trash, and audit.log", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-grep-"));
+  try {
+    fs.writeFileSync(path.join(dir, "app.js"), "a1\na2\nTARGET_ONE\na4\na5\na6\nTARGET_TWO\na8\n", "utf8");
+    fs.writeFileSync(path.join(dir, "audit.log"), "TARGET_ONE historical log\n", "utf8");
+    fs.mkdirSync(path.join(dir, "_backup_pre_v2.10"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "_backup_pre_v2.10", "old.js"), "TARGET_ONE backup\n", "utf8");
+    fs.mkdirSync(path.join(dir, "trash"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "trash", "del.js"), "TARGET_ONE trash\n", "utf8");
+
+    const found = findFilesSafe({ rootDir: dir, pattern: "*" });
+    assert.equal(found.files.some((f) => f.includes("_backup_pre_v2.10") || f.includes("trash")), false);
+
+    const g = grepSearchSafe({ rootDir: dir, query: "TARGET_", contextLines: 2 });
+    assert.equal(g.matchCount, 2);
+    assert.ok(g.returnedLines > 2);
+    assert.equal(g.matches.some((m) => m.includes("audit.log") || m.includes("_backup") || m.includes("trash")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("checkSensitivePath distinguishes file vs directory in blockedPaths", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-sens-"));
+  try {
+    const secretFile = path.join(dir, "secret-cloud.json");
+    const secretDir = path.join(dir, "vault-dir");
+    fs.writeFileSync(secretFile, "{}", "utf8");
+    fs.mkdirSync(secretDir, { recursive: true });
+
+    const rFile = checkSensitivePath(secretFile, { blockedPaths: [secretFile, secretDir] });
+    assert.equal(rFile.blocked, true);
+    assert.match(rFile.reason, /credential file blocked/i);
+
+    const rDir = checkSensitivePath(path.join(secretDir, "k.txt"), { blockedPaths: [secretFile, secretDir] });
+    assert.equal(rDir.blocked, true);
+    assert.match(rDir.reason, /credential directory blocked/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pruneHubStorage protects backups referenced by active checkpoints", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-prune-"));
+  const bakDir = path.join(dir, "edit_backups");
+  const cpDir = path.join(dir, "checkpoints");
+  fs.mkdirSync(bakDir, { recursive: true });
+  fs.mkdirSync(cpDir, { recursive: true });
+  try {
+    configureEditBackupDir(bakDir);
+    const keepBak = path.join(bakDir, "old_keep.bak");
+    const dropBak = path.join(bakDir, "old_drop.bak");
+    fs.writeFileSync(keepBak, "keep", "utf8");
+    fs.writeFileSync(dropBak, "drop", "utf8");
+    const past = new Date(Date.now() - 20 * 86400 * 1000);
+    fs.utimesSync(keepBak, past, past);
+    fs.utimesSync(dropBak, past, past);
+
+    const cpStore = createCheckpointStore({ dataDir: dir });
+    cpStore.recordCheckpoint({ tool: "edit_file", files: [{ filePath: path.join(dir, "a.txt"), backupPath: keepBak }] });
+
+    const report = pruneHubStorage({ checkpointsDir: cpDir });
+    assert.equal(fs.existsSync(keepBak), true);
+    assert.equal(fs.existsSync(dropBak), false);
+    assert.equal(report.editBackupsRemoved, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("createSharedMemorySync ignores temp-dir and tmp_captures handoff noise", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-handoff-"));
+  const mem = path.join(dir, "MEMORY.md");
+  const side = path.join(dir, "MEMORY.gemini.md");
+  const handoff = path.join(dir, "MEMORY.handoff.md");
+  fs.writeFileSync(mem, "# MEMORY\n", "utf8");
+  try {
+    const sync = createSharedMemorySync({
+      dataDir: dir,
+      getMemoryPaths: () => ({ memoryPath: mem, sidecarPath: side, handoffPath: handoff })
+    });
+    sync.recordHandoff({ clientId: "stdio", toolName: "edit_file", summary: path.join(os.tmpdir(), "hub-audit-123", "demo.txt") });
+    sync.recordHandoff({ clientId: "gemini", toolName: "write_file", summary: path.join(dir, "tmp_captures", "selftest", "a.txt") });
+    sync.recordHandoff({ clientId: "gemini", toolName: "edit_file", summary: "E:\\project\\src\\app.ts" });
+    const txt = fs.readFileSync(handoff, "utf8");
+    assert.equal(txt.includes("hub-audit-123"), false);
+    assert.equal(txt.includes("tmp_captures"), false);
+    assert.equal(txt.includes("app.ts"), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("enabledToolGroups trims stdio tools/list and resourceLocker forceRelease clears locks", async () => {
+  assert.equal(isToolEnabledForGroups("read_file", ["core"]), true);
+  assert.equal(isToolEnabledForGroups("desktop_click", ["core", "git"]), false);
+  assert.equal(isToolEnabledForGroups("mcp_ext_demo__echo", ["mcp_hub"]), true);
+
+  const locker = createClientResourceLocker({ defaultStickyMs: 15000 });
+  const l1 = locker.acquire("desktop", "gemini", "desktop_click");
+  assert.equal(l1.acquired, true);
+  const l2 = locker.acquire("desktop", "muse", "desktop_click");
+  assert.equal(l2.acquired, false);
+  const rel = locker.forceRelease("desktop");
+  assert.equal(rel.released, 1);
+  const l3 = locker.acquire("desktop", "muse", "desktop_click");
+  assert.equal(l3.acquired, true);
+  l3.release();
+
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const hubDir = path.join(repoRoot, "hub");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-groups-"));
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
+    host: "127.0.0.1", port: 29985, adminPort: 29986,
+    allowedRoots: [dir], disableUpdateCheck: true, disableAdminConsole: true,
+    enabledToolGroups: ["core", "git"]
+  }, null, 2));
+
+  const child = spawn(process.execPath, [path.join(hubDir, "server.mjs"), "--stdio"], {
+    env: { ...process.env, GEMINI_HUB_DATA_DIR: dir, GEMINI_HUB_NO_NOTIFY: "1" },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  let buf = "", nextId = 1;
+  const pending = new Map();
+  child.stdout.on("data", (d) => {
+    buf += d.toString();
+    const lines = buf.split(/\r?\n/); buf = lines.pop() || "";
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const m = JSON.parse(l);
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    }
+  });
+  const rpc = (method, params) => new Promise((res, rej) => {
+    const id = nextId++;
+    const t = setTimeout(() => rej(new Error("timeout " + method)), 10000);
+    pending.set(id, (m) => { clearTimeout(t); res(m); });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+  try {
+    await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "g", version: "1.0" } });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    const list = await rpc("tools/list", {});
+    const names = (list.result?.tools || []).map((t) => t.name);
+    const expected = TOOL_GROUPS.core.length + TOOL_GROUPS.git.length;
+    assert.equal(names.length, expected);
+    assert.equal(names.includes("read_file"), true);
+    assert.equal(names.includes("git_inspect"), true);
+    assert.equal(names.includes("desktop_click"), false);
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Admin Console rejects missing CSRF with 403 and OAuth2 PIN rotates cleanly", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-admin-"));
+  let cfg = { secretPath: "/mcp-test1234567890", authMode: "legacy", allowedRoots: [dir] };
+  const oauth = createOAuth2Manager({ dataDir: dir, getConfig: () => cfg });
+  const pin1 = oauth.getPin();
+  assert.match(pin1, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  const pin2 = oauth.rotatePin();
+  assert.notEqual(pin1, pin2);
+
+  const handle = startAdminConsole({
+    port: 0,
+    mcpPort: 29980,
+    version: "1.8.2-test",
+    dataDir: dir,
+    getConfig: () => cfg,
+    updateConfig: (p) => { cfg = { ...cfg, ...p }; return cfg; },
+    getOAuthStatus: () => oauth.getStatus(),
+    rotatePin: () => oauth.rotatePin(),
+    revokeAllTokens: () => oauth.revokeAllTokens(),
+    revokeToken: () => false,
+    getAgents: () => [],
+    setAgentEnabled: () => {},
+    readAuditRecent: () => [],
+    toolGroupsCatalog: TOOL_GROUPS,
+    maskSecretPath: (p) => p
+  });
+  await new Promise((r) => handle.server.once("listening", r));
+  const addrPort = handle.server.address().port;
+  try {
+    const noCsrf = await fetch(`http://127.0.0.1:${addrPort}/api/state`);
+    assert.equal(noCsrf.status, 403);
+    const okRes = await fetch(`http://127.0.0.1:${addrPort}/api/state`, {
+      headers: { "X-CSRF-Token": handle.csrfToken }
+    });
+    assert.equal(okRes.status, 200);
+    const body = await okRes.json();
+    assert.ok(body.toolGroupsCatalog?.core?.length > 0);
+  } finally {
+    handle.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openapi-bridge: spellcheck suggestions, metrics P95, policy guard, CORS whitelist & OpenAPI 3.1 spec", () => {
+  const hints = suggestClosestTools("batch_grep", ["batch_search", "grep_search", "read_file", "edit_file"]);
+  assert.ok(hints.includes("batch_search") || hints.includes("grep_search"));
+
+  const badSecret = validatePolicyPatch({ authMode: "legacy", secretPath: "/" }, {});
+  assert.equal(badSecret.ok, false);
+  const badCors = validatePolicyPatch({ allowedOrigins: ["*"] }, { secretPath: "/mcp-1234567890" });
+  assert.equal(badCors.ok, false);
+  const restartChk = validatePolicyPatch({ tunnelMode: "ngrok", pauseWrites: true }, { secretPath: "/mcp-1234567890", tunnelMode: "none" });
+  assert.equal(restartChk.ok, true);
+  assert.deepEqual(restartChk.restartRequired, ["tunnelMode"]);
+
+  assert.equal(matchAllowedCorsOrigin("https://chat.example.com", ["https://chat.example.com"]), "https://chat.example.com");
+  assert.equal(matchAllowedCorsOrigin("https://evil.example.com", ["https://chat.example.com"]), null);
+
+  const spec = buildOpenApiSpec({
+    tools: [{ name: "read_file", description: "Read file", inputSchema: { type: "object", properties: { filePath: { type: "string" } } } }],
+    serverUrl: "https://example.com/mcp/rest"
+  });
+  assert.equal(spec.openapi, "3.1.0");
+  assert.ok(spec.paths["/read_file"]?.post?.operationId === "read_file");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-metrics-"));
+  try {
+    fs.writeFileSync(path.join(dir, "audit.jsonl"), [
+      JSON.stringify({ ts: "2026-12-10T01:00:00Z", tool: "read_file", ok: true, durationMs: 10 }),
+      JSON.stringify({ ts: "2026-12-10T01:00:01Z", tool: "read_file", ok: true, durationMs: 50 }),
+      JSON.stringify({ ts: "2026-12-10T01:00:02Z", tool: "read_file", ok: false, durationMs: 90 })
+    ].join("\n") + "\n");
+    const m = computeToolMetrics({ dataDir: dir });
+    assert.equal(m.totalEvents, 3);
+    assert.equal(m.tools[0].tool, "read_file");
+    assert.equal(m.tools[0].calls, 3);
+    assert.equal(m.tools[0].errorCount, 1);
+    assert.equal(m.tools[0].avgMs, 50);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("terminalSessionManager runs persistent Node REPL across turns and closes cleanly", async () => {
+  const mgr = createTerminalSessionManager();
+  try {
+    const started = await mgr.startSession({ id: "repl1", shell: "node", cwd: os.tmpdir() });
+    assert.equal(started.ok, true);
+    assert.equal(started.alive, true);
+
+    await mgr.sendInput({ id: "repl1", input: "const x = 40 + 2;", idleReadyMs: 250, maxWaitMs: 4000 });
+    const r2 = await mgr.sendInput({ id: "repl1", input: "console.log('ANS=' + x);", expectRegex: "ANS=42", idleReadyMs: 250, maxWaitMs: 4000 });
+    assert.match(r2.output, /ANS=42/);
+
+    // Verify expectRegex waits past idleReadyMs for delayed output instead of exiting early
+    const r3 = await mgr.sendInput({
+      id: "repl1",
+      input: "console.log('STEP1'); setTimeout(() => console.log('STEP2_DONE'), 450);",
+      expectRegex: "STEP2_DONE",
+      idleReadyMs: 150,
+      maxWaitMs: 4000
+    });
+    assert.match(r3.output, /STEP2_DONE/);
+
+    // Invalid custom session id rejected explicitly
+    await assert.rejects(() => mgr.startSession({ id: "bad id!", shell: "node", cwd: os.tmpdir() }), /Invalid session id/);
+
+    assert.equal(mgr.listSessions().length, 1);
+    const closed = await mgr.closeSession("repl1");
+    assert.equal(closed.ok, true);
+    assert.equal(mgr.listSessions().length, 0);
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("stdio E2E: run_pipeline chains steps safely, spellcheck suggests tools, and terminal_session policy enforced", async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const hubDir = path.join(repoRoot, "hub");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-pipe-"));
+  const workDir = path.join(dir, "work");
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.writeFileSync(path.join(workDir, "alpha.txt"), "hello pipeline\n", "utf8");
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
+    host: "127.0.0.1", port: 29981, adminPort: 29982,
+    allowedRoots: [dir], defaultCwd: workDir,
+    disableUpdateCheck: true, disableAdminConsole: true,
+    securityProfile: "standard"
+  }, null, 2));
+
+  const child = spawn(process.execPath, [path.join(hubDir, "server.mjs"), "--stdio"], {
+    env: { ...process.env, GEMINI_HUB_DATA_DIR: dir, GEMINI_HUB_NO_NOTIFY: "1" },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  let buf = "", nextId = 1;
+  const pending = new Map();
+  child.stdout.on("data", (d) => {
+    buf += d.toString();
+    const lines = buf.split(/\r?\n/); buf = lines.pop() || "";
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const m = JSON.parse(l);
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    }
+  });
+  const rpc = (method, params) => new Promise((res, rej) => {
+    const id = nextId++;
+    const t = setTimeout(() => rej(new Error("timeout " + method)), 12000);
+    pending.set(id, (m) => { clearTimeout(t); res(m); });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+
+  try {
+    await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "p", version: "1.0" } });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
+    // 1. Spellcheck on misspelled tool
+    const typo = await rpc("tools/call", { name: "reed_file", arguments: {} });
+    assert.equal(Boolean(typo.result?.isError), true);
+    assert.match(typo.result.content[0].text, /Did you mean:.*read_file/);
+
+    // 2. Declarative run_pipeline chaining find_files -> read_file
+    const pipe = await rpc("tools/call", {
+      name: "run_pipeline",
+      arguments: {
+        steps: [
+          { id: "find", tool: "find_files", arguments: { rootDir: workDir, pattern: "*.txt" } },
+          { id: "read", tool: "read_file", arguments: { filePath: `${workDir}/{{steps.find.json.files.0}}` } }
+        ]
+      }
+    });
+    assert.equal(Boolean(pipe.result?.isError), false);
+    const pipeJson = JSON.parse(pipe.result.content[0].text);
+    assert.equal(pipeJson.ok, true);
+    assert.match(pipeJson.finalOutput, /hello pipeline/);
+
+    // 3. Policy check inside run_pipeline: terminal_session(start) blocked under securityProfile=standard
+    const blockedPipe = await rpc("tools/call", {
+      name: "run_pipeline",
+      arguments: {
+        steps: [{ tool: "terminal_session", arguments: { action: "start", shell: "node" } }]
+      }
+    });
+    assert.equal(Boolean(blockedPipe.result?.isError), true);
+    assert.match(blockedPipe.result.content[0].text, /securityProfile=standard/);
+
+    // 4. browser_ask_user returns handoffRequired cleanly
+    const ask = await rpc("tools/call", {
+      name: "browser_ask_user",
+      arguments: { reason: "Complete 2FA", instructions: "Enter code in browser", url: "https://example.com" }
+    });
+    assert.equal(Boolean(ask.result?.isError), false);
+    assert.equal(JSON.parse(ask.result.content[0].text).handoffRequired, true);
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security & safety regressions: Windows extended/ADS paths, policy gaps, binary batch_read, missing parent checkpoint restore & toolCtx parity", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-sec2-"));
+  const backupDir = path.join(dir, "backups");
+  configureEditBackupDir(backupDir);
+  try {
+    // 1. Windows extended-length/device prefix & NTFS ADS blocked even with allowAllPaths=true
+    if (process.platform === "win32") {
+      assert.throws(
+        () => resolvePathWithSecurity("\\\\?\\C:\\Users\\Administrator\\.ssh\\id_rsa", { allowAllPaths: true, sensitivePathGuard: true }),
+        /SensitivePathGuard/
+      );
+      assert.throws(
+        () => resolvePathWithSecurity("\\\\.\\pipe\\test", { allowAllPaths: true, sensitivePathGuard: true }),
+        /SensitivePathGuard/
+      );
+      assert.throws(
+        () => resolvePathWithSecurity(`${path.join(dir, "config.json")}::$DATA`, { allowAllPaths: true, sensitivePathGuard: true }),
+        /Alternate Data Streams/
+      );
+    }
+
+    // 2. Policy covers newly hardened DevTools & desktop_window_control actions
+    for (const act of ["take_heapsnapshot", "screencast_start", "performance_stop_trace", "set_logpoints"]) {
+      assert.equal(evaluateToolPolicy("browser_devtools", { action: act }, { readOnlyMode: true }).allowed, false);
+      assert.equal(evaluateToolPolicy("browser_devtools", { action: act }, { pauseWrites: true }).allowed, false);
+    }
+    for (const act of ["move_cursor", "zoom", "page"]) {
+      assert.equal(evaluateToolPolicy("desktop_window_control", { action: act }, { readOnlyMode: true }).allowed, false);
+      assert.equal(evaluateToolPolicy("desktop_window_control", { action: act }, { pauseWrites: true }).allowed, false);
+    }
+
+    // 3. batchReadSafe skips binary files cleanly without throwing
+    const binPath = path.join(dir, "sample.bin");
+    fs.writeFileSync(binPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]));
+    const br = batchReadSafe([{ filePath: binPath }], (p) => p);
+    assert.equal(br.results[0].ok, false);
+    assert.match(br.results[0].error, /Binary file skipped/);
+
+    // 4. restoreCheckpoint recreates deleted parent directory cleanly
+    const subFile = path.join(dir, "nested", "sub", "item.txt");
+    fs.mkdirSync(path.dirname(subFile), { recursive: true });
+    fs.writeFileSync(subFile, "original content\n", "utf8");
+    const ed = editFileSafe({ filePath: subFile, target: "original", replacement: "changed" });
+    const cpStore = createCheckpointStore({ dataDir: dir });
+    const cp = cpStore.recordCheckpoint({ tool: "edit_file", files: [ed] });
+    fs.rmSync(path.join(dir, "nested"), { recursive: true, force: true });
+    const restored = cpStore.restoreCheckpoint(cp.id);
+    assert.equal(restored.ok, true);
+    assert.equal(fs.readFileSync(subFile, "utf8"), "original content\n");
+
+    // 5. Static invariant: every ctx key destructured by hub/tools/*.mjs MUST exist in server.mjs toolCtx
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const serverSrc = fs.readFileSync(path.join(repoRoot, "hub", "server.mjs"), "utf8");
+    const ctxBlock = serverSrc.match(/const toolCtx = \{([\s\S]*?)\n  \};/);
+    assert.ok(ctxBlock, "toolCtx block not found in server.mjs");
+    const providedKeys = new Set();
+    for (const line of ctxBlock[1].split(/\r?\n/)) {
+      const m = line.match(/^\s*([a-zA-Z0-9_]+)\s*[,:]/);
+      if (m) providedKeys.add(m[1]);
+    }
+    const toolsDir = path.join(repoRoot, "hub", "tools");
+    for (const fname of fs.readdirSync(toolsDir).filter((f) => f.endsWith(".mjs"))) {
+      const src = fs.readFileSync(path.join(toolsDir, fname), "utf8");
+      const m = src.match(/const\s*\{([\s\S]*?)\}\s*=\s*ctx\s*;/);
+      if (!m) continue;
+      for (const rawKey of m[1].split(",")) {
+        const k = rawKey.trim().split(/[:=\s]/)[0].trim();
+        if (!k) continue;
+        assert.ok(providedKeys.has(k), `${fname} destructures ctx.${k} which is missing from server.mjs toolCtx`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stdio E2E: batch_edit rollbackOnFail keeps edits when verify passes, rolls back on fail, and manage_process(list_ports) succeeds", async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const hubDir = path.join(repoRoot, "hub");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-batchrb-"));
+  const workDir = path.join(dir, "work");
+  fs.mkdirSync(workDir, { recursive: true });
+  const targetFile = path.join(workDir, "calc.mjs");
+  fs.writeFileSync(targetFile, "export const val = 1;\n", "utf8");
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({
+    host: "127.0.0.1", port: 29983, adminPort: 29984,
+    allowedRoots: [dir], defaultCwd: workDir,
+    disableUpdateCheck: true, disableAdminConsole: true,
+    securityProfile: "power"
+  }, null, 2));
+
+  const child = spawn(process.execPath, [path.join(hubDir, "server.mjs"), "--stdio"], {
+    env: { ...process.env, GEMINI_HUB_DATA_DIR: dir, GEMINI_HUB_NO_NOTIFY: "1" },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  let buf = "", nextId = 1;
+  const pending = new Map();
+  child.stdout.on("data", (d) => {
+    buf += d.toString();
+    const lines = buf.split(/\r?\n/); buf = lines.pop() || "";
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const m = JSON.parse(l);
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    }
+  });
+  const rpc = (method, params) => new Promise((res, rej) => {
+    const id = nextId++;
+    const t = setTimeout(() => rej(new Error("timeout " + method)), 20000);
+    pending.set(id, (m) => { clearTimeout(t); res(m); });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+
+  try {
+    await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "rb", version: "1.0" } });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+
+    // 1. Passing verify with rollbackOnFail=true MUST KEEP the edit!
+    const okEdit = await rpc("tools/call", {
+      name: "batch_edit",
+      arguments: {
+        edits: [{ filePath: targetFile, target: "val = 1;", replacement: "val = 2;" }],
+        rollbackOnFail: true,
+        verify: { command: `node --check "${targetFile}"`, cwd: workDir }
+      }
+    });
+    assert.equal(Boolean(okEdit.result?.isError), false, okEdit.result?.content?.[0]?.text);
+    const okJson = JSON.parse(okEdit.result.content[0].text);
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.verify?.passed, true);
+    assert.equal(fs.readFileSync(targetFile, "utf8"), "export const val = 2;\n");
+
+    // 2. Failing verify with rollbackOnFail=true MUST ROLL BACK the edit!
+    const badEdit = await rpc("tools/call", {
+      name: "batch_edit",
+      arguments: {
+        edits: [{ filePath: targetFile, target: "val = 2;", replacement: "val = (((;" }],
+        rollbackOnFail: true,
+        verify: { command: `node --check "${targetFile}"`, cwd: workDir }
+      }
+    });
+    assert.equal(Boolean(badEdit.result?.isError), true);
+    const badJson = JSON.parse(badEdit.result.content[0].text);
+    assert.equal(badJson.rolledBack, true);
+    assert.equal(fs.readFileSync(targetFile, "utf8"), "export const val = 2;\n");
+
+    // 3. manage_process(list_ports) succeeds without ReferenceError and deduplicates rows
+    const mp = await rpc("tools/call", {
+      name: "manage_process",
+      arguments: { action: "list_ports" }
+    });
+    assert.equal(Boolean(mp.result?.isError), false, mp.result?.content?.[0]?.text);
+    if (process.platform === "win32") {
+      const rows = JSON.parse(mp.result.content[0].text || "[]");
+      const keys = new Set(rows.map((r) => `${r.localAddress}:${r.port}:${r.pid}`));
+      assert.equal(keys.size, rows.length, "manage_process(list_ports) should not emit duplicate rows");
+    }
+
+    // 4. run_pipeline recursive rejection reports completedSteps=0, executedSteps=1, failedSteps=1
+    const recPipe = await rpc("tools/call", {
+      name: "run_pipeline",
+      arguments: { steps: [{ tool: "run_pipeline", arguments: { steps: [] } }] }
+    });
+    assert.equal(Boolean(recPipe.result?.isError), true);
+    const recJson = JSON.parse(recPipe.result.content[0].text);
+    assert.equal(recJson.ok, false);
+    assert.equal(recJson.completedSteps, 0);
+    assert.equal(recJson.executedSteps, 1);
+    assert.equal(recJson.failedSteps, 1);
+
+    // 5. Line count consistency: file_stat lineCount === read_file totalLines === batch_read totalLines
+    const nlFile = path.join(workDir, "lines.txt");
+    fs.writeFileSync(nlFile, "line1\nline2\nline3\n", "utf8");
+    const statRes = await rpc("tools/call", { name: "system_inspect", arguments: { action: "file_stat", filePath: nlFile } });
+    const statCount = JSON.parse(statRes.result.content[0].text).items[0].lineCount;
+    const readRes = await rpc("tools/call", { name: "read_file", arguments: { filePath: nlFile } });
+    const readMatch = readRes.result.content[0].text.match(/lines \d+-\d+\/(\d+)/);
+    const brRes = await rpc("tools/call", { name: "batch_read", arguments: { items: [{ filePath: nlFile }] } });
+    const brCount = JSON.parse(brRes.result.content[0].text).results[0].totalLines;
+    assert.equal(statCount, 3);
+    assert.equal(Number(readMatch?.[1]), 3);
+    assert.equal(brCount, 3);
+
+    // 6. Windows PowerShell interactive terminal preserves UTF-8 Chinese I/O, non-terminating errors, native stderr & Write-Host without CLIXML
+    if (process.platform === "win32") {
+      const psStart = await rpc("tools/call", { name: "terminal_session", arguments: { action: "start", id: "ps_cn_test", shell: "powershell", cwd: workDir } });
+      assert.equal(Boolean(psStart.result?.isError), false);
+      const psSend = await rpc("tools/call", {
+        name: "terminal_session",
+        arguments: { action: "send", id: "ps_cn_test", input: "$localV = '本地'; $global:qaVar = '你好PS'; Write-Output \"$localV|$global:qaVar\"", expectRegex: "本地\\|你好PS", maxWaitMs: 6000 }
+      });
+      assert.equal(Boolean(psSend.result?.isError), false);
+      assert.match(JSON.parse(psSend.result.content[0].text).output, /本地\|你好PS/);
+
+      const psStreams = await rpc("tools/call", {
+        name: "terminal_session",
+        arguments: {
+          action: "send",
+          id: "ps_cn_test",
+          input: "Write-Error 'ERR_中文'; Write-Host 'HOST_中文'; node -e \"console.error('NATIVE_STDERR_中文')\"",
+          expectRegex: "NATIVE_STDERR_中文",
+          maxWaitMs: 6000
+        }
+      });
+      assert.equal(Boolean(psStreams.result?.isError), false);
+      const streamOut = JSON.parse(psStreams.result.content[0].text).output;
+      assert.match(streamOut, /ERR_中文/);
+      assert.match(streamOut, /HOST_中文/);
+      assert.match(streamOut, /NATIVE_STDERR_中文/);
+      assert.equal(streamOut.includes("CLIXML"), false, "PowerShell output must not contain CLIXML");
+      await rpc("tools/call", { name: "terminal_session", arguments: { action: "close", id: "ps_cn_test" } });
+    }
+  } finally {
+    child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

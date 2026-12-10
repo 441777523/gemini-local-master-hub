@@ -4,9 +4,9 @@
 
 # Gemini Local Master Hub
 
-**把 Gemini 网页版 / 桌面端直接变成「本机 Antigravity（反重力）级全能开发代理 + 跨平台电脑中控大脑」**
+**一套跨平台本地中枢，通吃 Gemini、Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI 等所有云端 AI 产品 —— 瞬间解锁「本机 Antigravity（反重力）级全能开发代理 + 电脑中控大脑」**
 
-*Windows / macOS / Linux 原生运行 · 48 个本地工具 · 零域名 Tailscale Funnel · Studio 控制台 · 多智能体总指挥*
+*Windows / macOS / Linux 原生运行 · 53 个本地工具（9 大可选分组） · Streamable HTTP + OpenAPI 3.1 + stdio · 多端隔离防抢锁 · 声明式管道 & 持久 UTF-8 终端 · P95 指标 Studio 控制台*
 
 <p>
   <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
@@ -35,60 +35,61 @@
 
 ---
 
-> **48 个本地工具一次打通：既能自己写代码、跑 Node/Python 脚本、控双栈浏览器与桌面软件，也能当总指挥把复杂任务派给你电脑里自己选定的任意 AI 智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI）。**
+> **53 个本地工具（9 大可按需裁剪分组）一次打通 —— 不止 Gemini，现在全面适用 Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI、Dify 等所有支持远程 MCP 或 OpenAPI 的云端 AI 产品！多端可同时接入同一台电脑不打架，既能写代码、开持久中文终端、跑多步管道、控双栈浏览器与桌面软件，也能当总指挥派活给本机任意 CLI 智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI）。**
 
-平时使用 **Gemini 网页版或桌面端**，它只能停留在云端聊天——读不到硬盘里的代码、跑不了脚本与 PowerShell、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
+平时使用 **Gemini、Meta Muse、Today、Manus Cue、Claude、ChatGPT** 等云端 AI 产品，它们都被困在云端对话框里——读不到硬盘里的代码、开不了持久化交互终端、跑不了脚本与多步本地管道、看不到浏览器报错、操作不了桌面软件，也没法和本机其他 AI 编程工具协同。
 
-**Gemini Local Master Hub（v1.8.1）** 现已全面支持 **Windows / macOS / Linux 三端原生运行**，内置 **Tailscale Funnel（无需买域名免费固定 `*.ts.net` HTTPS）** + **Cloudflare Named/Quick Tunnel** + 标准 **`--stdio`**，采用干净的**二选一 HTTP 鉴权架构（默认 `SecretPath` 快速直连并支持一键换锁，可一键切换严格 `OAuth 2.1 + 一次性本地 PIN` 门禁）**，附带 **17 个标准只读工具 `readOnlyHint` 注解**、**Secret Shield 自动脱敏**、**敏感目录红线黑名单**与**独立本地端口 Studio 控制台（`:28791`）**，将 48 个本地工程、脚本、双栈浏览器、桌面 GUI、视觉 OCR 与多智能体中控工具统一接入 Gemini `Custom apps` 或任意 MCP 客户端：
-- **单兵作战 = 本机反重力**：直接拥有与本地 IDE Agent 对齐的代码读写、公平配额批量检索/大纲/改码、免 Shell Node/Python 脚本执行、并发校验、双栈浏览器调试、桌面自动化与视觉定位能力；
-- **多端协同 = 中控大脑**：遇到超大型多文件工程或长耗时任务，用 `dispatch_agent` 一键异步派活给**你自己选定接入**的本机智能体（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI，或任意自定义 CLI），支持多任务并发等待（`wait_task` `any/all`）、增量日志追踪、共享 `MEMORY.md` 记忆并做验收。
+**Gemini Local Master Hub（v2.0.0）** 采用全新 **23 模块（`hub/lib/` + `hub/tools/`）架构**，原生支持 **Windows / macOS / Linux 三端运行**，通过 **Streamable HTTP MCP**、内建 **OpenAPI 3.1 REST 出口（`/openapi.json` + `/rest/<tool>`）** 与标准 **`--stdio`** 三层出口，配合 **Tailscale Funnel（零域名免费固定 `*.ts.net` HTTPS）** / **Cloudflare Tunnel** / **`ngrok`**，为你的每一款云端 AI 提供独立隔离的本地超级中枢：
+- **多云端 AI 通吃 + 并发不打架**：通过 `clientPaths` 为 **Gemini / Muse / Today / Cue** 等各自分配独立入口、可选 Bearer Token、独立权限档位与 `enabledToolGroups` 工具分组裁剪（完美避开 20–30 工具上限）；叠加**桌面/浏览器防抢锁**、**Chrome DevTools 按端标签页隔离**与**跨端共享记忆交接（`MEMORY.handoff.md`）**；
+- **单兵作战 = 本机反重力**：拥有 **53 个本地工具**（公平配额批量读写/检索/大纲、声明式安全多步管道 `run_pipeline`、免 `node-pty` 持久 UTF-8 交互终端 `terminal_session`、零 Shell 系统体检 `system_inspect`、原子改码自动回滚 + Checkpoint、双栈浏览器调试 + `browser_ask_user` 人机接力、桌面 GUI 与离线视觉定位）；
+- **多端协同 = 总指挥 + 外部 MCP 聚合**：`dispatch_agent` 一键异步派活给本机自选 CLI 智能体；`mcp_hub` 聚合本机外部 stdio MCP，Studio 控制台内置一键挂载 `ast-grep` / `serena` / `context7` 模板与**单工具 P95 延迟看板**。
 
 ### 官方收录与第三方安全/质量评级
 
 | 权威平台 / 榜单 | 收录与评级状态 | 实测亮点 |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **官方总注册表已认证（`active`）** | 官方命名空间 `io.github.441777523/gemini-local-master-hub` 已同步至 `v1.8.1`，供全球 MCP 客户端与目录索引 |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **官方总注册表已认证（`active`）** | 官方命名空间 `io.github.441777523/gemini-local-master-hub` 已同步至 **`v2.0.0`**，供全球 MCP 客户端与目录索引 |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`**（最高安全等级） | 本地高权限系统操控类 MCP 仍通过安全审计获评 **`A`**，且支持本地免登录直用（`high access, no sign-in`） |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **作者认证（Claimed）· License `A` · TDQS `B` (`3.2/5.0`)** | 容器自动探测已通过：开源合规 **`A`**、功能完备度 **`4/5`**、命名规范性 **`4/5`**、质量 **`B`**、维护 **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **实时动态安全评分（已接入 CodeQL SAST & Dependabot）** | `Vulnerabilities`、`SAST`、`Security-Policy`、`Token-Permissions`、`Dependency-Update-Tool`、`Binary-Artifacts`、`Dangerous-Workflow`、`License` 均获 **`10/10`** |
 | **GitHub Awesome 精选榜与生态目录** | **4 个 Awesome 榜正式合入 + 多站收录** | 已收录于 [Piebald-AI/awesome-gemini-cli](https://github.com/Piebald-AI/awesome-gemini-cli)、[TensorBlock/awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers)、[MobinX/awesome-mcp-list](https://github.com/MobinX/awesome-mcp-list)、[Sagargupta16/awesome-mcp-servers](https://github.com/Sagargupta16/awesome-mcp-servers)，以及 [ToolSDK MCP Registry](https://github.com/toolsdk-ai/toolsdk-mcp-registry/blob/main/packages/coding-agents/gemini-local-master-hub.json) / Glama / mcprush / FindMCP / AgentAtlas |
 
-### 支持哪些客户端？
-- **Gemini 网页版（Web）**：✅ 完整支持（`gemini.google.com`）
-- **Gemini 桌面端（Desktop）**：✅ 完整支持
-- **通用 stdio MCP 客户端**：✅ 支持 `npx gemini-local-master-hub --stdio`
-- **手机端使用方式**：
-  - **续聊已开会话**：在**电脑网页版 / 桌面端开启过的会话**，切到**手机 Gemini App** 里继续聊天，MCP 依然正常生效 ✅
-  - **手机上新开会话**：如需在手机上**新建**一个带 MCP 的对话，请用**手机浏览器登录网页版 Gemini**（`gemini.google.com`）发起，才能生效 MCP。
+### 全平台云端 AI 兼容矩阵（一套中枢通吃）
+
+| 云端 AI / 客户端 | 接入协议 | 实测亮点与接入方式 |
+| :--- | :--- | :--- |
+| **Gemini（网页版 / 桌面端 / 手机端）** | 远程 MCP（Streamable HTTP） | 默认 SecretPath 一步直连（`Custom apps`）或 OAuth 2.1 + PIN；电脑开会话后手机 Gemini App 续聊生效，手机浏览器网页版可新开 MCP 会话 ✅ |
+| **Meta Muse** | 远程 MCP（Streamable HTTP） | 独立 `clientPaths.muse` 专属路由，自带 `[muse]` 身份、资源防抢锁、DevTools 独立标签页与共享记忆交接 ✅ |
+| **Today** | 远程 MCP（Streamable HTTP） | 原生适配 HTTPS Streamable HTTP，支持免填 Token 直连或连接卡片配专属 `Bearer Token` 双重鉴权 ✅ |
+| **Manus Cue** | 远程 MCP（Streamable HTTP） | 独立 `clientPaths.cue` 专属路由，可按需用 `enabledToolGroups` 裁剪工具省 60%+ 上下文 ✅ |
+| **Claude.ai（网页/手机）& ChatGPT（开发者模式）** | 远程 MCP（OAuth 2.1 + PIN / SecretPath） | 完整 RFC 9728 / 8414 / 7591 DCR + PKCE `S256` + 一次性本地 PIN 审批门禁 ✅ |
+| **ChatGPT Custom GPT Actions / Open WebUI / Dify / Coze** | 内建 **OpenAPI 3.1 REST** | 导入 `<专属地址>/openapi.json?groups=core,git,exec&maxOps=25`，自动走 `POST .../rest/<工具名>` 并复用全套安全与审计 ✅ |
+| **纯网页端 AI（通过浏览器扩展如 MCP-SuperAssistant）** | Streamable HTTP + 显式 CORS 白名单 | 在 `config.json -> allowedOrigins` 填入精确域名（拒绝 `*` 通配符）即可安全桥接 ✅ |
+| **本地 IDE / 桌面客户端（Cursor / Claude Desktop / VS Code / Antigravity）** | 标准 `--stdio` | `npx -y gemini-local-master-hub --stdio`（无需隧道，即开即用）✅ |
 
 ---
 
-### 装完之后，Gemini 直接拥有哪些核心能力？（48 工具全景）
+### 装完之后，你的云端 AI 直接拥有哪些核心能力？（53 工具 · 9 大分组）
 
-1. **反重力级本地编程、公平配额批量工具与工程体检（16 工具）**
-   - **一键上手项目（`project_bootstrap`）**：1 次调用拿齐顶层目录、Git 状态与近期提交、`package.json` 脚本、`AGENTS.md`/`README.md` 摘要以及关联 `MEMORY.md` 记忆；
-   - **水漫公平配额批量组合拳**：`batch_search`（最多 10 条 `grep`/`find`/`git` 查询）、`batch_read`（最多 10 文件区间）、`batch_outline`（最多 40 文件大纲）全部采用**最大最小水漫公平配额**，彻底解决大文件饿死后续条目的问题；`batch_edit` 支持 Windows 大小写归并、失败自动回滚与改后自动 `verify` 校验；
-   - **安全文件与 Git 读写**：`read_file` 对 `>10MB` 大文件自动流式读取；`fs_manage` 覆写移动带临时备份防丢、删除默认进 `trash/`；`git_action` 强制非交互（`GIT_TERMINAL_PROMPT=0`）并按动作白名单限制参数；`project_diagnostics` 自动跑 `tsc` / `eslint` / `node --check`。
-2. **原生免 Shell 脚本执行、UTF-8 Shell 与多智能体中控（15 工具，含 1 个可选引擎工具）**
-   - **可插拔多智能体派活（`dispatch_agent`，v1.6.0 新增）**：每个人电脑里装的 AI 都不一样——安装时 `setup.ps1 -ScanAgents` 自动扫描本机已装的智能体，由**安装插件的 AI 列给你看、你自己勾选**接入哪些（`-EnableAgents claude,dsh`）；内置 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 模板，也可在 `config.json -> agents` 填任意自定义 CLI；还能列出/读取本机 `SKILL.md` 技能；
-   - **原生脚本执行器（`run_script`）**：免 Shell 直跑 **Node.js（CJS/ESM）** 与 **Python** 脚本，彻底根治 Windows PowerShell 5.1 剥离双引号导致语法报错的顽疾；
-   - **零乱码 Shell 与并发校验（`run_shell` / `run_checks`）**：PowerShell 升级 UTF-16LE `-EncodedCommand`（超 28KB 自动切 UTF-8 BOM `.ps1` 临时文件），关闭进度条消灭 `#< CLIXML` 乱码，超长输出**保头+保尾+全文溢出落盘**，超时自动按进程树完整回收；
-   - **多智能体派活与全生命周期管控**：`dispatch_antigravity` 自动模型档位去冲突、Win10 免沙箱模式回退并自动注入代理；`dispatch_gemini_cli` 支持 **Google 账号 OAuth 登录或 API Key 自动识别**、全局 `.cmd` 自动解包直跑 `gemini.js` 与默认模型配置；`wait_task` 支持单任务 `sendInput`/增量偏移与**多任务 `taskIds[]`（`any`/`all`）并发等待**；`list_tasks` 按时间降序并支持状态/前缀过滤；
-   - **跨端共享记忆与对话考古**：直连本机 `MEMORY.md` + `MEMORY.gemini.md`（`local_memory`，读取默认限量 12,000 字符防爆上下文，超百行自动写旁路），并支持低内存尾窗读取 Antigravity 历史对话；
-   - **可选受控引擎构建（`cocos_build`）**：单工程互斥锁、代理与 `ELECTRON_RUN_AS_NODE` 环境净化、构建前/后产物快照**防假成功校验**、`Finished in` 卡死进程树自动收割、落盘稳定等待与严格串行后处理脚本。
-3. **双栈浏览器深度接管（2 工具）**
-   - **`browser_cua`（桥接 `cua-driver 0.73.1+`）**：拟人打开/导航/点击/输入/下拉选择/弹窗处理/下载/**网页上传文件**/悬停指针，支持 `get_browser_state` 截图压缩与 `screenshot_clip` 局部裁剪；
-   - **`browser_devtools`（桥接 `chrome-devtools-mcp` 全部 33 个动作）**：自动探测并附着本地 `127.0.0.1:9222`（或自定义 `browserUrl` / `wsEndpoint` / `autoConnect`），未检测到调试端口时使用独立 Chrome Profile（`~/.cache/gemini-hub-chrome-profile`）拉起，遇配置目录撞锁自动 `--isolated` 重试，零冲突执行 DOM 快照、JS 求值、Console/Network、上传文件、悬停拖拽、Lighthouse、性能追踪与堆快照。
-4. **Windows 全桌面软件与窗口操控（12 工具）**
-   - 常驻桥接 `cua-driver 0.73.1+`，**完整透传并呈现 `structuredContent`**，支持窗口枚举、UIA 控件树、后台静默点击/拖拽/输入（含 `literal` 原样输入）/组合键/滚轮、多步连招（`desktop_run_steps`）、窗口尺寸位置/应用启停/原生菜单/值写入/光标缩放/驱动体检（`health_report`/`verify_state`）/录制回放（`desktop_window_control`）；
-   - **`desktop_clipboard`**：默认返回剪贴板真实正文与可用格式，写入支持纯文本 `text`、本地图片 `image_path` 或文件路径 `file_path`。
-5. **三套本地视觉定位 + 区域裁剪（3 工具，专治 Canvas / 游戏界面）**
-   - **离线文字定位（`desktop_ocr_find`）**：Windows 原生 WinRT OCR（中英文），保证 JSON 数组结构输出与句柄释放；
-   - **离线模板找图（`desktop_find_image`）**：纯 `.NET` C# 两阶段 NCC，无需 Python/OpenCV，自动过滤异常缩放参数；
-   - **本地视觉识图（`vision_inspect`）**：通过临时 `curl -K` 配置文件以 Header 传递密钥（命令行零暴露），支持 `crop` 局部裁剪自动回算全图坐标并一键点击，透出安全拦截原因（`blockReason`/`finishReason`）。
-6. **自动更新提醒 & 长期常驻自维护**
-   - 内置 **GitHub Release 自动检测**（启动及每 24h 静默检查，可配 `disableUpdateCheck: true` 关闭）；
-   - 启动及每 6 小时定时执行 `pruneHubStorage` 自动裁剪日志、历史任务与 14 天前回收站；守护进程 `run-all.mjs` 内置 `5s → 60s` 指数退避重启与进程树清理。
+1. **反重力级本地编程、声明式管道、系统体检与工程校验（`core` 14 + `git` 3 = 17 工具）**
+   - **声明式多步编排（`run_pipeline`，安全版 Code Mode）**：零 `vm`/`eval` 风险，1 次公网往返串行执行 1–15 步工具调用，支持 `{{steps.<id>.json.field}}` 跨步插值（防原型链污染、防递归调用、精确区分成功/失败步数），大幅砍掉公网往返延迟与中间 Token；
+   - **零 Shell 硬件与系统体检（`system_inspect`）**：7 项纯只读体检（磁盘含小容量盘 MB 展示、目录体积、文件编码/精确行数/SHA-256、工具链含 `<hubDir>/bin/cloudflared` 检测、进程、监听端口与计划任务、整机硬件/GPU/代理概览）；
+   - **一键上手 + 水漫公平配额批量组合拳**：`project_bootstrap`、`batch_search`（10 查）、`batch_read`（10 文件含防 OOM/二进制跳过）、`batch_outline`（40 文件）、`edit_file`（原子落盘 + 缩进容错 + `expectedSha256`）与 `batch_edit`（`verify` 失败自动 `rollbackOnFail` + Checkpoint 一键回滚）；`read_file` / `batch_read` / `code_outline` / `file_stat` 行数口径 100% 统一。
+2. **持久交互终端、免 Shell 脚本与多智能体总指挥（`exec` 6 + `agents` 7 + `memory` 3 + `mcp_hub` 1 + `cocos` 1 = 18 工具）**
+   - **纯 Node 持久交互终端（`terminal_session`，免 `node-pty` 编译）**：支持 `powershell`（Windows 5.1 采用 UTF-8 Base64 帧循环 + 点源 `*>&1` 全流合并 + `-InputFormat Text`，**彻底根治中文乱码与 `#< CLIXML`，完整保留本地/全局变量、`Write-Error`、cmdlet 报错、`Write-Host` 与原生 `stderr`**）、`bash`（Windows 自动找 Git Bash）、`python`（UTF-8 REPL）与 `node` REPL，支持 `expectRegex` 提前就绪、600s 空闲回收与进程树清理；
+   - **可插拔多智能体派活（`dispatch_agent`）+ 外部 MCP 聚合（`mcp_hub`）**：支持按需勾选接入 Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 或自定义 CLI；`mcp_hub` 聚合外部 stdio MCP（带进程树清理、递归自调用熔断、Admin Console 一键挂载 `+ ast-grep` / `+ serena` / `+ context7` 预设）；
+   - **免 Shell 脚本 & 并发任务**：`run_script`（Node CJS/ESM & Python）、`run_shell`、`run_checks`、`manage_process`（带 `localAddress` 去重的端口查询 + WMI 脱离启动）、`wait_task`（单/多任务 `any`/`all` + SSE 进度保活）、跨端共享记忆 `local_memory`（`MEMORY.md` + `MEMORY.handoff.md` 自动过滤临时目录噪点）。
+3. **双栈浏览器深度接管 + 人机接力（`browser` 3 工具）**
+   - **`browser_devtools`（全 33 动作 + 多端标签页隔离）**：自动附着 `127.0.0.1:9222` 或独立 Profile（撞锁自动 `--isolated` 重试），按 `clientId` 绑定并自动切回各云端 AI 专属标签页，全路径参数过 `resolvePathSafe`；
+   - **`browser_cua`（桥接 `cua-driver 0.73.1+`）**：拟人导航/点击/输入/下拉/弹窗/下载/上传文件；
+   - **`browser_ask_user`**：遇到 2FA / 登录 / 验证码时弹本机桌面提醒交由人工完成，绝不绕过安全校验。
+4. **Windows 全桌面操控与三套本地视觉定位（`desktop` 15 工具）**
+   - 12 个 `desktop_*` 窗口/UIA/键鼠/剪贴板/连招工具：自动复用本机共享管道 `\\.\pipe\cua-driver`（不重复拉起冗余悬浮窗），**所有多段文本块统一合并输出**（彻底解决云端客户端只显示最后一段导致 UIA 树丢失的问题）；
+   - `desktop_ocr_find`（Windows WinRT / macOS Apple Vision / Linux tesseract 离线 OCR）、`desktop_find_image`（纯 `.NET` C# NCC 模板找图）、`vision_inspect`（区域 `crop`、`visionProxyUrl` 独立代理、跨平台 `curl` 与兜底错误透传）。
+5. **网关级可观测、拼写纠错、防呆热重载与企业级安全**
+   - **Studio 控制台（`:28791`）**：新增**单工具调用量 / 错误率 / Avg / P95 / Max 延迟看板（`GET /api/metrics`）**、**9 大工具分组可视化开关**、**多端路由与资源锁实时查看/强释**、**Checkpoint 一键回滚**与**防呆热重载校验**（拒绝无鉴权 `secretPath` 与 `*` CORS 通配符，明确提示 `restartRequired` 项）；
+   - **工具拼写纠错**：调错工具名自动提示 Levenshtein 最相近候选（如 `reed_file` → `Did you mean: read_file, write_file, edit_file?`）；
+   - **深度安全硬化**：`SensitivePathGuard` 封堵 Windows `\\?\` / `\\.\` 设备前缀、NTFS `::$DATA` 备用数据流、8.3 短文件名（`realpathSync.native`）与悬空符号链接逃逸；全局+源 IP 双层鉴权限流；**23 / 23 自动化单元与端到端回归测试**。
 
 ### 为什么选它？
 - **一库多用、三端通吃**：原生支持 **Windows / macOS / Linux**，既是标准 **Antigravity 插件**，也是自带 **Tailscale Funnel（零域名免费固定 `*.ts.net`）** / **Cloudflare Tunnel** 的 Streamable HTTP 服务，同时支持标准 **`npx --stdio`** 模式；
@@ -97,11 +98,12 @@
 
 ---
 
-## 更新日志（已同步至 v1.8.1，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
+## 更新日志（已同步至 v2.0.0，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
 
 | 版本 | 新增 / 修复核心项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v1.8.1**（最新） | **首跑诊断 `doctor` + 一键规则注入 `install-rule` + `ngrok` 隧道 + 桌面气泡提醒**：<br>1. 新增 `gemini-local-master-hub doctor` 一键体检（Node、配置、`:28790`/`:28791`、三大隧道、Chrome `9222`、已启用 Agent）；<br>2. 新增 `install-rule --agent antigravity\|claude\|cursor` 一键幂等写入规则；<br>3. 新增 `--ngrok`（含 `ngrokDomain` 与 `4040` 探测）及跨平台限频桌面通知 `notifyDesktop`。 | 吸收了首跑排障与一键接入体验，降低新手配置与排错门槛。 |
+| **v2.0.0**（最新） | **全云端 AI 通用版（53 工具 / 9 大分组）+ OpenAPI 3.1 + 声明式管道 + 持久 UTF-8 终端 + P95 看板 + Windows 安全硬化**：<br>1. **全云端多端隔离（`clientPaths`）+ 内建 OpenAPI 3.1 出口 + CORS 白名单**：同时服务 **Gemini / Meta Muse / Today / Manus Cue / Claude / ChatGPT / Open WebUI / Dify**；新增 `GET /openapi.json?groups=...&maxOps=30` 与 `POST /rest/<tool>`，叠加桌面/浏览器防抢锁、DevTools 按端标签页隔离与跨端共享记忆同步；<br>2. **新增 4 大高频工具**：`run_pipeline`（无 `vm`/`eval` 安全多步编排）、`terminal_session`（纯 Node 持久交互终端，PowerShell 5.1 全流 UTF-8 零乱码/零 CLIXML）、`system_inspect`（7 项零 Shell 硬件/工具链/端口体检）、`browser_ask_user`（2FA/登录人工接力提醒）；<br>3. **9 大工具分组（`enabledToolGroups`）+ 网关可观测**：单工具 P95 延迟/错误率看板（`/api/metrics`）、工具拼写纠错、防呆热重载、Admin 1 键 `ast-grep`/`serena`/`context7` 预设、`cua-driver` 共享管道复用、单文本块合并防 UIA 树覆盖与 23 文件模块化拆分；<br>4. **安全与稳定性大扫除**：封堵 Windows `\\?\`/`\\.\`、NTFS `::$DATA` 与 8.3 短路径绕过，补齐 DevTools 全路径/写策略守卫，修复 `batch_edit(rollbackOnFail)`、端口去重、行数口径统一与 23/23 自动化回归测试。 | 从单一 Gemini 插件正式跃升为**全云端 AI 通用本地中枢**，一套本地内核同时赋能你手机和电脑上的所有云端 AI 产品，公网往返更少、上下文更省、安全与稳定性拉满。 |
+| **v1.8.1** | **首跑诊断 `doctor` + 一键规则注入 `install-rule` + `ngrok` 隧道 + 桌面气泡提醒**：<br>1. 新增 `gemini-local-master-hub doctor` 一键体检（Node、配置、`:28790`/`:28791`、三大隧道、Chrome `9222`、已启用 Agent）；<br>2. 新增 `install-rule --agent antigravity\|claude\|cursor` 一键幂等写入规则；<br>3. 新增 `--ngrok`（含 `ngrokDomain` 与 `4040` 探测）及跨平台限频桌面通知 `notifyDesktop`。 | 吸收了首跑排障与一键接入体验，降低新手配置与排错门槛。 |
 | **v1.8.0** | **49 工具：外部 MCP 聚合 + `rollbackOnFail`/Checkpoints + 三档权限 + CI 单元测试**：<br>1. **新增 `mcp_hub`（`hub/mcp-hub.mjs`）**：一键扫描并聚合本机第三方 `stdio` MCP（支持 `catalog` 防爆上下文检索与 `direct` 模式、600s 空闲回收、3 次崩溃熔断与密钥环境变量剥离）；<br>2. **改码安全升级**：`edit_file`/`batch_edit` 新增 `expectedSha256` 并发锁、`rollbackOnFail` 验证失败自动回滚与框架感知测试压缩；每次改码自动生成 Checkpoint（`fs_manage` + `:28791` 控制台支持列表与一键还原）；<br>3. **三档权限（`power`/`standard`/`readonly`）+ 紧急 `pauseWrites`（`423 Locked`）**：`standard` 档允许改码跑 `run_checks` 但禁用任意 Shell；<br>4. **跨平台离线 OCR 兜底 + SSE `notifications/progress` 保活 + GitHub Actions CI（`tests/hub.test.mjs`）**。 | 把单机中枢升级为可扩展的外部 MCP 聚合平台，补齐验证失败自动回滚、整批 Checkpoint、细粒度权限与自动化 CI 测试。 |
 | **v1.7.2** | **7 项并发、回滚、重放去重与跨平台验收加固**：<br>1. `loadTask` / `reconcileTaskIfDead` 判定失联前重读磁盘，防止多实例并发把已完成的 `done` 覆盖成 `orphaned`；<br>2. `batch_edit` 改同目录临时文件写入 + 原子替换并前置入回滚清单，消除写坏残缺文件风险；<br>3. `file-receipts.jsonl` 启动回放窗口内记录，重启后重试不再重复追加；<br>4. 批量 `wait_task` 修复 `missingIds` 误判 `allFinished: true` 与忽略 `stdoutOffset`/`offsets[taskId]` 重复吐日志；<br>5. 同步命令 `spillStream` 等待落盘并区分完整 / 50MB 截断 / 写入失败；<br>6. `scripts/verify.mjs` 按 `/health` 的 `platform` 自动跳过非 Windows 独占的 GUI/OCR 检查。 | 彻底堵住多实例任务状态覆盖、批量改码半写损坏、重启重复追加与 Linux/macOS 验收误报。 |
 | **v1.7.1** | **安全漏洞清零 + 7 项稳定性/兼容性修复**：<br>1. **CodeQL 0 告警 & 依赖 CVE 清零**：修复 `oauth2`/`security-core`/`devtools-bridge`/`admin-console` 的随机取模偏差、ReDoS 正则与 500 堆栈暴露；升级 `zod` 至 `4.6.7` 修复 `GHSA-mrhx-c7xc-m3w5`（`npm audit` 0 漏洞），补齐 `package-lock.json` 并切换 `npm ci`；<br>2. **任务取消与日志完整性**：`cancel_task`（含 `cocos_build`）改为确认进程退出后再写 `cancelled`，重启失管任务明确报错；`get_task_status` 返回 `firstStdoutOffset`/`stdoutDroppedBeforeOffset` 并修正截断提示；<br>3. **热加载、中文解码与隧道/脚本加固**：`config.json` 热加载改为整表替换（删键即时生效）；大文件流与子进程输出改 `StringDecoder` / `setEncoding("utf8")` 防跨块中文乱码；`--named` 缺配置停止隧道不误开 Quick Tunnel；`run-all.mjs` 与 `verify.mjs` 兼容 Node `>=20.0.0` 并支持 OAuth 验收；新增 **ToolSDK MCP Registry** 收录。 | 彻底清零代码扫描告警与依赖漏洞，消除重启后假取消、删权限配置残留、长日志误导、跨块中文 `` 乱码与误开临时公网隧道风险。 |
@@ -123,58 +125,52 @@
 
 ---
 
-## 完整工具功能速查表（47 个通用工具 + 1 个可选引擎工具 = 48 工具）
+## 完整工具功能速查表（53 工具 · 9 大可选分组 `enabledToolGroups`）
 
-| 大类 | 工具名称 | 能帮你干啥 | 啥时候用 |
+| 分组 | 工具名称 | 能帮你干啥 | 啥时候用 |
 | :--- | :--- | :--- | :--- |
-| **文件、搜索、大纲与工程体检（16）** | `project_bootstrap` | 一键汇总项目目录、Git 状态/提交、`package.json`、文档摘要与关联记忆 | 刚切进新项目或新会话，1 趟拿齐上下文 |
-|  | `list_dir` | 列出目录内文件与子文件夹（自动跳过缓存目录） | 查看目录结构 |
+| **`core`（14）** | `run_pipeline` *(v2.0 新增)* | **安全声明式多步编排**（无 `vm`/`eval`，1–15 步跨步 `{{steps.id.json.field}}` 插值） | 1 次公网往返连跑「查→读→改→验」，省 70%+ 往返与 Token |
+|  | `system_inspect` *(v2.0 新增)* | **零 Shell 硬件与系统体检**（磁盘含 MB、目录体积、文件编码/SHA-256、工具链、进程、端口/计划任务、整机概览） | 免开 Shell 秒查电脑状态与环境工具链 |
+|  | `list_dir` | 列出目录内文件与子文件夹（含精确字节大小与修改时间） | 查看目录结构 |
 |  | `code_outline` | 纯 Node 提取类/函数/标题行号目录（支持去 BOM JSON，省 80%+ 上下文） | 改大文件前先快速定位目标行段 |
 |  | `batch_outline` | 1 趟扫描最多 40 个文件大纲（水漫公平配额） | 跨模块快速摸清代码结构 |
-|  | `read_file` | 按行读取代码或文档（`>10MB` 大文件自动流式读） | 检查具体实现、配置或日志 |
-|  | `batch_read` | 1 趟读取最多 10 个文件/行段（水漫公平配额防大文件饿死后续项） | 跨多文件联查逻辑减少公网往返 |
-|  | `write_file` | 新建、覆写或追加写入文件 | 生成新脚本、配置或文档 |
-|  | `edit_file` | 精准局部替换（自动保留 CRLF/LF 与 UTF-8 BOM，支持 `dryRun`） | 精准修 Bug、改配置 |
-|  | `batch_edit` | 多文件多段原子替换（Windows 大小写归并、失败回滚、支持改后自动 `verify`） | 一次改多文件并当场校验 |
-|  | `find_files` | 按文件名通配符递归搜文件（自动跳过缓存与 `_backup/`） | 定位某个文件藏在哪个目录 |
-|  | `grep_search` | 纯 Node 全项目搜文本/正则（支持路径 `fileGlob`、`contextLines`、`filesOnly`） | 查函数定义与引用（零 `rg` 依赖） |
-|  | `batch_search` | 1 趟打包最多 10 条 `grep`/`find`/`git` 查询（公平配额） | 多关键字并行摸排，减少往返 |
-|  | `fs_manage` | 安全 `mkdir`/`copy`/`move`/`delete`（覆写移动先备份、删除默认进 `trash/`） | 整理文件且不怕误删误覆盖 |
-|  | `git_inspect` | 只读查看 `git status` / `diff` / `log` / `branch` / `show` | 核对改动与历史记录 |
-|  | `git_action` | 非交互式安全 Git 写操作（`add`/`commit`/`push`/`pull`/`stash`/`checkout`/`branch`，严格参数白名单） | 提交、暂存、切分支与推送 |
-|  | `project_diagnostics` | 自动跑 `tsc --noEmit` / `eslint` / `node --check`（超时自动杀进程树） | 改完代码做静态类型与语法体检 |
-| **脚本、Shell、记忆与多智能体中控（15）** | `dispatch_agent` *(v1.6.0 新增)* | **派活给你自己启用的任意本机智能体**（`list` 看已装/已启用、`run` 异步派活、`list_skills`/`read_skill` 读本机技能） | 大工程交给 Claude Code / Codex / DSH 等后台跑，Gemini 只做统筹验收 |
-|  | `run_script` | **免 Shell 原生直跑 Node.js（CJS/ESM）或 Python 脚本**，支持传参、同步/异步与超时回收 | 跑数据处理、验证脚本或含复杂引号/中文的代码，彻底避开 PS 5.1 吞引号 |
-|  | `run_shell` | 执行 PowerShell 命令（UTF-16LE `-EncodedCommand` + 超 28KB BOM `.ps1` 回退 + 超时杀进程树） | 查系统环境、跑构建或命令行工具 |
-|  | `run_checks` | 并发执行多条校验命令并输出紧凑摘要（超时自动回收进程树） | 一次跑完语法检查、单测与构建校验 |
-|  | `manage_process` | 查端口占用（恒返回数组）、WMI 脱离拉起常驻服务、按 PID 杀进程树（含防自杀保护） | 启动/重启本地服务或清理僵尸进程 |
-|  | `local_memory` | 与本机 Antigravity 共享 `MEMORY.md`（本地日期记账，超百行自动写旁路 `MEMORY.gemini.md`） | 跨端跨会话保持项目共识 |
-|  | `dispatch_antigravity` | **异步外包给本机 Antigravity（`agy.exe`）**：自由选模型、自动去 `--effort` 冲突、Win10 免沙箱回退并自动注代理 | 大型跨模块重构或重度本地自动化 |
-|  | `dispatch_gemini_cli` | **异步外包给本机 Gemini CLI**：支持 Google OAuth / API Key 自动识别、默认模型与超时熔断 | 批量读文档、查仓、独立生成草稿 |
-|  | `wait_task` | 阻塞等待单个或**多个异步任务（`taskIds[]`，`any`/`all`）**，支持增量偏移与 `sendInput` | 等构建/脚本/子代理跑完，少轮询 |
-|  | `get_task_status` | 查异步任务状态与增量日志（超长日志本地 0 成本保头尾+报错，结案附 `git status`） | 随时查看后台任务实时进展 |
-|  | `list_tasks` | 按最新时间降序查看后台任务列表（支持 `status`/`prefix`/`limit` 筛选） | 统一总览所有 shell/构建/代理任务 |
-|  | `cancel_task` | 按 `taskId` 中止运行中的后台任务及其整棵子进程树 | 叫停卡死或方向跑偏的后台任务 |
-|  | `list_antigravity_conversations` | 列出本机 Antigravity 历史对话目录 | 找回之前某次会话 ID |
+|  | `read_file` | 按行读取代码或文档（`>10MB` 大文件自动流式读，自动提示图片/二进制） | 检查具体实现、配置或日志 |
+|  | `batch_read` | 1 趟读取最多 10 个文件/行段（水漫公平配额 + 10MB/二进制保护） | 跨多文件联查逻辑减少公网往返 |
+|  | `write_file` | 新建、覆写或追加写入文件（SHA-256 幂等防重回执） | 生成新脚本、配置或文档 |
+|  | `edit_file` | 原子局部替换（保 CRLF/LF/BOM、缩进容错、`expectedSha256` 并发锁、自动备份+Checkpoint） | 精准修 Bug、改配置 |
+|  | `batch_edit` | 多文件多段原子替换（`rollbackOnFail` 验证失败自动回滚 + 自动 Checkpoint） | 一次改多文件并当场校验 |
+|  | `find_files` | 按文件名通配符递归搜文件（自动跳过缓存、`_backup*`、`trash/`） | 定位某个文件藏在哪个目录 |
+|  | `grep_search` | 全项目搜文本/正则（优先 ripgrep 加速 + 0 命中自动正则回退） | 查函数定义与引用 |
+|  | `batch_search` | 1 趟打包最多 10 条 `grep`/`find`/`git` 查询（公平配额 + 短错误截断） | 多关键字并行摸排 |
+|  | `fs_manage` | 安全 `mkdir`/`copy`/`move`/`delete`（进 `trash/`）、`restore_backup`、`list_checkpoints`/`restore_checkpoint` | 整理文件与一键整批回滚 |
+| **`git`（3）** | `project_bootstrap` | 一键汇总项目目录、Git 状态/提交、`package.json`、文档摘要与关联记忆 | 刚切进新项目 1 趟拿齐上下文 |
+|  | `git_inspect` | 只读查看 `git status` / `diff_stat` / `diff` / `log` | 核对改动与历史记录 |
+|  | `git_action` | 非交互式安全 Git 写操作（`add`/`commit`/`push`/`pull`/`stash`/`checkout`/`branch` 白名单） | 提交、暂存、切分支与推送 |
+| **`exec`（6）** | `terminal_session` *(v2.0 新增)* | **纯 Node 持久交互终端/REPL**（PowerShell 全流 UTF-8 零乱码、Bash/Git Bash、Python UTF-8、Node REPL） | 跨轮保留变量、交互命令与多步调试 |
+|  | `run_script` | **免 Shell 原生直跑 Node.js（CJS/ESM）或 Python 脚本**，支持传参、同步/异步与超时回收 | 跑数据处理与验证脚本，彻底避开引号转义 |
+|  | `run_shell` | 执行 PowerShell / Bash 命令（UTF-16LE `-EncodedCommand` + 超长溢出落盘 + 进程树超时回收） | 查系统环境、跑构建或命令行工具 |
+|  | `run_checks` | 并发执行最多 6 条校验命令并输出紧凑摘要 | 一次跑完语法、单测与构建校验 |
+|  | `project_diagnostics` | 自动跑 `tsc --noEmit` / `eslint` / `node --check` | 改完代码做静态类型与语法体检 |
+|  | `manage_process` | 查监听端口（含 `localAddress` 去重）、WMI 脱离拉起常驻服务、按 PID 杀进程树 | 启动/重启本地服务或清理进程 |
+| **`agents`（7）** | `dispatch_agent` | **派活给本机自选 CLI 智能体**（Claude Code/Codex/Cline/OpenCode/Aider/DSH/Antigravity/Gemini CLI/自定义）+ 读 `SKILL.md` | 大工程交给本机专业 Agent 后台跑 |
+|  | `dispatch_antigravity` | 异步派活本机 Antigravity（`agy.exe`）：自由选模型、去 `--effort` 冲突、Win10 免沙箱回退 | 大型跨模块重构或重度本地自动化 |
+|  | `dispatch_gemini_cli` | 异步派活本机官方 Gemini CLI（自动识别 OAuth/API Key、自动解包 `.cmd`） | 批量读文档、查仓、独立生成草稿 |
+|  | `wait_task` | 阻塞等待单/多异步任务（`taskIds[]` `any`/`all` + 增量偏移 + `sendInput` + SSE 进度保活） | 等构建/代理跑完，少轮询 |
+|  | `get_task_status` | 查异步任务状态与增量日志（框架感知本地压缩，结案附 `git status`） | 随时查看后台任务实时进展 |
+|  | `list_tasks` | 按时间降序查看后台任务列表（支持 `status`/`prefix`/`limit` 筛选） | 统一总览所有后台任务 |
+|  | `cancel_task` | 按 `taskId` 中止运行中的后台任务及其整棵子进程树 | 叫停卡死或跑偏的任务 |
+| **`memory`（3）** | `local_memory` | 跨端共享 `MEMORY.md` + `MEMORY.gemini.md` + `MEMORY.handoff.md` | Gemini/Muse/Today/Cue 与本机共享项目共识 |
+|  | `list_antigravity_conversations` | 列出本机 Antigravity 历史对话目录 | 找回历史会话 ID |
 |  | `read_conversation_transcript` | 尾窗低内存读取指定 Antigravity 历史会话最新记录 | 续接上次中断的工作上下文 |
-|  | `cocos_build` *(可选)* | 受控后台构建 Cocos 项目（互斥锁、环境净化、防假成功校验、卡死收割、落盘等待与串行后处理） | 仅在 `config.json` 配了引擎路径时启用 |
-| **双栈浏览器深度接管（2）** | `browser_cua` | 桥接 `cua-driver` 拟人控制本地浏览器（准备/状态/导航/点击/输入/下拉/弹窗/下载） | 操作日常已登录浏览器页面 |
-|  | `browser_devtools` | 桥接 `chrome-devtools-mcp`（自动附着 9222 或独立 Profile/隔离重试），支持 DOM 快照、JS 执行、Console 与 Network 检查 | 深度调试前端页面、查报错与抓包 |
-| **Windows 桌面软件与窗口操控（12）** | `desktop_list_windows` | 枚举当前可见桌面窗口及 `pid`/`window_id`/坐标尺寸 | 获取目标软件或游戏窗口句柄 |
-|  | `desktop_get_window_state` | 读取窗口 UIA 控件树（返回 `element_token`）及可选截图（默认不传图提速） | 精准定位桌面软件按钮与输入框 |
-|  | `desktop_get_desktop_state` | 截取主屏并返回分辨率与截图数据 | 获取全屏视觉状态或桌面坐标系 |
-|  | `desktop_bring_to_front` | 激活指定窗口至前台（返回前后窗口句柄） | 需要前台聚焦目标窗口时 |
-|  | `desktop_click` | 按 `element_token` 或像素坐标模拟左/右/中键单击或双击（优先后台静默） | 点击桌面按钮、菜单或画布位置 |
-|  | `desktop_drag` | 从 `(from_x, from_y)` 平滑拖拽至 `(to_x, to_y)` | 拖节点、滑块、列表或画布元素 |
-|  | `desktop_type_text` | 向指定控件、窗口位置或焦点应用输入文本 | 自动填写表单与搜索框 |
-|  | `desktop_hotkey` | 发送单键（回车/ESC/方向键）或组合键（`Ctrl+C`/`Alt+F4` 等） | 快捷操作与关闭弹窗 |
-|  | `desktop_scroll` | 向上/下/左/右滚动窗口或桌面指定区域 | 翻看长页面或长列表 |
-|  | `desktop_clipboard` | 读写 Windows 剪贴板（读回真实正文与格式；支持写 `text` / `image_path` / `file_path`） | 跨应用传递文本、图片或文件 |
-|  | `desktop_run_steps` | 1 次往返连续执行多步 GUI 操作并可选末尾 UIA 观测 | 减少公网延迟，一口气完成连招 |
-|  | `desktop_window_control` | 扩展窗口控制：`set_window_frame`、`launch_app`、`kill_app`、`invoke_menu`、`set_value`、`parse_visual_regions` 及录制回放 | 启停应用、精调窗口位置尺寸或点菜单栏 |
-| **本地视觉定位与识图（3）** | `desktop_ocr_find` | Windows 原生 WinRT OCR 离线识别中英文并算中心坐标（支持 `a\|b` 或查询与一键点击） | 找常规桌面软件或画布文字按钮 |
-|  | `desktop_find_image` | 纯 `.NET` C# 两阶段 NCC 模板找图（零 Python/OpenCV 依赖，支持多尺度与一键点击） | 精准找固定图标、红点与自绘按钮 |
-|  | `vision_inspect` | 本地调视觉模型看图/截屏并输出文本与真实像素坐标（`curl -K` 隐密钥、支持 `crop` 裁剪还原与一键点击） | 绕过客户端剥离图片限制、识别复杂图形或花体字 |
+| **`browser`（3）** | `browser_devtools` | 桥接 `chrome-devtools-mcp` 全 33 动作（自动附着 9222、独立 Profile、**按端标签页隔离**） | 多端同时深度调试网页、查报错与抓包 |
+|  | `browser_cua` | 桥接 `cua-driver 0.73.1+` 拟人控制本地浏览器（导航/点击/输入/下拉/弹窗/下载/上传） | 操作日常已登录浏览器页面 |
+|  | `browser_ask_user` *(v2.0 新增)* | **人机接力桌面提醒**：遇登录/2FA/验证码时弹桌面通知请人工操作 | 合规接力，绝不绕过安全检查 |
+| **`desktop`（15）** | `desktop_list_windows` 等 12 个 GUI 工具 | 常驻桥接 `cua-driver 0.73.1+`（共享管道复用 + 单文本块合并）：窗口/UIA/键鼠/拖拽/剪贴板/多步连招/录制 | 操作任意桌面软件与窗口 |
+|  | `desktop_ocr_find` | 离线文字定位（Windows WinRT OCR / macOS Apple Vision / Linux tesseract） | 找常规桌面软件或画布文字按钮 |
+|  | `desktop_find_image` | 纯 `.NET` C# 两阶段 NCC 模板找图（零 Python/OpenCV 依赖） | 精准找固定图标、红点与自绘按钮 |
+|  | `vision_inspect` | 本地视觉识图并输出真实像素坐标（`crop`、`visionProxyUrl`、`curl -K` 隐密钥、兜底透传） | 识别复杂图形或花体字 |
+| **`mcp_hub`（1）** | `mcp_hub` | **外部 stdio MCP 聚合网关**（IDE 扫描、`catalog`/`direct`、防泄漏防递归、控制台 1 键预设 `ast-grep`/`serena`/`context7`） | 无限扩展第三方 MCP 而不爆上下文 |
+| **`cocos`（1）** | `cocos_build` *(可选)* | 受控后台构建 Cocos 项目（互斥锁、环境净化、防假成功校验、卡死收割、串行后处理） | 仅配引擎路径时按需启用 |
 
 ---
 

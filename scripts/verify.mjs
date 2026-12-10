@@ -24,7 +24,8 @@ const BASE = baseArg
   ? baseArg.replace(/\/+$/, "")
   : (cfg.publicDomain ? `https://${cfg.publicDomain}` : `http://${cfg.host || "127.0.0.1"}:${cfg.port || 28790}`);
 const authMode = String(cfg.authMode || "legacy").toLowerCase();
-const MCP_URL = authMode === "oauth" ? `${BASE}/mcp` : `${BASE}${cfg.secretPath}`;
+const isOAuth = authMode === "oauth2" || authMode === "oauth";
+const MCP_URL = isOAuth ? `${BASE}/mcp` : `${BASE}${cfg.secretPath}`;
 
 async function mcpPost(body) {
   const headers = {
@@ -32,9 +33,9 @@ async function mcpPost(body) {
     "Accept": "application/json, text/event-stream"
   };
   const oauthToken = process.env.GEMINI_HUB_ACCESS_TOKEN || "";
-  if (authMode === "oauth") {
+  if (isOAuth) {
     if (!oauthToken) {
-      throw new Error("authMode is 'oauth' — set GEMINI_HUB_ACCESS_TOKEN before running verify.mjs.");
+      throw new Error("authMode is 'oauth2' — set GEMINI_HUB_ACCESS_TOKEN before running verify.mjs.");
     }
     headers["Authorization"] = `Bearer ${oauthToken}`;
   } else if (cfg.requireBearerHeader && cfg.bearerToken) {

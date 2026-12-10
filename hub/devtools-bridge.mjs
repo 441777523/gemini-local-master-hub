@@ -39,6 +39,27 @@ let configuredIsolated = false;
 let activeAttachMode = "disconnected";
 let activeAttachedUrl = null;
 let recentStderr = "";
+const clientPageBindings = new Map();
+let lastActiveDevtoolsClient = null;
+
+const PAGE_SCOPED_TOOLS = new Set([
+  "navigate_page", "take_snapshot", "take_screenshot", "click", "hover", "drag",
+  "fill", "fill_form", "type_text", "press_key", "upload_file", "evaluate_script",
+  "list_console_messages", "get_console_message", "list_network_requests",
+  "get_network_request", "wait_for", "handle_dialog", "emulate", "resize_page",
+  "get_css_styles", "lighthouse_audit", "performance_start_trace",
+  "performance_stop_trace", "take_heapsnapshot", "set_logpoints",
+  "screencast_start", "screencast_stop"
+]);
+
+function extractPageIdFromResult(res) {
+  const txt = (res?.content || []).map((c) => c?.text || "").join("\n");
+  const selMatch = txt.match(/(?:^|\n)\s*(\d+):\s+[^\n]*\[selected\]/i);
+  if (selMatch) return Number(selMatch[1]);
+  const idMatch = txt.match(/pageId["']?\s*[:=]\s*(\d+)/i);
+  if (idMatch) return Number(idMatch[1]);
+  return null;
+}
 
 export function configureDevtoolsBridge(scriptPathOrOpts, nodeExe) {
   if (scriptPathOrOpts && typeof scriptPathOrOpts === "object") {
@@ -77,6 +98,7 @@ export function getDevtoolsStatus() {
     serverVersion: connectedVersion,
     attachMode: activeAttachMode,
     attachedUrl: activeAttachedUrl,
+    clientPageBindings: Object.fromEntries(clientPageBindings.entries()),
     configuredBrowserUrl,
     configuredWsEndpoint: Boolean(configuredWsEndpoint),
     configuredAutoConnect,
@@ -92,6 +114,8 @@ function resetClient() {
   connectedVersion = null;
   activeAttachMode = "disconnected";
   activeAttachedUrl = null;
+  clientPageBindings.clear();
+  lastActiveDevtoolsClient = null;
   if (oldTransport) {
     oldTransport.close().catch(() => {});
   }
@@ -262,23 +286,66 @@ function isProfileLockError(text) {
   );
 }
 
-export async function callDevtoolsTool(toolName, rawArgs = {}, timeoutMs = 60000) {
+export async function callDevtoolsTool(toolName, rawArgs = {}, timeoutMs = 60000, { clientId = "" } = {}) {
   const cleanArgs = stripUndefined(rawArgs);
+  const who = String(clientId || "").trim();
   const invokeOnce = async (forceIsolated = false) => {
     const c = await ensureConnected({ forceIsolated });
+    if (
+      who &&
+      PAGE_SCOPED_TOOLS.has(toolName) &&
+      lastActiveDevtoolsClient &&
+      lastActiveDevtoolsClient !== who &&
+      clientPageBindings.has(who)
+    ) {
+      const boundPageId = clientPageBindings.get(who);
+      try {
+        const selRes = await c.callTool({ name: "select_page", arguments: { pageId: boundPageId } }, undefined, { timeout: 8000 });
+        if (selRes?.isError) clientPageBindings.delete(who);
+      } catch {
+        clientPageBindings.delete(who);
+      }
+    }
     const res = await c.callTool(
       { name: toolName, arguments: cleanArgs },
       undefined,
       { timeout: timeoutMs }
     );
-    return {
-      content:
-        Array.isArray(res.content) && res.content.length > 0
-          ? res.content
-          : [{ type: "text", text: JSON.stringify(res) }],
-      ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
-      isError: Boolean(res.isError)
-    };
+      const rawContent = Array.isArray(res.content) && res.content.length > 0
+        ? res.content
+        : [{ type: "text", text: JSON.stringify(res) }];
+      const dtTextParts = [];
+      const dtNonText = [];
+      for (const item of rawContent) {
+        if (item?.type === "text" && typeof item.text === "string") {
+          if (item.text.length > 0) dtTextParts.push(item.text);
+        } else if (item) {
+          dtNonText.push(item);
+        }
+      }
+      const mergedDt = [
+        ...(dtTextParts.length ? [{ type: "text", text: dtTextParts.join("\n\n") }] : []),
+        ...dtNonText
+      ];
+      const wrapped = {
+        content: mergedDt.length ? mergedDt : [{ type: "text", text: "" }],
+        ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
+        isError: Boolean(res.isError)
+      };
+    if (who && !wrapped.isError) {
+      lastActiveDevtoolsClient = who;
+      if (toolName === "select_page" && cleanArgs.pageId !== undefined) {
+        clientPageBindings.set(who, Number(cleanArgs.pageId));
+      } else if (toolName === "new_page") {
+        const pid = extractPageIdFromResult(wrapped);
+        if (pid !== null) clientPageBindings.set(who, pid);
+      } else if (toolName === "close_page" && cleanArgs.pageId !== undefined) {
+        for (const [k, v] of clientPageBindings.entries()) {
+          if (v === Number(cleanArgs.pageId)) clientPageBindings.delete(k);
+        }
+      }
+    }
+    return wrapped;
   };
 
   try {

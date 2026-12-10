@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -14,12 +15,28 @@ let transport = null;
 let connectingPromise = null;
 let connectedVersion = null;
 let configuredPath = defaultCuaPath();
+let configuredSocket = "auto";
+let attachedSocket = null;
 let recentStderr = "";
 
-export function configureCuaBridge(cuaDriverPath) {
+export function configureCuaBridge(cuaDriverPath, cuaSocketPath) {
   if (cuaDriverPath && typeof cuaDriverPath === "string" && cuaDriverPath.trim()) {
     configuredPath = cuaDriverPath.trim();
   }
+  if (cuaSocketPath && typeof cuaSocketPath === "string" && cuaSocketPath.trim()) {
+    configuredSocket = cuaSocketPath.trim();
+  }
+}
+
+function detectRunningCuaSocket(binPath) {
+  try {
+    const r = spawnSync(binPath, ["status"], { encoding: "utf8", timeout: 2500, windowsHide: true });
+    if (r.status === 0 && r.stdout) {
+      const m = r.stdout.match(/^\s*socket:\s*(.+)$/im);
+      if (m && m[1] && m[1].trim()) return m[1].trim();
+    }
+  } catch {}
+  return null;
 }
 
 export function getCuaStatus() {
@@ -27,6 +44,7 @@ export function getCuaStatus() {
     binaryPath: configuredPath,
     binaryExists: Boolean(configuredPath) && fs.existsSync(configuredPath),
     connected: Boolean(client),
+    attachedSocket,
     serverVersion: connectedVersion
   };
 }
@@ -36,6 +54,7 @@ function resetClient() {
   client = null;
   transport = null;
   connectedVersion = null;
+  attachedSocket = null;
   if (oldTransport) {
     oldTransport.close().catch(() => {});
   }
@@ -51,9 +70,16 @@ async function ensureConnected() {
     }
 
     recentStderr = "";
+    let socketToUse = null;
+    if (configuredSocket === "auto") {
+      socketToUse = detectRunningCuaSocket(configuredPath);
+    } else if (configuredSocket && configuredSocket !== "direct" && configuredSocket !== "none") {
+      socketToUse = configuredSocket;
+    }
+    const mcpArgs = socketToUse ? ["mcp", "--socket", socketToUse] : ["mcp"];
     const nextTransport = new StdioClientTransport({
       command: configuredPath,
-      args: ["mcp"],
+      args: mcpArgs,
       env: { ...process.env },
       stderr: "pipe"
     });
@@ -73,6 +99,7 @@ async function ensureConnected() {
         client = null;
         transport = null;
         connectedVersion = null;
+        attachedSocket = null;
       }
     };
     nextTransport.onerror = (err) => {
@@ -89,7 +116,8 @@ async function ensureConnected() {
     client = nextClient;
     transport = nextTransport;
     connectedVersion = nextClient.getServerVersion?.()?.version || "unknown";
-    console.error(`[cua-bridge] Connected to cua-driver ${connectedVersion}`);
+    attachedSocket = socketToUse;
+    console.error(`[cua-bridge] Connected to cua-driver ${connectedVersion}${socketToUse ? ` (shared socket: ${socketToUse})` : " (direct runtime)"}`);
     return client;
   })();
 
@@ -161,8 +189,22 @@ export async function callCuaTool(toolName, rawArgs = {}, timeoutMs = 60000) {
         }
       }
     }
+    // Collapse multiple text blocks into one so clients that render only the last text block never drop earlier UIA/summary text
+    const textParts = [];
+    const nonTextBlocks = [];
+    for (const item of baseContent) {
+      if (item?.type === "text" && typeof item.text === "string") {
+        if (item.text.length > 0) textParts.push(item.text);
+      } else if (item) {
+        nonTextBlocks.push(item);
+      }
+    }
+    const mergedContent = [
+      ...(textParts.length ? [{ type: "text", text: textParts.join("\n\n") }] : []),
+      ...nonTextBlocks
+    ];
     return {
-      content: baseContent,
+      content: mergedContent.length ? mergedContent : [{ type: "text", text: "" }],
       ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
       isError: Boolean(res.isError)
     };

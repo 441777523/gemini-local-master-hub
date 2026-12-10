@@ -1,10 +1,11 @@
 #!/usr/bin/env node
+import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { StringDecoder } from "node:string_decoder";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -37,22 +38,47 @@ import {
   configureEditBackupDir,
   resolveRipgrepPath,
   grepSearchRipgrep,
-  createCheckpointStore
+  grepSearchSmart,
+  createSharedMemorySync,
+  systemInspectSafe,
+  formatBytesHuman,
+  detectFileEncoding,
+  formatLocalTimestamp,
+  createCheckpointStore,
+  notifyDesktop
 } from "./local-tools.mjs";
 import { createMcpHubManager, scanLocalMcpConfigs } from "./mcp-hub.mjs";
 import {
+  redactSecrets,
   redactMcpToolResult,
   resolvePathWithSecurity,
   evaluateToolPolicy,
   createAuditLogger,
-  createFileReceiptLedger
+  createFileReceiptLedger,
+  resolveResourceLockSlot,
+  createClientResourceLocker
 } from "./security-core.mjs";
 import { createOAuth2Manager } from "./oauth2.mjs";
 import { startAdminConsole } from "./admin-console.mjs";
+import { ALL_TOOL_GROUP_NAMES, TOOL_GROUPS, normalizeToolGroups, isToolEnabledForGroups } from "./tools/tool-groups.mjs";
+import { registerDesktopTools } from "./tools/desktop-tools.mjs";
+import { registerBrowserTools } from "./tools/browser-tools.mjs";
+import { registerSystemTools } from "./tools/system-tools.mjs";
+import { registerAgentTaskTools } from "./tools/agent-task-tools.mjs";
+import { registerPipelineTools } from "./tools/pipeline-tools.mjs";
+import { registerTerminalTools } from "./tools/terminal-tools.mjs";
+import { createTerminalSessionManager } from "./lib/terminal-sessions.mjs";
+import {
+  suggestClosestTools,
+  computeToolMetrics,
+  validatePolicyPatch,
+  applyCorsHeaders,
+  buildOpenApiSpec
+} from "./lib/openapi-bridge.mjs";
 
 const IS_WIN = process.platform === "win32";
-const ROOT_DIR = path.resolve(import.meta.dirname);
-let HUB_VERSION = "1.8.1";
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
+let HUB_VERSION = "1.7.0";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -206,25 +232,56 @@ const mcpHub = createMcpHubManager({
   getServersConfig: () => config.externalMcpServers || {},
   redactText: (s) => redactSecrets(s, { enabled: config.secretShield !== false }).text
 });
+const terminalSessions = createTerminalSessionManager({
+  redactText: (s) => redactSecrets(s, { enabled: config.secretShield !== false }).text
+});
 const mcpCallContext = new AsyncLocalStorage();
+const resourceLocker = createClientResourceLocker({
+  defaultStickyMs: Number(config.resourceLockStickyMs) || 15000
+});
+function getMemoryPaths() {
+  const homeDir = process.env.USERPROFILE || process.env.HOME || "";
+  const defaultMemDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-memory", "memory");
+  const memoryPath = config.memoryFilePath || path.join(defaultMemDir, "MEMORY.md");
+  const sidecarPath = path.join(path.dirname(memoryPath), "MEMORY.gemini.md");
+  const handoffPath = path.join(path.dirname(memoryPath), "MEMORY.handoff.md");
+  return { memoryPath, sidecarPath, handoffPath };
+}
+const memorySync = createSharedMemorySync({
+  dataDir: DATA_DIR,
+  getMemoryPaths,
+  sanitize: (s) => redactSecrets(s, { enabled: config.secretShield !== false }).text
+});
 const oauth2 = createOAuth2Manager({
   dataDir: DATA_DIR,
   getConfig: () => config,
-  onAudit: (tool, detail, meta) => auditLogger.log(tool, detail, meta)
+  onAudit: (tool, detail, meta) => {
+    auditLogger.log(tool, detail, meta);
+    if (!IS_STDIO_MODE && config.desktopNotifications !== false && (tool === "oauth_authorize_page" || tool === "oauth_token_issued")) {
+      notifyDesktop("Gemini Hub OAuth 2.1", `OAuth event: ${tool}`);
+    }
+  }
 });
 
 function updateConfigLive(patch = {}) {
+  const prevPause = Boolean(config.pauseWrites);
   const currentOnDisk = readFreshConfigSafe();
   const merged = { ...currentOnDisk, ...patch };
-  Object.assign(config, merged);
   const tmp = `${CONFIG_PATH}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), "utf8");
   fs.renameSync(tmp, CONFIG_PATH);
+  config = merged;
   try { lastConfigMtimeMs = fs.statSync(CONFIG_PATH).mtimeMs; } catch {}
+  if (!prevPause && Boolean(config.pauseWrites) && !IS_STDIO_MODE && config.desktopNotifications !== false) {
+    notifyDesktop("Gemini Hub — Writes Paused (423)", "Emergency pauseWrites enabled; remote mutations are blocked.");
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, "externalMcpServers")) {
+    mcpHub.warmDirectServers().catch(() => {});
+  }
   return config;
 }
 
-configureCuaBridge(config.cuaDriverPath);
+configureCuaBridge(config.cuaDriverPath, config.cuaSocketPath);
 configureDevtoolsBridge({
   scriptPath: config.chromeDevtoolsScript || "",
   browserUrl: config.chromeDevtoolsBrowserUrl ?? "auto",
@@ -335,7 +392,11 @@ function readFileLineRangeSafe(filePath, startLine, endLine, maxFullReadBytes = 
     throw new Error(`Path is not a regular file: ${filePath}`);
   }
   if (st.size <= maxFullReadBytes) {
+    if (st.size === 0) {
+      return { startLine: 1, endLine: 0, totalLines: 0, totalLinesExact: true, lines: [] };
+    }
     const allLines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+    if (allLines.length > 1 && allLines[allLines.length - 1] === "") allLines.pop();
     const s = Math.max(1, startLine);
     const e = Math.min(allLines.length, Math.max(s, endLine));
     return {
@@ -485,8 +546,7 @@ async function killProcessTree(pid, child = null) {
   }
   if (!killed && child) {
     try {
-      child.kill("SIGKILL");
-      killed = true;
+      killed = child.kill("SIGKILL");
     } catch {}
   } else if (!killed && pid && process.platform !== "win32") {
     try {
@@ -1491,8 +1551,8 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
         stdout = stdout.slice(-tailBudget);
       }
     });
-    child.stderr.on("data", (c) => {
-      stderr += c.toString("utf8");
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr += chunk;
       if (stderr.length > maxStderrChars) stderr = stderr.slice(-maxStderrChars);
     });
     child.on("error", (err) => finish(1, err));
@@ -1925,15 +1985,93 @@ if (!IS_STDIO_MODE) {
 
 function createMcpServer(requestContext = {}) {
   const requestPrincipal = requestContext.principal || (IS_STDIO_MODE ? "stdio" : "http");
+  const requestClientId = requestContext.clientId || (IS_STDIO_MODE ? "stdio" : "legacy");
+  const requestPolicyOverrides = requestContext.policyOverrides || {};
+  const effectiveToolGroups = normalizeToolGroups(
+    requestPolicyOverrides.enabledToolGroups !== undefined
+      ? requestPolicyOverrides.enabledToolGroups
+      : config.enabledToolGroups
+  );
   const server = new McpServer({
     name: "gemini-local-master-hub",
     version: HUB_VERSION
   });
+  const _origRegisterTool = server.tool.bind(server);
+  const registeredToolNames = [];
+  server.tool = (name, ...rest) => {
+    if (!isToolEnabledForGroups(name, effectiveToolGroups)) return;
+    registeredToolNames.push(name);
+    return _origRegisterTool(name, ...rest);
+  };
+  const toolCtx = {
+    IS_WIN,
+    IS_STDIO_MODE,
+    ROOT_DIR,
+    BRAIN_DIR,
+    TASKS_DIR,
+    TRASH_DIR,
+    TMP_CAPTURES_DIR,
+    DEFAULT_CWD,
+    DEFAULT_WORKSPACE,
+    requestClientId,
+    getConfig: () => config,
+    getMemoryPaths,
+    audit,
+    resolvePathSafe,
+    notifyDesktop,
+    execFileAsync,
+    killProcessTree,
+    buildPowershellInvocation,
+    buildShellInvocation,
+    readTailLinesSafe,
+    readFreshConfigSafe,
+    mergeFreshPath,
+    resolveCmdShimTarget,
+    supportsWindowsSandbox,
+    isValidTaskId,
+    detectProxyUrl,
+    callCuaTool,
+    callDevtoolsTool,
+    getDevtoolsStatus,
+    reconnectDevtoolsBridge,
+    captureToTempPng,
+    clickWithFallback,
+    visionInspectGemini,
+    startCocosBuildJob,
+    fsManageSafe,
+    checkpointStore,
+    mcpHub,
+    terminalSessions,
+    scanLocalMcpConfigs,
+    systemInspectSafe,
+    resolveRipgrepPath,
+    launchAntigravityTask,
+    launchGeminiCliTask,
+    buildAgentRegistry,
+    collectLocalSkills,
+    expandAgentArgs,
+    spawnAsyncJob,
+    loadTask,
+    reconcileTaskIfDead,
+    sliceIncremental,
+    compactLogSafe,
+    taskProcesses,
+    activeTaskCancels,
+    cocosProjectLocks,
+    tasks,
+    localMemorySafe,
+    memorySync,
+    invokeInternalTool: async (name, args, extra) => {
+      const h = server.server?._requestHandlers?.get("tools/call");
+      if (typeof h !== "function") throw new Error("Internal tools/call handler unavailable");
+      return await h({ method: "tools/call", params: { name, arguments: args || {} } }, { ...(extra || {}), __hubInternal: true });
+    }
+  };
 
-  // 1. Full filesystem: list
+  // 1. Full filesystem: list (includes exact byte size & last-modified timestamp)
   server.tool(
     "list_dir",
-    "List files and subdirectories in any local directory.",
+    "List files and subdirectories in any local directory with exact file sizes (human + bytes) and last-modified timestamps.",
     {
       dirPath: z.string().describe("Absolute directory path"),
       maxEntries: z.number().int().min(1).max(300).optional().default(100)
@@ -1947,16 +2085,32 @@ function createMcpServer(requestContext = {}) {
       if (!fs.statSync(resolved).isDirectory()) {
         return { content: [{ type: "text", text: `Path is not a directory: ${resolved}` }], isError: true };
       }
-      const entries = fs.readdirSync(resolved, { withFileTypes: true }).slice(0, maxEntries);
-      const lines = entries.map((e) => `${e.isDirectory() ? "[DIR] " : "[FILE]"} ${e.name}`);
-      return { content: [{ type: "text", text: `Directory: ${resolved} (${lines.length} shown)\n\n${lines.join("\n")}` }] };
+      const allEntries = fs.readdirSync(resolved, { withFileTypes: true });
+      const totalCount = allEntries.length;
+      const entries = allEntries.slice(0, maxEntries);
+      const lines = entries.map((e) => {
+        const full = path.join(resolved, e.name);
+        let tag = e.isDirectory() ? "[DIR] " : (e.isSymbolicLink() ? "[LINK]" : "[FILE]");
+        try {
+          const st = fs.lstatSync(full);
+          const mtime = formatLocalTimestamp(st.mtime);
+          if (st.isDirectory()) {
+            return `${tag} ${e.name}  (${mtime})`;
+          }
+          return `${tag} ${e.name}  (${formatBytesHuman(st.size)} / ${st.size} B | ${mtime})`;
+        } catch {
+          return `${tag} ${e.name}`;
+        }
+      });
+      const shownNote = totalCount > lines.length ? `${lines.length} shown / ${totalCount} total` : `${lines.length} shown`;
+      return { content: [{ type: "text", text: `Directory: ${resolved} (${shownNote})\n\n${lines.join("\n")}` }] };
     }
   );
 
   // 2. Full filesystem: read
   server.tool(
     "read_file",
-    "Read any local text file with optional line range (safely streams oversized >10MB files without OOM).",
+    "Read any local text file with optional line range (safely streams oversized >10MB files without OOM; returns helpful vision/stat guidance for images or binary files).",
     {
       filePath: z.string().describe("Absolute file path"),
       startLine: z.number().int().min(1).optional().default(1),
@@ -1969,6 +2123,25 @@ function createMcpServer(requestContext = {}) {
         return { content: [{ type: "text", text: `File not found: ${resolved}` }], isError: true };
       }
       try {
+        const st = fs.statSync(resolved);
+        if (!st.isFile()) {
+          return { content: [{ type: "text", text: `Path is not a regular file: ${resolved}` }], isError: true };
+        }
+        const ext = path.extname(resolved).toLowerCase();
+        const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico"]);
+        const enc = detectFileEncoding(resolved, 4096);
+        if (IMAGE_EXTS.has(ext) || enc === "binary") {
+          const mtime = formatLocalTimestamp(st.mtime);
+          const hint = IMAGE_EXTS.has(ext)
+            ? `Use vision_inspect(imagePath=${JSON.stringify(resolved)}, prompt="...") to inspect its visual contents, or system_inspect(action="file_stat", filePath=${JSON.stringify(resolved)}, includeSha256=true) for metadata.`
+            : `Use system_inspect(action="file_stat", filePath=${JSON.stringify(resolved)}, includeSha256=true) for metadata instead of read_file.`;
+          return {
+            content: [{
+              type: "text",
+              text: `[Binary${IMAGE_EXTS.has(ext) ? " image" : ""} file] ${resolved} (${formatBytesHuman(st.size)} / ${st.size} B | encoding=${enc} | mtime=${mtime})\n${hint}`
+            }]
+          };
+        }
         const res = readFileLineRangeSafe(resolved, startLine, endLine);
         const slice = res.lines.map((l, i) => `${res.startLine + i}: ${l}`).join("\n");
         const out = slice.length > config.maxOutputChars ? slice.slice(0, config.maxOutputChars) + "\n...[truncated]" : slice;
@@ -2169,414 +2342,20 @@ function createMcpServer(requestContext = {}) {
     }
   );
 
-  // 5. List all Antigravity conversations on this machine
-  server.tool(
-    "list_antigravity_conversations",
-    "List recent Antigravity conversations stored on this machine (IDs and last modified times).",
-    {
-      limit: z.number().int().min(1).max(50).optional().default(20)
-    },
-    async ({ limit }) => {
-      audit("list_antigravity_conversations", { limit });
-      if (!fs.existsSync(BRAIN_DIR)) {
-        return { content: [{ type: "text", text: `Brain dir not found: ${BRAIN_DIR}` }], isError: true };
-      }
-      const dirs = fs.readdirSync(BRAIN_DIR, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && /^[0-9a-f-]{36}$/i.test(d.name))
-        .map((d) => {
-          const full = path.join(BRAIN_DIR, d.name);
-          const stat = fs.statSync(full);
-          const hasTranscript = fs.existsSync(path.join(full, ".system_generated", "logs", "transcript.jsonl"));
-          return { id: d.name, updatedAt: stat.mtime.toISOString(), hasTranscript };
-        })
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, limit);
-      return { content: [{ type: "text", text: JSON.stringify(dirs, null, 2) }] };
-    }
-  );
+  // Register modular domain tools (desktop, browser, system, agents/tasks, pipeline, terminal)
+  registerDesktopTools(server, toolCtx);
+  registerBrowserTools(server, toolCtx);
+  registerSystemTools(server, toolCtx);
+  registerAgentTaskTools(server, toolCtx);
+  registerPipelineTools(server, toolCtx);
+  registerTerminalTools(server, toolCtx);
 
-  // 6. Read any Antigravity conversation transcript
-  server.tool(
-    "read_conversation_transcript",
-    "Read the latest messages/steps from a specific Antigravity conversation transcript.",
-    {
-      conversationId: z.string().describe("UUID of the Antigravity conversation"),
-      tailLines: z.number().int().min(1).max(60).optional().default(15)
-    },
-    async ({ conversationId, tailLines }) => {
-      audit("read_conversation_transcript", { conversationId, tailLines });
-      if (!isValidTaskId(conversationId)) {
-        return { content: [{ type: "text", text: `Invalid conversationId: ${conversationId}` }], isError: true };
-      }
-      const p = path.join(BRAIN_DIR, conversationId, ".system_generated", "logs", "transcript.jsonl");
-      if (!fs.existsSync(p)) {
-        return { content: [{ type: "text", text: `Transcript not found: ${p}` }], isError: true };
-      }
-      const lines = readTailLinesSafe(p, tailLines);
-      const joined = lines.join("\n");
-      const out = joined.length > config.maxOutputChars ? joined.slice(-config.maxOutputChars) : joined;
-      return { content: [{ type: "text", text: out }] };
-    }
-  );
 
-  // 7. Dispatch task asynchronously to Antigravity (agy.exe) with full permissions (Plan B for heavy GUI & coding)
-  server.tool(
-    "dispatch_antigravity",
-    "Dispatch a task asynchronously to local Antigravity (agy.exe). Automatically omits conflicting --effort when the selected model already embeds an effort suffix (e.g. -medium), and falls back from --mode auto to accept-edits on Windows builds without sandbox support. Note: mode='plan' exits after generating a plan (use accept-edits for autonomous execution).",
-    {
-      prompt: z.string().describe("Clear task instruction for Antigravity"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target project directory"),
-      tier: z.enum(["standard", "heavy"]).optional().default("standard").describe("standard = config.agyStandardModel; heavy = config.agyHeavyModel"),
-      model: z.string().optional().describe("Optional explicit Antigravity model ID override"),
-      mode: z.enum(["plan", "accept-edits", "auto"]).optional().default(supportsWindowsSandbox() ? "auto" : "accept-edits").describe("Execution mode ('accept-edits' recommended on Win10; 'plan' stops after outputting a plan)"),
-      effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Optional reasoning effort (auto-omitted if model name already ends with an effort suffix)"),
-      fullPermissions: z.boolean().optional().default(true).describe("Pass --dangerously-skip-permissions for autonomous execution"),
-      conversationId: z.string().optional().describe("Optional conversation ID to resume"),
-      timeoutSec: z.number().int().min(30).max(1800).optional().default(600).describe("Max runtime before automatic process-tree termination (default 600s)")
-    },
-    async ({ prompt, workspaceDir, tier, model, mode, effort, fullPermissions, conversationId, timeoutSec }) => {
-      const resolvedDir = resolvePathSafe(workspaceDir);
-      const liveCfg = readFreshConfigSafe();
-      audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: model || "(cfg)", mode, effort: effort || null, conversationId, timeoutSec, prompt: prompt.slice(0, 200) });
-      return await launchAntigravityTask({ prompt, workspaceDir: resolvedDir, tier, model, mode, effort, fullPermissions, conversationId, timeoutSec, liveCfg });
-    }
-  );
 
-  // 8. Dispatch task asynchronously to official Gemini CLI (supports both Google OAuth and API key)
-  server.tool(
-    "dispatch_gemini_cli",
-    "Dispatch a task asynchronously to local official Gemini CLI (supports Google OAuth login or GEMINI_API_KEY via geminiCliAuthMode='auto'|'oauth'|'api_key', with automatic JS bundle resolution and timeout circuit-breaker).",
-    {
-      prompt: z.string().describe("Prompt for Gemini CLI"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE),
-      model: z.string().optional().describe("Optional Gemini model override (e.g. gemini-3.5-flash-lite)"),
-      timeoutSec: z.number().int().min(15).max(900).optional().default(180).describe("Max runtime before automatic process-tree termination (default 180s)")
-    },
-    async ({ prompt, workspaceDir, model, timeoutSec }) => {
-      const resolvedDir = resolvePathSafe(workspaceDir);
-      const liveCfg = readFreshConfigSafe();
-      audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, model: model || liveCfg.geminiCliDefaultModel || "(cli-default)", timeoutSec, prompt: prompt.slice(0, 200) });
-      return await launchGeminiCliTask({ prompt, workspaceDir: resolvedDir, model, timeoutSec, liveCfg });
-    }
-  );
 
-  // 8b. Pluggable user-selectable multi-agent dispatcher (Claude Code, Codex, Cline, OpenCode, Aider, DSH, Antigravity, Gemini CLI, or any custom CLI in config.json)
-  server.tool(
-    "dispatch_agent",
-    "Dispatch async tasks to local CLI agents the user enabled in config.json 'agents' (claude, codex, cline, opencode, aider, dsh, agy, gemini, custom). action: list | run | list_skills | read_skill.",
-    {
-      action: z.enum(["list", "run", "list_skills", "read_skill"]).default("list").describe("'list' agents, 'run' an async task, 'list_skills' local SKILL.md skills, 'read_skill' by skill name"),
-      agent: z.string().optional().describe("Agent ID from action='list' (required when action='run'); skill name when action='read_skill'"),
-      prompt: z.string().optional().describe("Task prompt for the agent (required when action='run')"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target workspace directory"),
-      model: z.string().optional().describe("Optional model override for the chosen agent"),
-      timeoutSec: z.number().int().min(15).max(1800).optional().describe("Optional timeout override in seconds"),
-      extraArgs: z.array(z.string()).max(12).optional().describe("Optional extra CLI flags (only honored when allowExtraArgs=true for that agent in config.json)")
-    },
-    async ({ action, agent, prompt, workspaceDir, model, timeoutSec, extraArgs }) => {
-      if (action === "list_skills" || action === "read_skill") {
-        const skills = collectLocalSkills(readFreshConfigSafe());
-        if (action === "list_skills") {
-          audit("dispatch_agent", { action, count: skills.length });
-          return { content: [{ type: "text", text: JSON.stringify({ ok: true, count: skills.length, skills: skills.map(({ name, description, path: p }) => ({ name, description, path: p })) }, null, 2) }] };
-        }
-        const wanted = String(agent || prompt || "").trim().toLowerCase();
-        audit("dispatch_agent", { action, skill: wanted });
-        const hit = wanted ? (skills.find((s) => s.name.toLowerCase() === wanted) || skills.find((s) => s.name.toLowerCase().includes(wanted))) : null;
-        if (!hit) {
-          return { content: [{ type: "text", text: `Skill '${wanted}' not found. Call dispatch_agent(action='list_skills') first.` }], isError: true };
-        }
-        const body = fs.readFileSync(hit.path, "utf8");
-        const cap = 16000;
-        return { content: [{ type: "text", text: `Skill: ${hit.name}\nPath: ${hit.path}\n\n${body.length > cap ? body.slice(0, cap) + "\n...[truncated; use read_file for the rest]" : body}` }] };
-      }
-      const { liveCfg, entries } = buildAgentRegistry();
-      if (action === "list") {
-        audit("dispatch_agent", { action: "list" });
-        const enabledAgents = [];
-        const detectedNotEnabled = [];
-        const notInstalled = [];
-        for (const a of Object.values(entries)) {
-          const summary = {
-            id: a.id,
-            label: a.label,
-            description: a.description,
-            installed: a.installed,
-            custom: a.custom,
-            command: a.resolvedCommand || a.command,
-            defaultModel: a.defaultModel || "(cli default)",
-            timeoutSec: a.timeoutSec
-          };
-          if (a.enabled) enabledAgents.push(summary);
-          else if (a.installed) detectedNotEnabled.push(summary);
-          else notInstalled.push({ id: a.id, label: a.label });
-        }
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              ok: true,
-              enabledAgents,
-              detectedNotEnabled,
-              notInstalled,
-              hint: "Users choose which local CLI agents to enable via config.json ('agents.<id>.enabled = true') or by running scripts/setup.ps1 -EnableAgents <ids>. Any custom CLI can also be added under config.json -> agents."
-            }, null, 2)
-          }]
-        };
-      }
 
-      const agentId = String(agent || "").trim();
-      if (!agentId) {
-        return { content: [{ type: "text", text: "agent is required when action='run'. Call dispatch_agent(action='list') first." }], isError: true };
-      }
-      if (!prompt || !prompt.trim()) {
-        return { content: [{ type: "text", text: "prompt is required when action='run'." }], isError: true };
-      }
-      const entry = entries[agentId];
-      if (!entry) {
-        const known = Object.keys(entries).join(", ");
-        return { content: [{ type: "text", text: `Unknown agent '${agentId}'. Available IDs: ${known}. Add custom agents under config.json -> agents.` }], isError: true };
-      }
-      if (!entry.enabled) {
-        return {
-          content: [{
-            type: "text",
-            text: `Agent '${agentId}' (${entry.label}) is currently disabled in config.json (installed=${entry.installed}). Enable it by setting agents.${agentId}.enabled = true in config.json or running scripts/setup.ps1 -EnableAgents ${agentId}.`
-          }],
-          isError: true
-        };
-      }
 
-      const resolvedDir = resolvePathSafe(workspaceDir);
-      const effectiveTimeout = timeoutSec || entry.timeoutSec || 300;
-      const resolvedModel = (model && model.trim()) || entry.defaultModel || "";
-      audit("dispatch_agent", { action: "run", agent: agentId, workspaceDir: resolvedDir, model: resolvedModel || "(default)", timeoutSec: effectiveTimeout, prompt: prompt.slice(0, 200) });
 
-      if (entry.builtinRunner === "agy") {
-        return await launchAntigravityTask({ prompt, workspaceDir: resolvedDir, model: resolvedModel || undefined, timeoutSec: effectiveTimeout, liveCfg, agyBinOverride: entry.command, envOverride: entry.env });
-      }
-      if (entry.builtinRunner === "gemini") {
-        return await launchGeminiCliTask({ prompt, workspaceDir: resolvedDir, model: resolvedModel || undefined, timeoutSec: effectiveTimeout, liveCfg, binOverride: entry.command, envOverride: entry.env });
-      }
-
-      if (!entry.resolvedCommand) {
-        return {
-          content: [{ type: "text", text: `Agent '${agentId}' executable not found (${entry.command}). Install it or set agents.${agentId}.command in config.json.` }],
-          isError: true
-        };
-      }
-
-      const target = resolveCmdShimTarget(entry.resolvedCommand);
-      const callerExtra = (entry.allowExtraArgs && Array.isArray(extraArgs)) ? extraArgs : [];
-      const isRawCmdShim = target.unwrapped === "direct" && /\.(cmd|bat)$/i.test(target.exe);
-      // cmd.exe cannot carry newlines and mangles embedded double quotes; sanitize only for un-unwrappable .cmd/.bat shims
-      const safePrompt = isRawCmdShim ? prompt.replace(/\r?\n+/g, " ").replace(/"/g, "'") : prompt;
-      const finalArgs = expandAgentArgs(entry.args, {
-        prompt: safePrompt,
-        cwd: resolvedDir,
-        model: resolvedModel,
-        modelFlag: entry.modelFlag,
-        extraArgs: [...entry.extraArgs, ...callerExtra]
-      });
-
-      const childEnv = { ...process.env, ...(target.env || {}) };
-      if (entry.injectProxy) {
-        const proxy = await detectProxyUrl();
-        if (proxy && !childEnv.HTTPS_PROXY) childEnv.HTTPS_PROXY = proxy;
-        if (proxy && !childEnv.HTTP_PROXY) childEnv.HTTP_PROXY = proxy;
-      }
-      for (const k of entry.stripEnv) delete childEnv[k];
-      for (const [k, v] of Object.entries(entry.env)) {
-        if (v !== undefined && v !== null) childEnv[k] = String(v);
-      }
-      { const pk = Object.keys(childEnv).find((k) => k.toLowerCase() === "path") || "PATH"; childEnv[pk] = mergeFreshPath(childEnv[pk] || ""); }
-
-      const safePrefix = `ag_${agentId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "cli"}`;
-      const task = spawnAsyncJob({
-        prefix: safePrefix,
-        exe: target.exe,
-        args: [...target.argsPrefix, ...finalArgs],
-        cwd: resolvedDir,
-        label: `[${agentId}${resolvedModel ? `:${resolvedModel}` : ""}] ${prompt.slice(0, 85)}`,
-        shell: false,
-        env: childEnv,
-        replaceEnv: true,
-        timeoutMs: effectiveTimeout * 1000
-      });
-      return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            taskId: task.id,
-            agent: agentId,
-            label: entry.label,
-            status: "running",
-            model: resolvedModel || "(cli default)",
-            timeoutSec: effectiveTimeout,
-            unwrappedMode: target.unwrapped,
-            ...(isRawCmdShim && safePrompt !== prompt ? { promptSanitized: "Newlines/double quotes were flattened because this agent is launched through a .cmd shim." } : {}),
-            workspaceDir: resolvedDir,
-            tip: "Call wait_task(taskId) or get_task_status(taskId) to inspect progress/output."
-          }, null, 2)
-        }]
-      };
-    }
-  );
-
-  // 9. Check async task status & output (supports incremental stdoutOffset/stderrOffset)
-  server.tool(
-    "get_task_status",
-    "Get live status and output of any async task. Supports incremental stdoutOffset/stderrOffset to avoid repeating prior logs.",
-    {
-      taskId: z.string().describe("Task ID returned by dispatch_* / run_shell(asyncMode=true) / run_script(asyncMode=true) / cocos_build"),
-      raw: z.boolean().optional().default(false).describe("If true, return uncompacted stdout/stderr"),
-      stdoutOffset: z.number().int().min(0).optional().default(0).describe("Pass previous nextStdoutOffset to read only new output"),
-      stderrOffset: z.number().int().min(0).optional().default(0).describe("Pass previous nextStderrOffset to read only new errors")
-    },
-    async ({ taskId, raw, stdoutOffset, stderrOffset }) => {
-      audit("get_task_status", { taskId, raw, stdoutOffset, stderrOffset });
-      const task = loadTask(taskId);
-      if (!task) return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
-      const outSlice = sliceIncremental(task.stdoutTail, task.stdoutTotalChars, stdoutOffset);
-      const errSlice = sliceIncremental(task.stderrTail, task.stderrTotalChars, stderrOffset);
-      const outRaw = outSlice.text || (stdoutOffset > 0 ? "" : "(no stdout yet)");
-      const errRaw = errSlice.text || "";
-      const outCompact = raw || stdoutOffset > 0 ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: 6000 });
-      const errCompact = raw || stderrOffset > 0 ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: 3000 });
-
-      let gitChanges = null;
-      if (task.status !== "running" && task.cwd && fs.existsSync(path.join(task.cwd, ".git"))) {
-        try {
-          const { stdout } = await execFileAsync("git", ["-C", task.cwd, "status", "--short"], { timeout: 5000 });
-          const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-          gitChanges = lines.length ? lines.slice(0, 20) : [];
-        } catch {}
-      }
-
-      return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            id: task.id,
-            status: task.status,
-            cwd: task.cwd,
-            startedAt: task.startedAt,
-            finishedAt: task.finishedAt,
-            exitCode: task.exitCode,
-            nextStdoutOffset: outSlice.nextOffset,
-            nextStderrOffset: errSlice.nextOffset,
-            firstStdoutOffset: outSlice.firstOffset,
-            firstStderrOffset: errSlice.firstOffset,
-            stdoutDroppedBeforeOffset: outSlice.droppedBeforeTail,
-            stderrDroppedBeforeOffset: errSlice.droppedBeforeTail,
-            compacted: Boolean(outCompact.compacted || errCompact.compacted),
-            ...(outCompact.compacted || errCompact.compacted ? { fullLogHint: `Retained output tail saved in tasks/${task.id}.json (or call get_task_status with raw=true).` } : {}),
-            ...(gitChanges !== null ? { gitChanges } : {}),
-            output: outCompact.text,
-            errors: errCompact.text
-          }, null, 2)
-        }]
-      };
-    }
-  );
-
-  // 10. List recent tasks (sorted by startedAt / mtimeMs descending, with optional filters)
-  server.tool(
-    "list_tasks",
-    "List recent background tasks dispatched through this hub, sorted newest-first by start time (never truncated alphabetically). Supports optional status, prefix, and limit filters.",
-    {
-      limit: z.number().int().min(1).max(100).optional().default(20).describe("Max number of recent tasks to return (default 20)"),
-      status: z.enum(["all", "running", "done", "failed", "cancelled", "timeout", "orphaned"]).optional().default("all").describe("Optional task status filter"),
-      prefix: z.string().optional().describe("Optional task ID prefix filter (e.g. 'cocos', 'agy', 'gcli', 'sh', 'script')")
-    },
-    async ({ limit, status, prefix }) => {
-      audit("list_tasks", { limit, status, prefix: prefix || null });
-      const normPrefix = prefix ? prefix.trim().toLowerCase() : "";
-      const records = [];
-      for (const f of fs.readdirSync(TASKS_DIR)) {
-        if (!f.endsWith(".json")) continue;
-        const full = path.join(TASKS_DIR, f);
-        try {
-          const stat = fs.statSync(full);
-          const diskTask = JSON.parse(fs.readFileSync(full, "utf8"));
-          const liveTask = reconcileTaskIfDead(tasks.get(diskTask.id) || diskTask);
-          if (status !== "all" && liveTask.status !== status) continue;
-          if (normPrefix) {
-            const idLower = String(liveTask.id || "").toLowerCase();
-            const agentLower = String(liveTask.agent || "").toLowerCase();
-            if (
-              !idLower.startsWith(`${normPrefix}_`) &&
-              !idLower.startsWith(normPrefix) &&
-              !idLower.startsWith(`ag_${normPrefix}`) &&
-              agentLower !== normPrefix
-            ) continue;
-          }
-          const sortTs = Date.parse(liveTask.startedAt || "") || stat.mtimeMs || 0;
-          records.push({ sortTs, task: liveTask });
-        } catch {}
-      }
-      records.sort((a, b) => b.sortTs - a.sortTs);
-      const summary = records.slice(0, limit).map(({ task: t }) => ({
-        id: t.id,
-        status: t.status,
-        exitCode: t.exitCode ?? null,
-        startedAt: t.startedAt,
-        finishedAt: t.finishedAt ?? null,
-        cwd: t.cwd,
-        label: t.label
-      }));
-      return { content: [{ type: "text", text: JSON.stringify(summary, null, 2) }] };
-    }
-  );
-
-  // 11. Cancel a running async task
-  server.tool(
-    "cancel_task",
-    "Cancel/terminate a running background task (and its child process tree) by taskId.",
-    {
-      taskId: z.string().describe("Task ID returned by dispatch_* / run_shell(asyncMode=true) / run_script(asyncMode=true) / cocos_build")
-    },
-    async ({ taskId }) => {
-      audit("cancel_task", { taskId });
-      const task = loadTask(taskId);
-      if (!task) {
-        return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
-      }
-      if (task.status !== "running") {
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({ ok: true, id: task.id, status: task.status, note: "Task is not running." }, null, 2)
-          }]
-        };
-      }
-
-      const cancel = activeTaskCancels.get(taskId);
-      let note;
-      let killed = false;
-      if (!cancel) {
-        note = "This instance does not own the task. Cancellation was not attempted.";
-      } else {
-        const result = await cancel();
-        killed = result.killed;
-        if (result.requested) {
-          // The owning close/finally handler persists the terminal state.
-          const deadline = Date.now() + 3500;
-          while (task.status === "running" && Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, 50));
-          }
-        }
-        if (task.status !== "cancelled") note = "Cancellation was not confirmed.";
-      }
-      const ok = task.status === "cancelled";
-      return {
-        isError: !ok,
-        content: [{ type: "text", text: JSON.stringify({
-          ok, id: task.id, pid: task.pid, status: task.status, killed: ok && killed, note
-        }, null, 2) }]
-      };
-    }
-  );
 
   // =========================================================================
   // Plan A: Curated cua-driver 0.71.1 Desktop GUI Control Bridge (10 tools)
@@ -2584,465 +2363,19 @@ function createMcpServer(requestContext = {}) {
   // visual workflows, prefer dispatch_antigravity (Plan B).
   // =========================================================================
 
-  // 11. List visible/top-level desktop windows
-  server.tool(
-    "desktop_list_windows",
-    "List top-level Windows desktop windows with pid, window_id (HWND), app_name, title, and bounds. Call this first to find target pid/window_id.",
-    {
-      app: z.string().optional().describe("Optional case-insensitive app name filter"),
-      pid: z.number().int().optional().describe("Optional process ID filter"),
-      on_screen_only: z.boolean().optional().default(true).describe("Only return currently on-screen windows (default true)")
-    },
-    async ({ app, pid, on_screen_only }) => {
-      audit("desktop_list_windows", { app, pid, on_screen_only });
-      return await callCuaTool("list_windows", { app, pid, on_screen_only });
-    }
-  );
 
-  // 12. Inspect a window's UIA accessibility tree + optional screenshot
-  server.tool(
-    "desktop_get_window_state",
-    "Read a window's Windows UIA accessibility tree (returns element_tokens like s00000001:5 for reliable clicking/typing) and optional screenshot. Set include_screenshot=false for ultra-fast text-only UIA tree reads.",
-    {
-      pid: z.number().int().describe("Process ID from desktop_list_windows"),
-      window_id: z.number().int().describe("HWND window_id from desktop_list_windows"),
-      include_screenshot: z.boolean().optional().default(false).describe("Include window screenshot PNG (default false for fast UIA-only reads; set true only if your MCP client renders image blocks)"),
-      include_accessibility_tree: z.boolean().optional().default(true).describe("Include UIA element tree (default true)"),
-      query: z.string().optional().describe("Optional case-insensitive substring filter (a|b for either)"),
-      max_elements: z.number().int().min(1).max(1000).optional().default(150).describe("Max UIA nodes to walk (default 150)"),
-      max_image_dimension: z.number().int().min(0).max(2560).optional().default(1280).describe("Max screenshot long edge in px (default 1280 for fast transfer)"),
-      since: z.string().optional().describe("Pass 'latest' or prior snapshot_id to get only UIA tree diffs")
-    },
-    async (args) => {
-      audit("desktop_get_window_state", { pid: args.pid, window_id: args.window_id, include_screenshot: args.include_screenshot, query: args.query });
-      return await callCuaTool("get_window_state", args);
-    }
-  );
 
-  // 13. Full-desktop screenshot (vision-only)
-  server.tool(
-    "desktop_get_desktop_state",
-    "Capture the full primary desktop screenshot (vision-only, no UIA tree). Use coordinates from this image with scope='desktop'.",
-    {
-      max_image_dimension: z.number().int().min(0).max(2560).optional().default(1280).describe("Max screenshot long edge in px (default 1280)")
-    },
-    async ({ max_image_dimension }) => {
-      audit("desktop_get_desktop_state", { max_image_dimension });
-      return await callCuaTool("get_desktop_state", { max_image_dimension });
-    }
-  );
 
-  // 14. Bring a window to foreground
-  server.tool(
-    "desktop_bring_to_front",
-    "Activate and bring a window to the OS foreground.",
-    {
-      pid: z.number().int().describe("Target process ID"),
-      window_id: z.number().int().optional().describe("Optional HWND window_id")
-    },
-    async ({ pid, window_id }) => {
-      audit("desktop_bring_to_front", { pid, window_id });
-      return await callCuaTool("bring_to_front", { pid, window_id });
-    }
-  );
 
-  // 15. Click UI element (preferred: element_token) or pixel coordinates
-  server.tool(
-    "desktop_click",
-    "Click a UI element by element_token (from desktop_get_window_state, works in background without stealing focus) OR by x/y screenshot pixels. If background click returns background_unavailable, retry with delivery_mode='foreground'.",
-    {
-      element_token: z.string().optional().describe("Element handle '<snapshot_id>:<row>' from desktop_get_window_state (preferred)"),
-      pid: z.number().int().optional().describe("Target process ID (required for window-scope x/y clicks)"),
-      window_id: z.number().int().optional().describe("Target HWND (optional with element_token)"),
-      x: z.number().optional().describe("X pixel coordinate in screenshot space (pair with y)"),
-      y: z.number().optional().describe("Y pixel coordinate in screenshot space (pair with x)"),
-      scope: z.enum(["window", "desktop"]).optional().describe("Coordinate scope: 'window' (default) or 'desktop'"),
-      button: z.enum(["left", "right", "middle"]).optional().default("left"),
-      count: z.number().int().min(1).max(3).optional().default(1).describe("1=single, 2=double, 3=triple click"),
-      delivery_mode: z.enum(["background", "foreground"]).optional().describe("Default 'background'; use 'foreground' only after background_unavailable")
-    },
-    async (args) => {
-      audit("desktop_click", args);
-      return await callCuaTool("click", args);
-    }
-  );
 
-  // 16. Type text into a UI element or focused window
-  server.tool(
-    "desktop_type_text",
-    "Type text into a UIA element (by element_token), a window pixel location (pid + x/y), or the current foreground app (scope='desktop').",
-    {
-      text: z.string().describe("Text to type"),
-      element_token: z.string().optional().describe("Element handle from desktop_get_window_state"),
-      pid: z.number().int().optional().describe("Target process ID"),
-      window_id: z.number().int().optional().describe("Target HWND"),
-      x: z.number().optional().describe("Optional window screenshot X to click before typing"),
-      y: z.number().optional().describe("Optional window screenshot Y to click before typing"),
-      scope: z.enum(["window", "desktop"]).optional().describe("Use 'desktop' with no pid/window_id to type into current foreground app"),
-      delivery_mode: z.enum(["background", "foreground"]).optional(),
-      literal: z.boolean().optional().describe("Type text verbatim without stripping trailing agent-protocol tags (cua-driver 0.72+)")
-    },
-    async (args) => {
-      audit("desktop_type_text", { ...args, text: args.text.slice(0, 100) });
-      return await callCuaTool("type_text", args);
-    }
-  );
 
-  // 17. Press single key or hotkey combination
-  server.tool(
-    "desktop_hotkey",
-    "Press a single key (e.g. ['return'], ['escape'], ['tab']) or key combination (e.g. ['ctrl','c'], ['ctrl','v'], ['alt','f4']).",
-    {
-      keys: z.array(z.string()).min(1).describe("1 key for press_key (e.g. ['return']), or 2+ keys for hotkey (e.g. ['ctrl','c'])"),
-      pid: z.number().int().optional().describe("Target process ID"),
-      window_id: z.number().int().optional().describe("Target HWND"),
-      element_token: z.string().optional().describe("Optional element_token"),
-      scope: z.enum(["window", "desktop"]).optional().describe("Use 'desktop' to send to current foreground app"),
-      delivery_mode: z.enum(["background", "foreground"]).optional()
-    },
-    async ({ keys, ...rest }) => {
-      audit("desktop_hotkey", { keys, ...rest });
-      if (keys.length === 1) {
-        return await callCuaTool("press_key", { key: keys[0], ...rest });
-      }
-      return await callCuaTool("hotkey", { keys, ...rest });
-    }
-  );
 
-  // 18. Scroll window or desktop
-  server.tool(
-    "desktop_scroll",
-    "Scroll up/down/left/right in a window or at desktop coordinates.",
-    {
-      direction: z.enum(["up", "down", "left", "right"]),
-      amount: z.number().int().min(1).max(50).optional().default(3),
-      by: z.enum(["line", "page"]).optional().default("line"),
-      pid: z.number().int().optional(),
-      window_id: z.number().int().optional(),
-      x: z.number().optional(),
-      y: z.number().optional(),
-      scope: z.enum(["window", "desktop"]).optional(),
-      delivery_mode: z.enum(["background", "foreground"]).optional()
-    },
-    async (args) => {
-      audit("desktop_scroll", args);
-      return await callCuaTool("scroll", args);
-    }
-  );
 
-  // 19. Read or write Windows clipboard
-  server.tool(
-    "desktop_clipboard",
-    "Read or write the Windows system clipboard (plain text, or image_path / file_path when writing).",
-    {
-      action: z.enum(["read", "write"]).describe("'read' or 'write'"),
-      include_text: z.boolean().optional().default(true).describe("Include plain-text content when action='read' (default true)"),
-      text: z.string().optional().describe("Plain text to write (for action='write')"),
-      image_path: z.string().optional().describe("Absolute local image path to place on the clipboard (for action='write')"),
-      file_path: z.string().optional().describe("Absolute local file path to place on the clipboard as a file URL (for action='write')")
-    },
-    async ({ action, include_text, text, image_path, file_path }) => {
-      audit("desktop_clipboard", { action, include_text, len: text?.length || 0, hasImage: Boolean(image_path), hasFile: Boolean(file_path) });
-      if (action === "read") {
-        return await callCuaTool("clipboard_read", { include_text: include_text !== false });
-      }
-      const provided = [
-        typeof text === "string" ? "text" : null,
-        image_path ? "image_path" : null,
-        file_path ? "file_path" : null
-      ].filter(Boolean);
-      if (provided.length === 0) {
-        return { content: [{ type: "text", text: "Provide one of text, image_path, or file_path when action='write'" }], isError: true };
-      }
-      if (provided.length > 1) {
-        return { content: [{ type: "text", text: `Provide exactly one of text, image_path, or file_path (received: ${provided.join(", ")})` }], isError: true };
-      }
-      if (typeof text === "string") {
-        return await callCuaTool("clipboard_write", { text });
-      }
-      try {
-        if (image_path) {
-          const resolved = resolvePathSafe(image_path);
-          if (!fs.existsSync(resolved)) {
-            return { content: [{ type: "text", text: `image_path not found: ${resolved}` }], isError: true };
-          }
-          return await callCuaTool("clipboard_write", { image_path: resolved });
-        }
-        const resolved = resolvePathSafe(file_path);
-        if (!fs.existsSync(resolved)) {
-          return { content: [{ type: "text", text: `file_path not found: ${resolved}` }], isError: true };
-        }
-        return await callCuaTool("clipboard_write", { file_path: resolved });
-      } catch (err) {
-        return { content: [{ type: "text", text: `[desktop_clipboard error] ${err?.message || err}` }], isError: true };
-      }
-    }
-  );
 
-  // 20. Batch multiple desktop actions in ONE round-trip (cua-driver 0.71.1 run_steps)
-  server.tool(
-    "desktop_run_steps",
-    "Execute multiple GUI actions (click, type_text, press_key, hotkey, scroll, set_value, etc.) in ONE round-trip with optional end-of-batch UIA observation. Strongly recommended for multi-step sequences to avoid public-network round-trip latency.",
-    {
-      steps: z.array(z.record(z.string(), z.any())).min(1).max(32).describe("Ordered action steps, e.g. [{tool:'click', args:{role:'button', name:'Send'}}, {tool:'press_key', args:{key:'return'}}]"),
-      app: z.string().optional().describe("Default app name for steps"),
-      window: z.string().optional().describe("Default window title substring"),
-      pid: z.number().int().optional().describe("Default pid"),
-      window_id: z.number().int().optional().describe("Default window_id"),
-      delay_ms: z.number().int().min(0).max(2000).optional().default(0),
-      delivery_mode: z.enum(["background", "foreground"]).optional(),
-      foreground_fallback: z.boolean().optional().default(true).describe("Auto-retry in foreground if a step is refused in background (default true)"),
-      observe: z.record(z.string(), z.any()).optional().describe("Optional get_window_state args to observe result after batch, e.g. {include_screenshot:false}")
-    },
-    async (args) => {
-      audit("desktop_run_steps", { stepCount: args.steps.length, app: args.app, pid: args.pid });
-      return await callCuaTool("run_steps", args, 90000);
-    }
-  );
 
-  // 21. Drag-and-drop gesture (cua-driver 0.71.1 drag)
-  server.tool(
-    "desktop_drag",
-    "Press-drag-release mouse gesture from (from_x, from_y) to (to_x, to_y). Ideal for Canvas/game aiming, dragging heroes in formation, or dragging UI nodes in Cocos Creator.",
-    {
-      from_x: z.number().describe("Start X in window-local (or desktop) screenshot pixels"),
-      from_y: z.number().describe("Start Y in window-local (or desktop) screenshot pixels"),
-      to_x: z.number().describe("End X in window-local (or desktop) screenshot pixels"),
-      to_y: z.number().describe("End Y in window-local (or desktop) screenshot pixels"),
-      pid: z.number().int().optional().describe("Target process ID (omit for scope='desktop')"),
-      window_id: z.number().int().optional().describe("Target HWND"),
-      scope: z.enum(["window", "desktop"]).optional().describe("'window' (default) or 'desktop'"),
-      button: z.enum(["left", "right", "middle"]).optional().default("left"),
-      duration_ms: z.number().int().min(0).max(10000).optional().default(500).describe("Drag duration in ms (default 500)"),
-      steps: z.number().int().min(1).max(200).optional().default(20).describe("Intermediate move steps (default 20)"),
-      delivery_mode: z.enum(["background", "foreground"]).optional().describe("Default 'background'; use 'foreground' for Canvas/Electron games if background is refused")
-    },
-    async (args) => {
-      audit("desktop_drag", args);
-      return await callCuaTool("drag", args);
-    }
-  );
 
-  // 22. Local WinRT OCR text-to-coordinate locator (zero public PNG upload, ideal for Canvas/WeChat games)
-  server.tool(
-    "desktop_ocr_find",
-    "Run fast local Windows OCR (Chinese + English) on a window or full desktop without uploading any screenshot over the network. Returns exact (cx, cy) pixel coordinates of matched text (supports 'a|b' OR queries), and can immediately click the match when click=true.",
-    {
-      query: z.string().optional().default("").describe("Substring to find (case-insensitive, supports 'a|b' for multiple keywords; omit to dump all detected text lines)"),
-      pid: z.number().int().optional().describe("Target window PID (pair with window_id; omit both to OCR full desktop)"),
-      window_id: z.number().int().optional().describe("Target window HWND"),
-      click: z.boolean().optional().default(false).describe("If true and a match is found, immediately click match[matchIndex]"),
-      matchIndex: z.number().int().min(0).optional().default(0).describe("Which match index to click when multiple matches exist (default 0)"),
-      delivery_mode: z.enum(["background", "foreground"]).optional().describe("Click delivery mode when click=true (auto-falls back to foreground if background_unavailable)"),
-      imagePath: z.string().optional().describe("Optional local image file path to OCR directly (supports offline tesseract/Apple Vision OCR on Linux/macOS)")
-    },
-    async ({ query, pid, window_id, click, matchIndex, delivery_mode, imagePath }) => {
-      audit("desktop_ocr_find", { query, pid, window_id, click, matchIndex, hasImagePath: Boolean(imagePath) });
-      if (!IS_WIN && imagePath) {
-        try {
-          const resolvedImg = resolvePathSafe(imagePath);
-          let text = "";
-          let engine = "tesseract";
-          if (process.platform === "darwin") {
-            const swiftCode = `import Foundation\nimport Vision\nimport AppKit\nguard let img = NSImage(contentsOfFile: CommandLine.arguments[1]), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { exit(2) }\nlet req = VNRecognizeTextRequest()\nreq.recognitionLevel = .accurate\ntry VNImageRequestHandler(cgImage: cg).perform([req])\nfor obs in req.results ?? [] { if let top = obs.topCandidates(1).first { print(top.string) } }`;
-            try {
-              const res = await execFileAsync("swift", ["-e", swiftCode, resolvedImg], { timeout: 25000 });
-              text = res.stdout || "";
-              engine = "apple-vision";
-            } catch {
-              const res = await execFileAsync("tesseract", [resolvedImg, "stdout"], { timeout: 20000 });
-              text = res.stdout || "";
-            }
-          } else {
-            const res = await execFileAsync("tesseract", [resolvedImg, "stdout"], { timeout: 20000 });
-            text = res.stdout || "";
-          }
-          const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-          const qTerms = String(query || "").split("|").map((s) => s.trim().toLowerCase()).filter(Boolean);
-          const matches = qTerms.length ? lines.filter((l) => qTerms.some((t) => l.toLowerCase().includes(t))).map((l) => ({ text: l })) : [];
-          return { content: [{ type: "text", text: JSON.stringify({ ok: true, engine, lineCount: lines.length, lines, matches }, null, 2) }] };
-        } catch (err) {
-          return { content: [{ type: "text", text: `[desktop_ocr_find offline OCR error] ${err?.message || err}` }], isError: true };
-        }
-      }
-      let tmpPng = null;
-      try {
-        tmpPng = imagePath ? resolvePathSafe(imagePath) : await captureToTempPng({ pid, window_id });
-        const scriptPath = path.join(ROOT_DIR, "winrt-ocr.ps1");
-        const { stdout } = await execFileAsync(
-          "powershell.exe",
-          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ImagePath", tmpPng, "-Query", query || ""],
-          { timeout: 20000 }
-        );
-        const parsed = JSON.parse(stdout.trim());
-        let clicked = null;
-        if (click && Array.isArray(parsed.matches) && parsed.matches[matchIndex]) {
-          const m = parsed.matches[matchIndex];
-          const clickRes = await clickWithFallback({ pid, window_id, x: m.cx, y: m.cy, delivery_mode });
-          clicked = {
-            target: m,
-            isError: Boolean(clickRes.isError),
-            result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
-          };
-        }
-        return {
-          content: [{ type: "text", text: JSON.stringify({ ...parsed, clicked }, null, 2) }]
-        };
-      } catch (err) {
-        return {
-          content: [{ type: "text", text: `[desktop_ocr_find error] ${err?.message || err}` }],
-          isError: true
-        };
-      } finally {
-        if (tmpPng && !imagePath) fs.rmSync(tmpPng, { force: true });
-      }
-    }
-  );
 
-  // 23. Local pixel template matching (C# coarse-to-fine NCC via template-match.ps1, zero public PNG upload)
-  server.tool(
-    "desktop_find_image",
-    "Locate a local template PNG (e.g. red dot, icon, game button) inside a window or full desktop using fast local C# coarse-to-fine normalized cross-correlation (template-match.ps1). Optionally clicks the center (cx, cy) immediately when click=true.",
-    {
-      templatePath: z.string().describe("Absolute path to the template PNG/JPG image on this machine"),
-      pid: z.number().int().optional().describe("Target window PID (pair with window_id; omit both to search full desktop)"),
-      window_id: z.number().int().optional().describe("Target window HWND"),
-      threshold: z.number().min(0.1).max(1.0).optional().default(0.8).describe("Match score threshold 0..1 (default 0.80)"),
-      scales: z.string().optional().default("1.0").describe("Comma-separated scale factors to test, e.g. '1.0' or '0.8,0.9,1.0,1.1,1.2'"),
-      click: z.boolean().optional().default(false).describe("If true and found=true, immediately click (cx, cy)"),
-      delivery_mode: z.enum(["background", "foreground"]).optional()
-    },
-    async ({ templatePath, pid, window_id, threshold, scales, click, delivery_mode }) => {
-      const resolvedTemplate = resolvePathSafe(templatePath);
-      audit("desktop_find_image", { templatePath: resolvedTemplate, pid, window_id, threshold, scales, click });
-      if (!fs.existsSync(resolvedTemplate)) {
-        return { content: [{ type: "text", text: `Template image not found: ${resolvedTemplate}` }], isError: true };
-      }
-      let tmpPng = null;
-      try {
-        tmpPng = await captureToTempPng({ pid, window_id });
-        const scriptPath = path.join(ROOT_DIR, "template-match.ps1");
-        const { stdout } = await execFileAsync(
-          "powershell.exe",
-          [
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
-            "-ScreenPath", tmpPng, "-TemplatePath", resolvedTemplate,
-            "-Threshold", String(threshold), "-Scales", scales
-          ],
-          { timeout: 25000 }
-        );
-        const parsed = JSON.parse(stdout.trim());
-        let clicked = null;
-        if (click && parsed.found) {
-          const clickRes = await clickWithFallback({ pid, window_id, x: parsed.cx, y: parsed.cy, delivery_mode });
-          clicked = {
-            x: parsed.cx,
-            y: parsed.cy,
-            isError: Boolean(clickRes.isError),
-            result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
-          };
-        }
-        return {
-          content: [{ type: "text", text: JSON.stringify({ ...parsed, clicked }, null, 2) }]
-        };
-      } catch (err) {
-        return {
-          content: [{ type: "text", text: `[desktop_find_image error] ${err?.message || err}` }],
-          isError: true
-        };
-      } finally {
-        if (tmpPng) fs.rmSync(tmpPng, { force: true });
-      }
-    }
-  );
 
-  // 24. One-click async Cocos Creator 3.8.8 CLI build (managed lifecycle: lock + clean env + hang reaper + settle + serial postbuild)
-  server.tool(
-    "cocos_build",
-    "Run a headless Cocos Creator CLI build asynchronously for wechatgame or web-mobile with per-project mutex lock, cleaned env (strips proxy & ELECTRON_RUN_AS_NODE), post-'Finished in' hung-process reaping, output disk-settle wait, and strictly serial tools/postbuild_wechat.py execution (postbuild exit code determines final task status).",
-    {
-      platform: z.enum(["wechatgame", "web-mobile", "web-desktop", "bytedance-mini-game"]).optional().default("wechatgame"),
-      projectDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Cocos project root directory"),
-      configPath: z.string().optional().describe("Build config JSON (default tools/build-wechat.json | build-web.json | build-web-desktop.json | build-bytedance.json)"),
-      runPostbuild: z.boolean().optional().default(true).describe("Run tools/postbuild_wechat.py after wechatgame build finishes and settles on disk (default true)"),
-      timeoutSec: z.number().int().min(30).max(1800).optional().default(600).describe("Max Cocos build duration before terminating process tree (default 600s)"),
-      finishGraceSec: z.number().int().min(2).max(60).optional().default(12).describe("Seconds to wait for Cocos to exit cleanly after logging 'Finished in' before reaping process tree (default 12s)")
-    },
-    async ({ platform, projectDir, configPath, runPostbuild, timeoutSec, finishGraceSec }) => {
-      const resolvedProject = resolvePathSafe(projectDir);
-      const cocosExe = config.cocosCreatorPath || "";
-      const cfgFile = configPath
-        ? resolvePathSafe(configPath)
-        : path.join(resolvedProject, "tools", ({ wechatgame: "build-wechat.json", "web-mobile": "build-web.json", "web-desktop": "build-web-desktop.json", "bytedance-mini-game": "build-bytedance.json" })[platform] || "build-web.json");
-
-      audit("cocos_build", { platform, resolvedProject, cfgFile, runPostbuild, timeoutSec, finishGraceSec });
-      if (!cocosExe) {
-        return { content: [{ type: "text", text: "cocosCreatorPath is not configured in config.json." }], isError: true };
-      }
-      if (!fs.existsSync(cocosExe)) {
-        return { content: [{ type: "text", text: `CocosCreator.exe not found at ${cocosExe}` }], isError: true };
-      }
-      if (!fs.existsSync(cfgFile)) {
-        return { content: [{ type: "text", text: `Build config not found at ${cfgFile}` }], isError: true };
-      }
-
-      const lockKey = resolvedProject.toLowerCase();
-      const existingLock = cocosProjectLocks.get(lockKey);
-      if (existingLock) {
-        const activeTask = loadTask(existingLock.taskId);
-        if (activeTask && activeTask.status === "running") {
-          return {
-            content: [{
-              type: "text",
-              text: JSON.stringify({
-                ok: false,
-                error: "A Cocos build is already running for this project (per-project mutex lock active).",
-                activeTaskId: existingLock.taskId,
-                platform: existingLock.platform,
-                startedAt: existingLock.startedAt,
-                projectDir: resolvedProject,
-                tip: "Wait with wait_task(activeTaskId) or stop it with cancel_task(activeTaskId)."
-              }, null, 2)
-            }],
-            isError: true
-          };
-        }
-        cocosProjectLocks.delete(lockKey);
-      }
-
-      const pyExe = config.pythonPath || "python";
-      const postScript = path.join(resolvedProject, "tools", "postbuild_wechat.py");
-      const { task, outputDir } = startCocosBuildJob({
-        cocosExe,
-        projectDir: resolvedProject,
-        cfgFile,
-        platform,
-        runPostbuild,
-        pyExe,
-        postScript,
-        timeoutSec,
-        finishGraceSec
-      });
-
-      return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            taskId: task.id,
-            status: "running",
-            platform,
-            projectDir: resolvedProject,
-            configPath: cfgFile,
-            outputDir,
-            willRunPostbuild: Boolean(platform === "wechatgame" && runPostbuild && fs.existsSync(postScript)),
-            timeoutSec,
-            finishGraceSec,
-            tip: "Call wait_task(taskId) or get_task_status(taskId) to monitor build and postbuild progress."
-          }, null, 2)
-        }]
-      };
-    }
-  );
 
   // 25. Surgical edit_file (preserves CRLF/LF and UTF-8 BOM, supports indentation-tolerant fuzzyMatch, dryRun & idempotency receipts)
   server.tool(
@@ -3090,7 +2423,7 @@ function createMcpServer(requestContext = {}) {
             payloadHash: dupCheck.payloadHash
           });
           res.receiptId = receipt.id;
-          res.sha256After = sha256After?.slice(0, 16);
+          res.sha256After = sha256After || res.sha256After;
           if (res.backupPath) {
             const cp = checkpointStore.recordCheckpoint({ tool: "edit_file", files: [res] });
             res.checkpointId = cp.id;
@@ -3131,11 +2464,11 @@ function createMcpServer(requestContext = {}) {
   // 27. Pure Node zero-dependency grep_search (supports contextLines & filesOnly)
   server.tool(
     "grep_search",
-    "Search text or regex across project files using pure Node.js (skips binaries/cache dirs). Supports contextLines (0-5) and filesOnly mode.",
+    "Search text or regex across project files (uses ripgrep when available, auto-falls back to pure Node.js). If isRegex is omitted and literal search finds 0 matches on a regex-like query (e.g. 'foo|bar'), automatically retries as regex.",
     {
       rootDir: z.string().describe("Absolute root directory to search"),
       query: z.string().describe("Text or regex pattern to find"),
-      isRegex: z.boolean().optional().default(false),
+      isRegex: z.boolean().optional().describe("Treat query as regular expression (explicit false forces literal; omitted auto-retries regex on 0 literal matches for regex-like patterns)"),
       caseSensitive: z.boolean().optional().default(false),
       fileGlob: z.string().optional().default("*").describe("Optional filename wildcard filter, e.g. '*.ts' or '*.mjs'"),
       maxResults: z.number().int().min(1).max(200).optional().default(80),
@@ -3145,16 +2478,10 @@ function createMcpServer(requestContext = {}) {
     },
     async ({ rootDir, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly }) => {
       const resolved = resolvePathSafe(rootDir);
-      audit("grep_search", { resolved, query, isRegex, fileGlob, maxResults, contextLines, filesOnly });
+      audit("grep_search", { resolved, query, isRegex: isRegex ?? "auto", fileGlob, maxResults, contextLines, filesOnly });
       try {
         const rgPath = (!contextLines || contextLines === 0) ? resolveRipgrepPath(config.rgPath || "") : null;
-        let res = null;
-        if (rgPath) {
-          res = grepSearchRipgrep({ rgPath, rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, filesOnly });
-        }
-        if (!res) {
-          res = grepSearchSafe({ rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly });
-        }
+        const res = grepSearchSmart({ rgPath, rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly });
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[grep_search error] ${err?.message || err}` }], isError: true };
@@ -3192,181 +2519,7 @@ function createMcpServer(requestContext = {}) {
     }
   );
 
-  // 29. Persistent process & port manager (list_ports / start_detached via WMI / stop_pid / safe_cleanup)
-  server.tool(
-    "manage_process",
-    "Inspect listening ports/processes, launch detached persistent background services via WMI Win32_Process Create (survives shell exit), stop a specific PID, or run safe browser cleanup.",
-    {
-      action: z.enum(["list_ports", "start_detached", "stop_pid", "safe_cleanup"]),
-      ports: z.array(z.number().int()).optional().describe("Optional port filter for action='list_ports'"),
-      commandLine: z.string().optional().describe("Exact command line to launch detached via WMI (for action='start_detached')"),
-      cwd: z.string().optional().describe("Working directory for action='start_detached'"),
-      pid: z.number().int().optional().describe("Exact PID to terminate (for action='stop_pid')")
-    },
-    async ({ action, ports, commandLine, cwd, pid }) => {
-      audit("manage_process", { action, ports, pid, commandLine: commandLine?.slice(0, 150) });
-      try {
-        if (action === "list_ports") {
-          if (!IS_WIN) {
-            const cmd = process.platform === "darwin"
-              ? "lsof -nP -iTCP -sTCP:LISTEN | head -n 45"
-              : "(ss -tulpn 2>/dev/null || lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null) | head -n 45";
-            const inv = buildShellInvocation(cmd, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_ports" });
-            try {
-              const { stdout } = await execFileAsync(inv.exe, inv.args, { timeout: 15000 });
-              return { content: [{ type: "text", text: stdout.trim() || "[]" }] };
-            } finally {
-              inv.cleanup();
-            }
-          }
-          const filter = Array.isArray(ports) && ports.length > 0
-            ? `Where-Object { $_.LocalPort -in @(${ports.join(",")}) }`
-            : "Select-Object -First 40";
-          const ps = `$arr = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ${filter} | Sort-Object LocalPort | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; [ordered]@{ port=$_.LocalPort; pid=$_.OwningProcess; name=$p.ProcessName } }); ConvertTo-Json -InputObject $arr -Compress`;
-          const inv = buildPowershellInvocation(ps, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_ports" });
-          try {
-            const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
-            return { content: [{ type: "text", text: stdout.trim() || "[]" }] };
-          } finally {
-            inv.cleanup();
-          }
-        }
-        if (action === "start_detached") {
-          if (!commandLine) return { content: [{ type: "text", text: "commandLine is required for start_detached" }], isError: true };
-          const workDir = cwd ? resolvePathSafe(cwd) : DEFAULT_CWD;
-          if (!IS_WIN) {
-            const shellExe = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
-            const child = spawn(shellExe, ["-c", commandLine], { cwd: workDir, detached: true, stdio: "ignore" });
-            child.unref();
-            return { content: [{ type: "text", text: JSON.stringify({ returnValue: 0, processId: child.pid, cwd: workDir }) }] };
-          }
-          const ps = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}'; CurrentDirectory = '${workDir.replace(/'/g, "''")}' }; [ordered]@{ returnValue=$r.ReturnValue; processId=$r.ProcessId; cwd='${workDir.replace(/'/g, "''")}' } | ConvertTo-Json -Compress`;
-          const inv = buildPowershellInvocation(ps, { tmpDir: TMP_CAPTURES_DIR, prefix: "mp_start" });
-          try {
-            const { stdout } = await execFileAsync("powershell.exe", inv.args, { timeout: 15000 });
-            const rawText = stdout.trim();
-            let parsed = null;
-            try { parsed = JSON.parse(rawText); } catch {}
-            if (parsed && parsed.returnValue !== 0) {
-              const codeHints = { 2: "Access Denied", 3: "Insufficient Privilege", 8: "Unknown Failure", 9: "Path Not Found", 21: "Invalid Parameter" };
-              return {
-                content: [{ type: "text", text: JSON.stringify({ ...parsed, ok: false, error: codeHints[parsed.returnValue] || `Win32_Process.Create failed (returnValue=${parsed.returnValue})` }) }],
-                isError: true
-              };
-            }
-            return { content: [{ type: "text", text: rawText }] };
-          } finally {
-            inv.cleanup();
-          }
-        }
-        if (action === "stop_pid") {
-          if (!pid || pid <= 0) return { content: [{ type: "text", text: "Valid positive pid is required for stop_pid" }], isError: true };
-          if (pid === process.pid || pid === process.ppid) {
-            return { content: [{ type: "text", text: `Refusing to terminate hub server/daemon PID (${pid}).` }], isError: true };
-          }
-          const killed = await killProcessTree(pid);
-          if (!killed) {
-            return { content: [{ type: "text", text: JSON.stringify({ stoppedPid: pid, ok: false, error: `Failed to terminate process tree for PID ${pid} (not found or access denied).` }) }], isError: true };
-          }
-          return { content: [{ type: "text", text: JSON.stringify({ stoppedPid: pid, ok: true, treeKilled: true }) }] };
-        }
-        if (action === "safe_cleanup") {
-          const cleanupScript = config.safeCleanupScript;
-          if (!cleanupScript) {
-            return { content: [{ type: "text", text: "safeCleanupScript is not configured in config.json." }], isError: true };
-          }
-          if (!fs.existsSync(cleanupScript)) {
-            return { content: [{ type: "text", text: `Safe cleanup script not found: ${cleanupScript}` }], isError: true };
-          }
-          const runnerExe = IS_WIN ? "powershell.exe" : (fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh");
-          const runnerArgs = IS_WIN ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cleanupScript] : [cleanupScript];
-          const { stdout, stderr } = await execFileAsync(runnerExe, runnerArgs, { timeout: 20000 });
-          return { content: [{ type: "text", text: (stdout || stderr || "safe_cleanup completed").trim() }] };
-        }
-        return { content: [{ type: "text", text: `Unsupported action: ${action}` }], isError: true };
-      } catch (err) {
-        return { content: [{ type: "text", text: `[manage_process error] ${err?.stderr || err?.message || err}` }], isError: true };
-      }
-    }
-  );
 
-  // 30. Local Vision Inspect via free-tier Gemini Flash API (bypasses MCP image stripping & handles stylized game UI)
-  server.tool(
-    "vision_inspect",
-    "Inspect a local image file (imagePath) OR a live window/desktop screenshot locally using free-tier Gemini Flash Vision API, returning pure-text analysis and real window pixel coordinates (pixelCoords, converted from 0~1000 normalized model coordinates). Bypasses MCP clients that strip image blocks and recognizes stylized game fonts/icons that WinRT OCR misses. Set click=true to auto-click the converted pixelCoords.",
-    {
-      prompt: z.string().describe("What to inspect or which button/icon to locate, e.g. 'Find the center coordinates of the 日常 button'"),
-      imagePath: z.string().optional().describe("Optional absolute path to a local PNG/JPG to inspect (omit to capture live window or desktop)"),
-      pid: z.number().int().optional().describe("Target window PID for live capture (pair with window_id; omit both to capture full desktop)"),
-      window_id: z.number().int().optional().describe("Target window HWND for live capture"),
-      model: z.string().optional().default("gemini-3.5-flash-lite"),
-      maxDimension: z.number().int().min(256).max(2048).optional().default(1280),
-      crop: z.object({
-        x: z.number().min(0),
-        y: z.number().min(0),
-        width: z.number().min(1),
-        height: z.number().min(1)
-      }).optional().describe("Optional pixel crop region {x, y, width, height} before inspecting; returned pixelCoords are auto-offset back to full-image space"),
-      click: z.boolean().optional().default(false).describe("If true (live capture only) and the answer contains {\"x\":0..1000,\"y\":0..1000}, convert to real pixelCoords and click immediately"),
-      delivery_mode: z.enum(["background", "foreground"]).optional()
-    },
-    async ({ prompt, imagePath, pid, window_id, model, maxDimension, crop, click, delivery_mode }) => {
-      audit("vision_inspect", { imagePath, pid, window_id, model, crop, click, prompt: prompt.slice(0, 120) });
-      let tmpPng = null;
-      try {
-        const targetImg = imagePath ? resolvePathSafe(imagePath) : (tmpPng = await captureToTempPng({ pid, window_id }));
-        const res = await visionInspectGemini({
-          imagePath: targetImg,
-          prompt,
-          tmpDir: TMP_CAPTURES_DIR,
-          model,
-          maxDimension,
-          crop: crop || null,
-          apiKey: config.visionGeminiApiKey || process.env.VISION_GEMINI_API_KEY || config.geminiApiKey || process.env.GEMINI_API_KEY,
-          fallbackUrl: config.visionFallbackUrl || "",
-          fallbackModels: config.visionFallbackModels
-        });
-        const coordRegex = /\{\s*"x"\s*:\s*(-?\d+(?:\.\d+)?)\s*,\s*"y"\s*:\s*(-?\d+(?:\.\d+)?)\s*\}/g;
-        const allMatches = [...res.answer.matchAll(coordRegex)];
-        let pixelCoords = null;
-        let allPixelCoords;
-        if (allMatches.length > 0 && res.originalSize?.width && res.originalSize?.height) {
-          const w = Math.max(1, Number(res.originalSize.width));
-          const h = Math.max(1, Number(res.originalSize.height));
-          const ox = res.cropApplied ? Number(res.cropApplied.x) : 0;
-          const oy = res.cropApplied ? Number(res.cropApplied.y) : 0;
-          const toPixel = (nx, ny) => ({
-            x: ox + Math.max(0, Math.min(w - 1, Math.round((Number(nx) * w) / 1000))),
-            y: oy + Math.max(0, Math.min(h - 1, Math.round((Number(ny) * h) / 1000)))
-          });
-          const converted = allMatches.map((m) => ({
-            normalized: { x: Number(m[1]), y: Number(m[2]) },
-            ...toPixel(m[1], m[2])
-          }));
-          pixelCoords = { x: converted[0].x, y: converted[0].y };
-          if (converted.length > 1) {
-            allPixelCoords = converted;
-          }
-        }
-        let clicked = null;
-        if (click && !imagePath && pixelCoords) {
-          const clickRes = await clickWithFallback({ pid, window_id, x: pixelCoords.x, y: pixelCoords.y, delivery_mode });
-          clicked = {
-            x: pixelCoords.x,
-            y: pixelCoords.y,
-            isError: Boolean(clickRes.isError),
-            result: clickRes.content?.map((c) => c.text).filter(Boolean).join(" ") || "ok"
-          };
-        }
-        const out = { ...res, pixelCoords, ...(allPixelCoords ? { allPixelCoords } : {}), clicked };
-        return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
-      } catch (err) {
-        return { content: [{ type: "text", text: `[vision_inspect error] ${err?.message || err}` }], isError: true };
-      } finally {
-        if (tmpPng) fs.rmSync(tmpPng, { force: true });
-      }
-    }
-  );
 
   // =========================================================================
   // v2.5.0 Context-Saving & Shared-Memory Tools (4 tools)
@@ -3444,20 +2597,31 @@ function createMcpServer(requestContext = {}) {
             { timeoutSec: verify.timeoutSec || 30 }
           );
           res.verify = checkRes.results[0];
-          if (rollbackOnFail && res.verify && !res.verify.passed) {
+          const verifyPassed = Boolean(res.verify && (res.verify.ok ?? res.verify.passed));
+          if (res.verify) res.verify.passed = verifyPassed;
+          if (rollbackOnFail && res.verify && !verifyPassed) {
             const restoredFiles = [];
+            const rollbackErrors = [];
             for (const f of res.files || []) {
-              if (f.backupPath && fs.existsSync(f.backupPath)) {
+              if (!f.backupPath || !fs.existsSync(f.backupPath)) {
+                rollbackErrors.push(`Backup missing for ${f.filePath}`);
+                continue;
+              }
+              const tmp = `${f.filePath}.rb-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
+              try {
                 const origBuf = fs.readFileSync(f.backupPath);
-                const tmp = `${f.filePath}.rb-${process.pid}-${Date.now()}`;
                 fs.writeFileSync(tmp, origBuf);
                 fs.renameSync(tmp, f.filePath);
                 restoredFiles.push(f.filePath);
+              } catch (rbErr) {
+                try { fs.rmSync(tmp, { force: true }); } catch {}
+                rollbackErrors.push(`${f.filePath}: ${rbErr?.message || rbErr}`);
               }
             }
             res.ok = false;
-            res.rolledBack = true;
+            res.rolledBack = rollbackErrors.length === 0 && restoredFiles.length === (res.files || []).length;
             res.restoredFiles = restoredFiles;
+            if (rollbackErrors.length) res.rollbackErrors = rollbackErrors;
             return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }], isError: true };
           }
         }
@@ -3472,414 +2636,17 @@ function createMcpServer(requestContext = {}) {
     }
   );
 
-  server.tool(
-    "local_memory",
-    "Share project memory with local Antigravity MEMORY.md + MEMORY.gemini.md (bounded read returning newest tail by default to protect context, keyword search, or guarded append <=10 lines).",
-    {
-      action: z.enum(["read", "search", "append"]).default("read"),
-      query: z.string().optional().describe("Keyword for action='search'"),
-      entry: z.string().optional().describe("Concise note (<=10 lines) for action='append'"),
-      maxChars: z.number().int().min(1000).max(48000).optional().default(12000).describe("Max chars returned for action='read' (default 12000; keeps newest tail)"),
-      tailLines: z.number().int().min(0).max(500).optional().default(0).describe("Optional newest line limit per memory file for action='read' (0 = auto by maxChars)")
-    },
-    async ({ action, query, entry, maxChars, tailLines }) => {
-      audit("local_memory", { action, query: query?.slice(0, 80), entryLen: entry?.length || 0, maxChars, tailLines });
-      try {
-        const homeDir = process.env.USERPROFILE || process.env.HOME || "";
-        const defaultMemDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-memory", "memory");
-        const memoryPath = config.memoryFilePath || path.join(defaultMemDir, "MEMORY.md");
-        const sidecarPath = path.join(path.dirname(memoryPath), "MEMORY.gemini.md");
-        const res = localMemorySafe({ action, query, entry, memoryPath, sidecarPath, maxMainLines: 100, maxChars, tailLines });
-        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
-      } catch (err) {
-        return { content: [{ type: "text", text: `[local_memory error] ${err?.message || err}` }], isError: true };
-      }
-    }
-  );
 
   // =========================================================================
   // v2.6.0 Parity Pack: Browser Dual-Stack, wait_task, fs_manage, git_action,
   // project_diagnostics, desktop_window_control, batch_outline (8 tools)
   // =========================================================================
 
-  // 36. CUA-Driver Browser Automation (human-like browser control via cua-driver 0.73.1+)
-  server.tool(
-    "browser_cua",
-    "Control local browsers via cua-driver 0.73.1+. Get pid/window_id from desktop_list_windows, call 'prepare' ({pid, window_id, strategy:{kind:'existing_profile'}}) before 'get_state'.",
-    {
-      action: z.enum([
-        "prepare",
-        "get_state",
-        "navigate",
-        "click",
-        "type",
-        "select",
-        "dialog",
-        "download",
-        "set_input_files",
-        "pointer",
-        "motion_policy"
-      ]).describe("cua-driver browser action"),
-      args: z.record(z.string(), z.any()).optional().default({}).describe("Action arguments passed directly to cua-driver (e.g. {pid, window_id, strategy:{kind:'existing_profile'}} for prepare; {target_id, tab_id, url} for navigate; {target_id, tab_id, files:[...]} for set_input_files).")
-    },
-    async ({ action, args }) => {
-      const toolMap = {
-        prepare: "browser_prepare",
-        get_state: "get_browser_state",
-        navigate: "browser_navigate",
-        click: "browser_click",
-        type: "browser_type",
-        select: "browser_select",
-        dialog: "browser_dialog",
-        download: "browser_download",
-        set_input_files: "browser_set_input_files",
-        pointer: "browser_pointer",
-        motion_policy: "browser_motion_policy"
-      };
-      const cuaTool = toolMap[action];
-      audit("browser_cua", { action, cuaTool });
-      if (action === "set_input_files") {
-        try {
-          const uploadPaths = [
-            ...(Array.isArray(args?.files) ? args.files : []),
-            ...(Array.isArray(args?.paths) ? args.paths : []),
-            ...(typeof args?.file === "string" ? [args.file] : []),
-            ...(typeof args?.filePath === "string" ? [args.filePath] : [])
-          ];
-          for (const p of uploadPaths) resolvePathSafe(String(p));
-        } catch (err) {
-          return { content: [{ type: "text", text: `[browser_cua security] ${err?.message || err}` }], isError: true };
-        }
-      }
-      return await callCuaTool(cuaTool, args || {}, 60000);
-    }
-  );
 
-  // 37. Chrome DevTools MCP Bridge (Full 33-tool parity; auto-attaches to 9222 / browserUrl / autoConnect)
-  server.tool(
-    "browser_devtools",
-    "Chrome DevTools via chrome-devtools-mcp (all 33 actions). Auto-attaches to http://127.0.0.1:9222 or launches an isolated profile.",
-    {
-      action: z.enum([
-        "list_pages",
-        "new_page",
-        "select_page",
-        "close_page",
-        "navigate_page",
-        "take_snapshot",
-        "take_screenshot",
-        "click",
-        "hover",
-        "drag",
-        "fill",
-        "fill_form",
-        "type_text",
-        "press_key",
-        "upload_file",
-        "evaluate_script",
-        "list_console_messages",
-        "get_console_message",
-        "list_network_requests",
-        "get_network_request",
-        "wait_for",
-        "handle_dialog",
-        "emulate",
-        "resize_page",
-        "get_css_styles",
-        "lighthouse_audit",
-        "performance_start_trace",
-        "performance_stop_trace",
-        "performance_analyze_insight",
-        "take_heapsnapshot",
-        "set_logpoints",
-        "screencast_start",
-        "screencast_stop"
-      ]).describe("chrome-devtools-mcp tool name"),
-      args: z.record(z.string(), z.any()).optional().default({}).describe("Tool arguments passed directly to chrome-devtools-mcp"),
-      reconnect: z.boolean().optional().default(false).describe("Reset and re-probe/re-attach the DevTools bridge before running action"),
-      browserUrl: z.string().optional().describe("Optional Chrome remote debugging URL override when reconnect=true")
-    },
-    async ({ action, args, reconnect, browserUrl }) => {
-      audit("browser_devtools", { action, reconnect, ...(browserUrl ? { browserUrl } : {}) });
-      if (action === "upload_file") {
-        try {
-          const uploadPaths = [
-            ...(typeof args?.filePath === "string" ? [args.filePath] : []),
-            ...(typeof args?.path === "string" ? [args.path] : []),
-            ...(Array.isArray(args?.files) ? args.files : [])
-          ];
-          for (const p of uploadPaths) resolvePathSafe(String(p));
-        } catch (err) {
-          return { content: [{ type: "text", text: `[browser_devtools security] ${err?.message || err}` }], isError: true };
-        }
-      }
-      if (reconnect || browserUrl) {
-        try {
-          await reconnectDevtoolsBridge(browserUrl ? { browserUrl } : {});
-        } catch (err) {
-          return {
-            content: [{ type: "text", text: `[browser_devtools reconnect error] ${err?.message || err}` }],
-            isError: true
-          };
-        }
-      }
-      return await callDevtoolsTool(action, args || {}, 60000);
-    }
-  );
 
-  // 38. Blocking wait for single or multiple async tasks (supports incremental offsets, sendInput, and taskIds[] any/all)
-  server.tool(
-    "wait_task",
-    "Wait up to maxWaitSec (default 45s) for one async task (taskId) OR multiple async tasks (taskIds[], waitMode='any'|'all') to finish. Supports optional sendInput (single-task stdin) and incremental stdoutOffset/stderrOffset.",
-    {
-      taskId: z.string().optional().describe("Single Task ID returned by dispatch_* / run_shell(asyncMode=true) / run_script(asyncMode=true) / cocos_build"),
-      taskIds: z.array(z.string()).min(1).max(10).optional().describe("Multiple Task IDs to wait on in a single call"),
-      waitMode: z.enum(["any", "all"]).optional().default("any").describe("For taskIds[]: 'any' returns as soon as any task completes; 'all' waits until all tasks finish or maxWaitSec elapses"),
-      maxWaitSec: z.number().int().min(1).max(55).optional().default(45).describe("Max seconds to wait before returning progress"),
-      pollMs: z.number().int().min(200).max(5000).optional().default(1000),
-      raw: z.boolean().optional().default(false),
-      stdoutOffset: z.number().int().min(0).optional().default(0),
-      stderrOffset: z.number().int().min(0).optional().default(0),
-      offsets: z.record(z.string(), z.object({
-        stdoutOffset: z.number().int().min(0).optional(),
-        stderrOffset: z.number().int().min(0).optional()
-      })).optional().describe("Optional per-task incremental offsets keyed by taskId for taskIds[] batch polling"),
-      sendInput: z.string().optional().describe("Optional text to write to a single running task's stdin before waiting (include \\n if needed)")
-    },
-    async ({ taskId, taskIds, waitMode, maxWaitSec, pollMs, raw, stdoutOffset, stderrOffset, offsets, sendInput }, extra) => {
-      const hasMulti = Array.isArray(taskIds) && taskIds.length > 0;
-      if (!taskId && !hasMulti) {
-        return { content: [{ type: "text", text: "Either taskId or taskIds[] is required." }], isError: true };
-      }
 
-      const started = Date.now();
-      const deadline = started + maxWaitSec * 1000;
 
-      // Multi-task batch wait path
-      if (hasMulti) {
-        const mergedIds = [...new Set([...(taskId ? [taskId] : []), ...taskIds])];
-        audit("wait_task", { taskIds: mergedIds, waitMode, maxWaitSec });
 
-        const readAll = () => mergedIds.map((id) => ({ id, task: loadTask(id) }));
-        let snapshots = readAll();
-        const isDone = (list) => {
-          const existing = list.filter((x) => x.task);
-          if (existing.length === 0) return true;
-          if (waitMode === "all") return existing.every((x) => x.task.status !== "running");
-          return existing.some((x) => x.task.status !== "running");
-        };
-
-        while (!isDone(snapshots) && Date.now() < deadline) {
-          if (extra?._meta?.progressToken !== undefined && typeof extra?.sendNotification === "function") {
-            const elapsed = Math.round((Date.now() - started) / 1000);
-            try {
-              await extra.sendNotification({
-                method: "notifications/progress",
-                params: { progressToken: extra._meta.progressToken, progress: elapsed, total: maxWaitSec, message: `Waiting for ${mergedIds.length} task(s)... (${elapsed}s)` }
-              });
-            } catch {}
-          }
-          await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(50, deadline - Date.now()))));
-          snapshots = readAll();
-        }
-
-        const perOutChars = Math.max(1200, Math.floor(8000 / mergedIds.length));
-        const perErrChars = Math.max(600, Math.floor(3500 / mergedIds.length));
-        const completedIds = [];
-        const runningIds = [];
-        const missingIds = [];
-        const taskSummaries = [];
-
-        for (const { id, task } of snapshots) {
-          if (!task) {
-            missingIds.push(id);
-            taskSummaries.push({ id, found: false, status: "not_found" });
-            continue;
-          }
-          if (task.status === "running") runningIds.push(id);
-          else completedIds.push(id);
-
-          const taskOffsets = offsets?.[id] || {};
-          const reqOutOffset = Number(taskOffsets.stdoutOffset ?? stdoutOffset ?? 0) || 0;
-          const reqErrOffset = Number(taskOffsets.stderrOffset ?? stderrOffset ?? 0) || 0;
-          const outSlice = sliceIncremental(task.stdoutTail, task.stdoutTotalChars, reqOutOffset);
-          const errSlice = sliceIncremental(task.stderrTail, task.stderrTotalChars, reqErrOffset);
-          const outRaw = outSlice.text || (reqOutOffset > 0 ? "" : "(no stdout yet)");
-          const errRaw = errSlice.text || "";
-          const outCompact = raw || reqOutOffset > 0 ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: perOutChars });
-          const errCompact = raw || reqErrOffset > 0 ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: perErrChars });
-          taskSummaries.push({
-            id: task.id,
-            status: task.status,
-            exitCode: task.exitCode,
-            cwd: task.cwd,
-            startedAt: task.startedAt,
-            finishedAt: task.finishedAt,
-            nextStdoutOffset: outSlice.nextOffset,
-            nextStderrOffset: errSlice.nextOffset,
-            firstStdoutOffset: outSlice.firstOffset,
-            firstStderrOffset: errSlice.firstOffset,
-            stdoutDroppedBeforeOffset: outSlice.droppedBeforeTail,
-            stderrDroppedBeforeOffset: errSlice.droppedBeforeTail,
-            compacted: Boolean(outCompact.compacted || errCompact.compacted),
-            output: outCompact.text,
-            errors: errCompact.text
-          });
-        }
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              waitMode,
-              waitedSec: Math.round((Date.now() - started) / 1000),
-              allFinished: runningIds.length === 0 && missingIds.length === 0,
-              completedIds,
-              runningIds,
-              ...(missingIds.length ? { missingIds } : {}),
-              tasks: taskSummaries
-            }, null, 2)
-          }]
-        };
-      }
-
-      // Single-task backward-compatible wait path
-      audit("wait_task", { taskId, maxWaitSec, hasInput: Boolean(sendInput) });
-      let task = loadTask(taskId);
-      if (!task) {
-        return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
-      }
-      let inputSent = false;
-      if (typeof sendInput === "string" && sendInput.length > 0) {
-        const child = taskProcesses.get(taskId);
-        if (child && child.stdin && !child.stdin.destroyed && child.stdin.writable) {
-          try {
-            child.stdin.write(sendInput);
-            inputSent = true;
-          } catch {}
-        }
-      }
-      while (task && task.status === "running" && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(50, deadline - Date.now()))));
-        task = loadTask(taskId);
-      }
-      const outSlice = sliceIncremental(task.stdoutTail, task.stdoutTotalChars, stdoutOffset);
-      const errSlice = sliceIncremental(task.stderrTail, task.stderrTotalChars, stderrOffset);
-      const outRaw = outSlice.text || (stdoutOffset > 0 ? "" : "(no stdout yet)");
-      const errRaw = errSlice.text || "";
-      const outCompact = raw || stdoutOffset > 0 ? { compacted: false, text: outRaw } : compactLogSafe(outRaw, { maxChars: 6000 });
-      const errCompact = raw || stderrOffset > 0 ? { compacted: false, text: errRaw } : compactLogSafe(errRaw, { maxChars: 3000 });
-
-      let gitChanges = null;
-      if (task.status !== "running" && task.cwd && fs.existsSync(path.join(task.cwd, ".git"))) {
-        try {
-          const { stdout } = await execFileAsync("git", ["-C", task.cwd, "status", "--short"], { timeout: 5000 });
-          const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
-          gitChanges = lines.length ? lines.slice(0, 20) : [];
-        } catch {}
-      }
-
-      return {
-        content: [{
-          type: "text",
-          text: JSON.stringify({
-            id: task.id,
-            status: task.status,
-            waitedSec: Math.round((Date.now() - started) / 1000),
-            ...(typeof sendInput === "string" ? { inputSent } : {}),
-            cwd: task.cwd,
-            startedAt: task.startedAt,
-            finishedAt: task.finishedAt,
-            exitCode: task.exitCode,
-            nextStdoutOffset: outSlice.nextOffset,
-            nextStderrOffset: errSlice.nextOffset,
-            compacted: Boolean(outCompact.compacted || errCompact.compacted),
-            output: outCompact.text,
-            errors: errCompact.text,
-            ...(gitChanges !== null ? { gitChanges } : {})
-          }, null, 2)
-        }]
-      };
-    }
-  );
-
-  // 39. Safe filesystem management (move / copy / delete with trash backup / mkdir)
-  server.tool(
-    "fs_manage",
-    "Safely move, copy, delete (to hub trash by default), mkdir, restore_backup, or list_checkpoints / restore_checkpoint.",
-    {
-      action: z.enum(["move", "copy", "delete", "mkdir", "restore_backup", "list_checkpoints", "restore_checkpoint"]),
-      sourcePath: z.string().optional().describe("Absolute source path (directory for mkdir; backupPath for restore_backup)"),
-      destPath: z.string().optional().describe("Destination (required for move/copy; optional for restore_backup, defaults to original file)"),
-      checkpointId: z.string().optional().describe("Checkpoint ID for action='restore_checkpoint'"),
-      overwrite: z.boolean().optional().default(false),
-      backupOnDelete: z.boolean().optional().default(true).describe("When action='delete', move to hub trash directory instead of permanent unlink")
-    },
-    async ({ action, sourcePath, destPath, checkpointId, overwrite, backupOnDelete }) => {
-      audit("fs_manage", { action, sourcePath, destPath, checkpointId, overwrite, backupOnDelete });
-      try {
-        if (action === "list_checkpoints") {
-          return { content: [{ type: "text", text: JSON.stringify({ checkpoints: checkpointStore.listCheckpoints({ limit: 20 }) }, null, 2) }] };
-        }
-        if (action === "restore_checkpoint") {
-          const cpRes = checkpointStore.restoreCheckpoint(checkpointId);
-          return { content: [{ type: "text", text: JSON.stringify(cpRes, null, 2) }] };
-        }
-        if (!sourcePath) throw new Error("sourcePath is required for this fs_manage action.");
-        const res = fsManageSafe({
-          action,
-          sourcePath,
-          destPath,
-          overwrite,
-          backupOnDelete,
-          trashDir: TRASH_DIR,
-          resolvePathSafe
-        });
-        return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
-      } catch (err) {
-        return { content: [{ type: "text", text: `[fs_manage error] ${err?.message || err}` }], isError: true };
-      }
-    }
-  );
-
-  // 40. External stdio MCP Hub Aggregator (Catalog / Direct / Scan)
-  server.tool(
-    "mcp_hub",
-    "Aggregate external local stdio MCP servers configured in config.json -> externalMcpServers. Supports 'list_servers', 'scan' (discover IDE MCPs), 'search' (find tools in catalog mode), 'call' (invoke an external MCP tool), and 'reconnect'.",
-    {
-      action: z.enum(["list_servers", "scan", "search", "call", "reconnect"]).default("list_servers"),
-      query: z.string().optional().describe("Search query for action='search'"),
-      server: z.string().optional().describe("External MCP server ID (required for action='call', optional for 'search'/'reconnect')"),
-      tool: z.string().optional().describe("Tool name on external MCP server (required for action='call')"),
-      arguments: z.record(z.string(), z.any()).optional().describe("Arguments object for action='call'"),
-      limit: z.number().int().min(1).max(50).optional().default(20)
-    },
-    async ({ action, query, server: srvId, tool, arguments: toolArgs, limit }) => {
-      audit("mcp_hub", { action, server: srvId || null, tool: tool || null, query: query?.slice(0, 60) });
-      try {
-        if (action === "list_servers") {
-          return { content: [{ type: "text", text: JSON.stringify({ servers: mcpHub.listServers() }, null, 2) }] };
-        }
-        if (action === "scan") {
-          return { content: [{ type: "text", text: JSON.stringify({ discovered: scanLocalMcpConfigs() }, null, 2) }] };
-        }
-        if (action === "search") {
-          const res = await mcpHub.searchTools({ query, server: srvId, limit });
-          return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
-        }
-        if (action === "call") {
-          return await mcpHub.callTool({ server: srvId, tool, arguments: toolArgs });
-        }
-        if (action === "reconnect") {
-          const res = await mcpHub.reconnect(srvId);
-          return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
-        }
-        throw new Error(`Unsupported mcp_hub action: ${action}`);
-      } catch (err) {
-        return { content: [{ type: "text", text: `[mcp_hub error] ${err?.message || err}` }], isError: true };
-      }
-    }
-  );
 
   // 40. Structured Git write operations (add / commit / push / pull / stash / checkout / branch)
   server.tool(
@@ -4013,41 +2780,6 @@ function createMcpServer(requestContext = {}) {
     }
   );
 
-  // 42. Extended CUA-Driver 0.73.1+ Desktop, Diagnostics & Visual Control
-  server.tool(
-    "desktop_window_control",
-    "Extended cua-driver 0.73.1+ control: window/app ops, cursor/zoom/page, accessibility tree, diagnostics (health_report, verify_state, check_permissions), visual regions, recording/replay, cua run_script.",
-    {
-      action: z.enum([
-        "set_window_frame",
-        "launch_app",
-        "kill_app",
-        "list_apps",
-        "invoke_menu",
-        "set_value",
-        "move_cursor",
-        "get_cursor_position",
-        "get_screen_size",
-        "zoom",
-        "page",
-        "get_accessibility_tree",
-        "health_report",
-        "verify_state",
-        "check_permissions",
-        "parse_visual_regions",
-        "start_recording",
-        "stop_recording",
-        "get_recording_state",
-        "replay_trajectory",
-        "run_script"
-      ]),
-      args: z.record(z.string(), z.any()).optional().default({}).describe("Arguments passed directly to cua-driver")
-    },
-    async ({ action, args }) => {
-      audit("desktop_window_control", { action });
-      return await callCuaTool(action, args || {}, 60000);
-    }
-  );
 
   // 43. Batch structural outline across up to 40 files (Antigravity quick_outline parity)
   server.tool(
@@ -4155,6 +2887,7 @@ function createMcpServer(requestContext = {}) {
     }
   );
 
+
   // Central MCP middleware:
   // 1) Trim per-tool JSON-Schema $schema boilerplate from tools/list
   // 2) Wrap tools/call for OS capability guard, Read-Only / Disable-Shell policy, Secret Shield redaction & structured JSONL audit
@@ -4168,12 +2901,14 @@ function createMcpServer(requestContext = {}) {
   const READ_ONLY_ANNOTATION_TOOLS = new Set([
     "list_dir", "read_file", "find_files", "grep_search", "code_outline",
     "batch_read", "batch_outline", "batch_search", "project_bootstrap", "git_inspect",
+    "system_inspect",
     "list_antigravity_conversations", "read_conversation_transcript",
     "get_task_status", "list_tasks",
     "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state"
   ]);
   const NON_DESTRUCTIVE_MIXED_TOOLS = new Set([
     "run_checks", "project_diagnostics", "local_memory", "wait_task", "mcp_hub",
+    "run_pipeline", "terminal_session", "browser_ask_user",
     "desktop_bring_to_front", "desktop_clipboard",
     "desktop_ocr_find", "desktop_find_image", "vision_inspect"
   ]);
@@ -4203,10 +2938,18 @@ function createMcpServer(requestContext = {}) {
       handlers.set("tools/call", async (request, extra) => {
         syncConfigFromDiskIfChanged();
         const toolName = String(request?.params?.name || "");
-        const toolArgs = (request?.params?.arguments && typeof request.params.arguments === "object")
+        const toolArgs = (request?.params?.arguments && typeof request.params.arguments === "object" && !Array.isArray(request.params.arguments))
           ? request.params.arguments
           : {};
         const t0 = Date.now();
+
+        if (!registeredToolNames.includes(toolName)) {
+          const suggestions = suggestClosestTools(toolName, registeredToolNames, 3);
+          const hint = suggestions.length ? ` Did you mean: ${suggestions.join(", ")}?` : "";
+          const msg = `Unknown tool "${toolName}".${hint}`;
+          auditLogger.log(toolName || "(empty)", { unknownTool: true, suggestions }, { ok: false, durationMs: Date.now() - t0, principal: requestPrincipal });
+          return { content: [{ type: "text", text: msg }], isError: true };
+        }
 
         if (!IS_WIN && WINDOWS_ONLY_OCR_TOOLS.has(toolName) && !(toolName === "desktop_ocr_find" && toolArgs?.imagePath)) {
           const msg = `[Platform capability] "${toolName}" uses Windows WinRT OCR / .NET imaging and requires Windows 10/11. All code, search, shell, script, multi-agent dispatch, DevTools browser, OAuth 2.1, and memory tools work natively on ${process.platform}.`;
@@ -4220,18 +2963,32 @@ function createMcpServer(requestContext = {}) {
         }
 
         const policyCheck = evaluateToolPolicy(toolName, toolArgs, {
-          readOnlyMode: Boolean(config.readOnlyMode),
-          disableShell: Boolean(config.disableShell),
-          securityProfile: config.securityProfile || "power",
-          pauseWrites: Boolean(config.pauseWrites)
+          readOnlyMode: Boolean(config.readOnlyMode || requestPolicyOverrides.readOnlyMode),
+          disableShell: Boolean(config.disableShell || requestPolicyOverrides.disableShell),
+          securityProfile: requestPolicyOverrides.securityProfile || config.securityProfile || "power",
+          pauseWrites: Boolean(config.pauseWrites || requestPolicyOverrides.pauseWrites)
         });
         if (!policyCheck.allowed) {
           auditLogger.log(toolName, { blocked: policyCheck.reason }, { ok: false, durationMs: Date.now() - t0, blockedBy: "policy", principal: requestPrincipal });
           return { content: [{ type: "text", text: policyCheck.reason }], isError: true };
         }
 
+        const lockSlot = config.disableResourceLock ? null : resolveResourceLockSlot(toolName, toolArgs);
+        const lockLease = resourceLocker.acquire(lockSlot, requestClientId, toolName, {
+          stickyMs: Number(config.resourceLockStickyMs) || 15000
+        });
+        if (!lockLease.acquired) {
+          auditLogger.log(toolName, { lockSlot, owner: lockLease.owner, ownerTool: lockLease.ownerTool }, { ok: false, durationMs: Date.now() - t0, blockedBy: "resource_lock", principal: requestPrincipal });
+          return { content: [{ type: "text", text: lockLease.message }], isError: true };
+        }
+
         const callCtx = { toolName, detail: null };
-        const rawRes = await mcpCallContext.run(callCtx, () => origCall(request, extra));
+        let rawRes;
+        try {
+          rawRes = await mcpCallContext.run(callCtx, () => origCall(request, extra));
+        } finally {
+          lockLease.release();
+        }
         const shieldOn = config.secretShield !== false;
         const { result, redactedCount } = redactMcpToolResult(rawRes, { enabled: shieldOn });
         auditLogger.log(toolName, callCtx.detail ?? { argKeys: Object.keys(toolArgs).slice(0, 12) }, {
@@ -4240,6 +2997,74 @@ function createMcpServer(requestContext = {}) {
           redactedCount,
           principal: requestPrincipal
         });
+
+        // Collapse multiple text blocks from underlying tools/bridges into one single text block so clients displaying only the last text block never drop prior content
+        if (Array.isArray(result?.content)) {
+          let textBlockCount = 0;
+          for (const b of result.content) {
+            if (b?.type === "text" && typeof b.text === "string") textBlockCount++;
+          }
+          if (textBlockCount > 1) {
+            const parts = [];
+            const others = [];
+            for (const b of result.content) {
+              if (b?.type === "text" && typeof b.text === "string") {
+                if (b.text.length > 0) parts.push(b.text);
+              } else if (b) {
+                others.push(b);
+              }
+            }
+            result.content = [
+              ...(parts.length ? [{ type: "text", text: parts.join("\n\n") }] : []),
+              ...others
+            ];
+          }
+        }
+
+        if (config.sharedMemorySync !== false) {
+          try {
+            const actionLower = String(toolArgs?.action || "").toLowerCase();
+            if (!result?.isError) {
+              if ((toolName === "local_memory" && actionLower === "read") || toolName === "project_bootstrap") {
+                memorySync.markClientSynced(requestClientId);
+              } else {
+                const handoffSummary = summarizeToolHandoff(toolName, toolArgs);
+                if (handoffSummary) {
+                  memorySync.recordHandoff({ clientId: requestClientId, toolName, summary: handoffSummary });
+                }
+              }
+            }
+            if (!extra?.__hubInternal && !(toolName === "local_memory" && actionLower === "read")) {
+              const syncNote = memorySync.consumeDeltaForClient(requestClientId);
+              if (syncNote && Array.isArray(result?.content)) {
+                const firstIdx = result.content.findIndex((b) => b?.type === "text" && typeof b.text === "string");
+                if (firstIdx >= 0) {
+                  const txt = result.content[firstIdx].text;
+                  const trimmed = txt.trim();
+                  let mergedText = `${txt}\n\n${syncNote}`;
+                  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                    try {
+                      const obj = JSON.parse(trimmed);
+                      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+                        mergedText = JSON.stringify({ ...obj, _sharedMemorySync: syncNote }, null, 2);
+                      }
+                    } catch {}
+                  } else if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                    mergedText = null;
+                  }
+                  if (mergedText !== null) {
+                    result.content = result.content.map((b, idx) => (idx === firstIdx ? { ...b, text: mergedText } : b));
+                  } else {
+                    result.content = [...result.content, { type: "text", text: syncNote }];
+                  }
+                } else {
+                  result.content = [...result.content, { type: "text", text: syncNote }];
+                }
+              }
+            }
+          } catch {}
+        }
+
         return result;
       });
     }
@@ -4278,6 +3103,9 @@ function getClientIp(req) {
 
 function isAuthRateLimited(ip) {
   const now = Date.now();
+  if (now - globalAuthFail.windowStart <= AUTH_FAIL_WINDOW_MS && globalAuthFail.count > AUTH_FAIL_GLOBAL_MAX) {
+    return true;
+  }
   const rec = authFailMap.get(ip);
   if (!rec) return false;
   if (now - rec.windowStart > AUTH_FAIL_WINDOW_MS) {
@@ -4313,13 +3141,86 @@ function recordAuthFailure(ip) {
   return rec.count > AUTH_FAIL_MAX || globalAuthFail.count > AUTH_FAIL_GLOBAL_MAX;
 }
 
-function isAuthorized(req, pathname) {
-  if (!timingSafeEqualStr(pathname, config.secretPath)) return false;
-  if (config.requireBearerHeader) {
-    const auth = req.headers["authorization"] || "";
-    if (!timingSafeEqualStr(auth, `Bearer ${config.bearerToken}`)) return false;
+function summarizeToolHandoff(toolName, args = {}) {
+  const action = String(args?.action || "").toLowerCase();
+  if (toolName === "edit_file" || toolName === "write_file") {
+    return args?.filePath ? String(args.filePath) : null;
   }
-  return true;
+  if (toolName === "batch_edit") {
+    const files = Array.isArray(args?.edits) ? args.edits.map((e) => e?.filePath || e?.path).filter(Boolean) : [];
+    return files.length ? `${files.slice(0, 4).join(", ")}${files.length > 4 ? ` (+${files.length - 4})` : ""}` : "multi-file edit";
+  }
+  if (toolName === "fs_manage" && ["mkdir", "copy", "move", "delete", "restore_backup"].includes(action)) {
+    return `${action} ${args?.targetPath || args?.sourcePath || args?.path || ""}`.trim();
+  }
+  if (toolName === "git_action") {
+    return `${action || "op"} in ${args?.repoDir || args?.cwd || DEFAULT_CWD}${args?.message ? ` ("${String(args.message).slice(0, 60)}")` : ""}`;
+  }
+  if (toolName === "cocos_build") {
+    return `platform=${args?.platform || "default"} project=${args?.projectPath || ""}`.trim();
+  }
+  if (toolName === "dispatch_agent" && (action === "run" || !action)) {
+    return `agent=${args?.agent || "auto"} cwd=${args?.cwd || DEFAULT_CWD}`;
+  }
+  if (toolName === "dispatch_antigravity" || toolName === "dispatch_gemini_cli") {
+    return `cwd=${args?.cwd || DEFAULT_CWD} prompt="${String(args?.prompt || "").slice(0, 70)}"`;
+  }
+  if (toolName === "local_memory" && action === "append") {
+    return `appended shared note (${String(args?.entry || "").slice(0, 80)})`;
+  }
+  return null;
+}
+
+function resolveAuthorizedClient(req, pathname) {
+  const authHeader = req.headers["authorization"] || "";
+  const clientPaths = (config.clientPaths && typeof config.clientPaths === "object") ? config.clientPaths : null;
+  let matched = null;
+
+  if (clientPaths) {
+    for (const [rawId, entry] of Object.entries(clientPaths)) {
+      const clientId = String(rawId || "").trim();
+      if (!clientId) continue;
+      const clientPath = typeof entry === "string" ? entry : (entry && typeof entry.path === "string" ? entry.path : "");
+      if (!clientPath) continue;
+      const pathOk = timingSafeEqualStr(pathname, clientPath);
+      if (pathOk && !matched) {
+        const expectedBearer = (typeof entry === "object" && entry?.bearerToken) ? entry.bearerToken : config.bearerToken;
+        const needBearer = (typeof entry === "object" && typeof entry?.requireBearerHeader === "boolean")
+          ? entry.requireBearerHeader
+          : Boolean(config.requireBearerHeader);
+        if (!needBearer || timingSafeEqualStr(authHeader, `Bearer ${expectedBearer}`)) {
+          matched = {
+            authorized: true,
+            clientId,
+            principal: `client:${clientId}`,
+            policyOverrides: (typeof entry === "object" && entry)
+              ? {
+                  readOnlyMode: Boolean(entry.readOnlyMode),
+                  disableShell: Boolean(entry.disableShell),
+                  ...(entry.securityProfile ? { securityProfile: String(entry.securityProfile) } : {}),
+                  ...(entry.pauseWrites !== undefined ? { pauseWrites: Boolean(entry.pauseWrites) } : {}),
+                  ...(Array.isArray(entry.enabledToolGroups) ? { enabledToolGroups: entry.enabledToolGroups } : {})
+                }
+              : {}
+          };
+        }
+      }
+    }
+  }
+
+  if (matched) return matched;
+
+  if (timingSafeEqualStr(pathname, config.secretPath)) {
+    if (!config.requireBearerHeader || timingSafeEqualStr(authHeader, `Bearer ${config.bearerToken}`)) {
+      return {
+        authorized: true,
+        clientId: "legacy",
+        principal: "legacy:secretPath",
+        policyOverrides: {}
+      };
+    }
+  }
+  return { authorized: false, clientId: null, principal: null, policyOverrides: {} };
 }
 
 function resolveEffectiveAuthMode(cfg = config) {
@@ -4330,6 +3231,18 @@ const httpServer = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
   syncConfigFromDiskIfChanged();
   const authMode = resolveEffectiveAuthMode(config);
+
+  const corsApplied = applyCorsHeaders(req, res, config.allowedOrigins || []);
+  if (req.method === "OPTIONS") {
+    if (corsApplied) {
+      res.writeHead(204);
+      res.end();
+    } else {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Origin not allowed" }));
+    }
+    return;
+  }
 
   if (url.pathname === "/health" && req.method === "GET") {
     const mcpPort = config.port || 28790;
@@ -4346,6 +3259,11 @@ const httpServer = http.createServer(async (req, res) => {
       disableShell: Boolean(config.disableShell),
       securityProfile: config.securityProfile || "power",
       pauseWrites: Boolean(config.pauseWrites),
+      enabledToolGroups: normalizeToolGroups(config.enabledToolGroups) || ALL_TOOL_GROUP_NAMES,
+      cuaSocket: getCuaStatus().attachedSocket || null,
+      multiClientCount: (config.clientPaths && typeof config.clientPaths === "object") ? Object.keys(config.clientPaths).length : 0,
+      sharedMemorySync: config.sharedMemorySync !== false,
+      activeLocks: resourceLocker.getLocks(),
       adminPort: config.disableAdminConsole ? null : (config.adminPort || (mcpPort + 1))
     }));
     return;
@@ -4381,15 +3299,34 @@ const httpServer = http.createServer(async (req, res) => {
     }
   }
 
+  let effectivePathname = url.pathname;
+  let openApiSubRoute = null;
+  if (effectivePathname.endsWith("/openapi.json") && effectivePathname.length > "/openapi.json".length) {
+    effectivePathname = effectivePathname.slice(0, -"/openapi.json".length);
+    openApiSubRoute = { kind: "spec" };
+  } else {
+    const restIdx = effectivePathname.lastIndexOf("/rest/");
+    if (restIdx > 0) {
+      const restTool = effectivePathname.slice(restIdx + "/rest/".length).trim();
+      if (restTool && /^[a-zA-Z0-9_-]{1,80}$/.test(restTool)) {
+        effectivePathname = effectivePathname.slice(0, restIdx);
+        openApiSubRoute = { kind: "call", toolName: restTool };
+      }
+    }
+  }
+
   let requestPrincipal = null;
+  let requestClientId = "legacy";
+  let requestPolicyOverrides = {};
   if (authMode === "oauth2") {
-    if (url.pathname === "/mcp") {
+    if (effectivePathname === "/mcp") {
       const oauthCheck = oauth2.verifyBearerToken(req.headers["authorization"]);
       if (!oauthCheck.ok) {
         recordAuthFailure(clientIp);
         oauth2.sendWwwAuthenticate401(req, res, oauthCheck.expired ? "Access token expired" : "Bearer access token required");
         return;
       }
+      requestClientId = String(oauthCheck.client_name || oauthCheck.client_id || "oauth").toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32);
       requestPrincipal = `oauth:${oauthCheck.client_name || oauthCheck.client_id}`;
     } else {
       const limited = recordAuthFailure(clientIp);
@@ -4400,15 +3337,128 @@ const httpServer = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: limited ? "Too Many Requests" : "Forbidden" }));
       return;
     }
-  } else if (isAuthorized(req, url.pathname)) {
-    requestPrincipal = "legacy:secretPath";
   } else {
-    const limited = recordAuthFailure(clientIp);
-    res.writeHead(
-      limited ? 429 : 403,
-      limited ? { "Content-Type": "application/json", "Retry-After": "60" } : { "Content-Type": "application/json" }
-    );
-    res.end(JSON.stringify({ error: limited ? "Too Many Requests" : "Forbidden" }));
+    const authRes = resolveAuthorizedClient(req, effectivePathname);
+    if (authRes.authorized) {
+      requestPrincipal = authRes.principal;
+      requestClientId = authRes.clientId;
+      requestPolicyOverrides = authRes.policyOverrides;
+    } else {
+      const limited = recordAuthFailure(clientIp);
+      res.writeHead(
+        limited ? 429 : 403,
+        limited ? { "Content-Type": "application/json", "Retry-After": "60" } : { "Content-Type": "application/json" }
+      );
+      res.end(JSON.stringify({ error: limited ? "Too Many Requests" : "Forbidden" }));
+      return;
+    }
+  }
+
+  // OpenAPI 3.1 facade: GET <authorizedBase>/openapi.json & POST <authorizedBase>/rest/<toolName>
+  if (openApiSubRoute?.kind === "spec" && req.method === "GET") {
+    const reqGroupsRaw = url.searchParams.get("groups");
+    let specOverrides = { ...requestPolicyOverrides };
+    let emptyIntersection = false;
+    if (reqGroupsRaw && reqGroupsRaw.trim()) {
+      const requested = normalizeToolGroups(reqGroupsRaw.split(","));
+      const baseAllowed = normalizeToolGroups(requestPolicyOverrides.enabledToolGroups ?? config.enabledToolGroups);
+      if (!requested) {
+        emptyIntersection = true;
+      } else if (baseAllowed) {
+        const inter = requested.filter((g) => baseAllowed.includes(g));
+        if (!inter.length) emptyIntersection = true;
+        else specOverrides.enabledToolGroups = inter;
+      } else {
+        specOverrides.enabledToolGroups = requested;
+      }
+    }
+    const server = createMcpServer({
+      principal: requestPrincipal,
+      clientId: requestClientId,
+      policyOverrides: specOverrides
+    });
+    try {
+      const listHandler = server.server?._requestHandlers?.get("tools/list");
+      const listRes = emptyIntersection
+        ? { tools: [] }
+        : (typeof listHandler === "function" ? await listHandler({ method: "tools/list", params: {} }, {}) : { tools: [] });
+      const host = String(req.headers.host || config.publicDomain || `127.0.0.1:${config.port || 28790}`).trim();
+      const isLoopbackReq = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host);
+      const rawProto = String(req.headers["x-forwarded-proto"] || (isLoopbackReq ? "http" : (config.publicDomain ? "https" : "http"))).split(",")[0].trim().toLowerCase();
+      const proto = (rawProto === "https" || rawProto === "http") ? rawProto : "https";
+      const maxOps = Number(url.searchParams.get("maxOps") || 30);
+      const spec = buildOpenApiSpec({
+        tools: listRes?.tools || [],
+        serverUrl: `${proto}://${host}${effectivePathname}/rest`,
+        version: HUB_VERSION,
+        maxOps
+      });
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(spec, null, 2));
+    } finally {
+      server.close().catch(() => {});
+    }
+    return;
+  }
+
+  if (openApiSubRoute?.kind === "call" && req.method === "POST") {
+    const MAX_BODY_BYTES = 10 * 1024 * 1024;
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      for await (const chunk of req) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Payload Too Large (max 10MB)" }));
+          return;
+        }
+        chunks.push(chunk);
+      }
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Request stream error" }));
+      return;
+    }
+    let body = {};
+    const rawStr = Buffer.concat(chunks).toString("utf8").trim();
+    if (rawStr) {
+      try { body = JSON.parse(rawStr); } catch {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
+        return;
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "JSON body must be an object" }));
+        return;
+      }
+    }
+    const server = createMcpServer({
+      principal: requestPrincipal,
+      clientId: requestClientId,
+      policyOverrides: requestPolicyOverrides
+    });
+    try {
+      const callHandler = server.server?._requestHandlers?.get("tools/call");
+      const out = await callHandler({ method: "tools/call", params: { name: openApiSubRoute.toolName, arguments: body || {} } }, {});
+      const text = (out?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+      const status = out?.isError ? (text.includes("423 Locked") ? 423 : 400) : 200;
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ok: !out?.isError, tool: openApiSubRoute.toolName, text, content: out?.content || [] }));
+    } catch (err) {
+      audit("openapi_rest_error", err?.message || String(err), { ok: false });
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Internal tool execution error" }));
+    } finally {
+      server.close().catch(() => {});
+    }
+    return;
+  }
+
+  if (openApiSubRoute) {
+    res.writeHead(405, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Method Not Allowed for OpenAPI/REST route" }));
     return;
   }
 
@@ -4443,7 +3493,11 @@ const httpServer = http.createServer(async (req, res) => {
       return;
     }
 
-    const server = createMcpServer({ principal: requestPrincipal });
+    const server = createMcpServer({
+      principal: requestPrincipal,
+      clientId: requestClientId,
+      policyOverrides: requestPolicyOverrides
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       transport.close().catch(() => {});
@@ -4487,6 +3541,8 @@ process.on("uncaughtException", (err) => {
   try { audit("uncaught_exception", err?.message || String(err)); } catch {}
   if (fatalExiting) return;
   fatalExiting = true;
+  try { mcpHub.closeAll(); } catch {}
+  try { terminalSessions.closeAll(); } catch {}
   try { closeCuaBridge(); } catch {}
   try { closeDevtoolsBridge(); } catch {}
   process.exit(1);
@@ -4521,6 +3577,7 @@ if (IS_STDIO_MODE) {
       console.log(`[gemini-local-master-hub] Listening on http://${listenHost}:${listenPort}${maskSecretPath(config.secretPath)} (SecretPath direct mode)`);
     }
     console.log(`[gemini-local-master-hub] Health check: http://${listenHost}:${listenPort}/health`);
+    mcpHub.warmDirectServers().catch(() => {});
   });
   if (!config.disableAdminConsole) {
     const adminPort = config.adminPort || (listenPort + 1);
@@ -4532,8 +3589,20 @@ if (IS_STDIO_MODE) {
       getConfig: () => config,
       updateConfig: updateConfigLive,
       rotateSecretPath: () => {
+        const prevSecretPath = config.secretPath;
         const nextSecretPath = `/mcp-${crypto.randomBytes(16).toString("hex")}`;
-        updateConfigLive({ secretPath: nextSecretPath });
+        const patch = { secretPath: nextSecretPath };
+        if (config.clientPaths && typeof config.clientPaths === "object" && config.clientPaths.gemini) {
+          const curGemini = config.clientPaths.gemini;
+          const curGeminiPath = typeof curGemini === "string" ? curGemini : curGemini?.path;
+          if (curGeminiPath === prevSecretPath) {
+            patch.clientPaths = {
+              ...config.clientPaths,
+              gemini: typeof curGemini === "string" ? nextSecretPath : { ...curGemini, path: nextSecretPath }
+            };
+          }
+        }
+        updateConfigLive(patch);
         const urlFile = path.join(DATA_DIR, "current-public-url.txt");
         if (fs.existsSync(urlFile)) {
           try {
@@ -4558,10 +3627,27 @@ if (IS_STDIO_MODE) {
         updateConfigLive({ agents: curAgents });
       },
       readAuditRecent: (opts) => auditLogger.readRecent(opts),
+      getMetrics: () => computeToolMetrics({ dataDir: DATA_DIR }),
+      validatePolicyPatch: (patch, cur) => validatePolicyPatch(patch, cur),
       getCheckpoints: (limit) => checkpointStore.listCheckpoints({ limit }),
       restoreCheckpoint: (id) => checkpointStore.restoreCheckpoint(id),
       getMcpHubStatus: () => mcpHub.listServers(),
       scanMcpHub: () => scanLocalMcpConfigs(),
+      reconnectMcpHub: (id) => mcpHub.reconnect(id),
+      toolGroupsCatalog: TOOL_GROUPS,
+      getClientsState: () => {
+        const raw = (config.clientPaths && typeof config.clientPaths === "object") ? config.clientPaths : {};
+        const clients = Object.entries(raw).map(([id, entry]) => ({
+          id,
+          readOnlyMode: Boolean(typeof entry === "object" && entry?.readOnlyMode),
+          disableShell: Boolean(typeof entry === "object" && entry?.disableShell),
+          securityProfile: (typeof entry === "object" && entry?.securityProfile) || null,
+          pauseWrites: Boolean(typeof entry === "object" && entry?.pauseWrites),
+          enabledToolGroups: (typeof entry === "object" && Array.isArray(entry?.enabledToolGroups)) ? entry.enabledToolGroups : null
+        }));
+        return { clients, activeLocks: resourceLocker.getLocks() };
+      },
+      releaseLock: (slot) => resourceLocker.forceRelease(slot),
       maskSecretPath
     });
   }
@@ -4571,6 +3657,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     try { adminConsoleHandle?.close(); } catch {}
     try { mcpHub.closeAll(); } catch {}
+    try { terminalSessions.closeAll(); } catch {}
     closeCuaBridge();
     closeDevtoolsBridge();
     process.exit(0);

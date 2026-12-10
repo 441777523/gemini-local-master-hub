@@ -1,8 +1,24 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+function killChildTreeBestEffort(pid) {
+  if (!pid || !Number.isFinite(Number(pid))) return;
+  if (process.platform === "win32") {
+    execFile("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, () => {});
+  } else {
+    try { process.kill(-Number(pid), "SIGKILL"); } catch {}
+    try { process.kill(Number(pid), "SIGKILL"); } catch {}
+  }
+}
+
+function isSelfRecursiveCommand(command, args = []) {
+  const joined = `${String(command || "")} ${(args || []).join(" ")}`.toLowerCase();
+  return /gemini-local-master-hub|gemini-hub[\\/](?:server|run-all)\.mjs/i.test(joined);
+}
 
 const STRIP_ENV_PREFIXES = [
   "GEMINI_HUB_",
@@ -28,6 +44,8 @@ function sanitizeChildEnv(extraEnv = {}) {
   for (const [k, v] of Object.entries(extraEnv || {})) {
     if (v !== undefined && v !== null) out[k] = String(v);
   }
+  const nextDepth = (Number(process.env.GEMINI_HUB_DEPTH) || 0) + 1;
+  out.GEMINI_HUB_DEPTH = String(nextDepth);
   return out;
 }
 
@@ -109,6 +127,15 @@ export function createMcpHubManager({
     return runtimes.get(id);
   }
 
+  function recordCrash(rt) {
+    const now = Date.now();
+    rt.crashes = rt.crashes.filter((t) => now - t < 300_000);
+    rt.crashes.push(now);
+    if (rt.crashes.length >= 3) {
+      rt.circuitUntil = now + 300_000;
+    }
+  }
+
   function closeRuntime(id) {
     const rt = runtimes.get(id);
     if (!rt) return;
@@ -117,10 +144,14 @@ export function createMcpHubManager({
       rt.idleTimer = null;
     }
     const tr = rt.transport;
+    const childPid = tr?._process?.pid || tr?.pid || null;
     rt.client = null;
     rt.transport = null;
     if (tr) {
       tr.close().catch(() => {});
+    }
+    if (childPid) {
+      setTimeout(() => killChildTreeBestEffort(childPid), 350).unref();
     }
   }
 
@@ -143,6 +174,9 @@ export function createMcpHubManager({
     const cfg = all[id];
     if (!cfg) throw new Error(`External MCP server not configured: "${id}"`);
     if (!cfg.enabled) throw new Error(`External MCP server "${id}" is disabled`);
+    if ((Number(process.env.GEMINI_HUB_DEPTH) || 0) >= 1 || isSelfRecursiveCommand(cfg.command, cfg.args)) {
+      throw new Error(`Blocked recursive external MCP launch for "${id}" (self-nesting guard).`);
+    }
 
     const rt = getOrCreateRuntime(id);
     if (rt.circuitUntil > Date.now()) {
@@ -169,12 +203,7 @@ export function createMcpHubManager({
         if (rt.transport === transport) {
           rt.client = null;
           rt.transport = null;
-          const now = Date.now();
-          rt.crashes = rt.crashes.filter((t) => now - t < 300_000);
-          rt.crashes.push(now);
-          if (rt.crashes.length >= 3) {
-            rt.circuitUntil = now + 300_000;
-          }
+          recordCrash(rt);
         }
       };
       transport.onerror = () => {};
@@ -188,7 +217,10 @@ export function createMcpHubManager({
         touchIdleTimer(id, cfg);
         return rt;
       } catch (err) {
+        const failedPid = transport?._process?.pid || transport?.pid || null;
         transport.close().catch(() => {});
+        if (failedPid) setTimeout(() => killChildTreeBestEffort(failedPid), 200).unref();
+        recordCrash(rt);
         throw new Error(`Failed to connect external MCP "${id}": ${err?.message || err}`);
       }
     })();
@@ -243,7 +275,8 @@ export function createMcpHubManager({
       undefined,
       { timeout: timeoutMs }
     );
-    touchIdleTimer(server, getNormalizedConfig()[server]);
+    const latestCfg = getNormalizedConfig()[server];
+    if (latestCfg) touchIdleTimer(server, latestCfg);
 
     const content = Array.isArray(res?.content) ? res.content : [];
     let totalChars = 0;
@@ -260,8 +293,16 @@ export function createMcpHubManager({
       return block;
     });
 
+    if (!safeContent.length) {
+      let fallbackTxt = redactText(JSON.stringify(res ?? {}));
+      if (fallbackTxt.length > maxOutputChars) {
+        fallbackTxt = fallbackTxt.slice(0, maxOutputChars) + `\n... [truncated at ${maxOutputChars} chars by mcp_hub]`;
+      }
+      safeContent.push({ type: "text", text: fallbackTxt });
+    }
+
     return {
-      content: safeContent.length ? safeContent : [{ type: "text", text: JSON.stringify(res) }],
+      content: safeContent,
       ...(res?.isError ? { isError: true } : {})
     };
   }
@@ -298,9 +339,49 @@ export function createMcpHubManager({
     return Promise.resolve({ reconnected: true });
   }
 
+  function sanitizeToolSegment(s) {
+    return String(s || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "x";
+  }
+
+  function getDirectTools() {
+    const all = getNormalizedConfig();
+    const out = [];
+    for (const cfg of Object.values(all)) {
+      if (!cfg.enabled || cfg.mode !== "direct") continue;
+      const rt = runtimes.get(cfg.id);
+      if (!rt || !Array.isArray(rt.tools) || !rt.tools.length) continue;
+      for (const t of rt.tools) {
+        if (!t?.name) continue;
+        out.push({
+          mcpName: `mcp_ext_${sanitizeToolSegment(cfg.id)}__${sanitizeToolSegment(t.name)}`,
+          server: cfg.id,
+          tool: t.name,
+          description: `[External MCP: ${cfg.id}] ${String(t.description || t.name).slice(0, 260)}`,
+          inputSchema: t.inputSchema || { type: "object", properties: {} }
+        });
+      }
+    }
+    return out;
+  }
+
+  async function warmDirectServers() {
+    const all = getNormalizedConfig();
+    const directIds = Object.values(all).filter((s) => s.enabled && s.mode === "direct").map((s) => s.id);
+    const results = [];
+    for (const id of directIds) {
+      try {
+        const rt = await ensureConnected(id);
+        results.push({ id, ok: true, toolCount: rt.tools.length });
+      } catch (err) {
+        results.push({ id, ok: false, error: err?.message || String(err) });
+      }
+    }
+    return results;
+  }
+
   function closeAll() {
     for (const id of [...runtimes.keys()]) closeRuntime(id);
   }
 
-  return { listServers, searchTools, callTool, reconnect, closeAll, scanLocalMcpConfigs };
+  return { listServers, searchTools, callTool, reconnect, closeAll, scanLocalMcpConfigs, getDirectTools, warmDirectServers };
 }

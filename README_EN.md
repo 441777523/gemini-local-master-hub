@@ -4,9 +4,9 @@
 
 # Gemini Local Master Hub
 
-**Turn Gemini Web & Desktop into an Antigravity-Grade Local Coding Agent & Cross-Platform Master Hub**
+**One Cross-Platform Local Master Hub for Every Cloud AI — Gemini, Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI & Any MCP / OpenAPI Client**
 
-*Windows / macOS / Linux · 48 Local Tools · Zero-Domain Tailscale Funnel · Studio Admin UI · Multi-Agent Orchestrator*
+*Windows / macOS / Linux · 53 Tools (9 Selectable Groups) · Streamable HTTP + OpenAPI 3.1 + stdio · Multi-Client Anti-Collision · Declarative Pipelines · Persistent UTF-8 Terminal · Studio Admin UI*
 
 <p>
   <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
@@ -35,11 +35,11 @@
 
 ---
 
-> **Cross-platform (Windows / macOS / Linux) all-in-one local MCP hub (49 tools, `v1.8.1`) — featuring OAuth 2.1 + one-time local PIN approval, Secret Shield auto-redaction, Sensitive Path Guard, loopback-only Studio Admin Console (`:28791`), zero-domain Tailscale Funnel / Cloudflare Tunnel, pluggable user-selectable `dispatch_agent`, indentation-tolerant fuzzy edits & write receipts, dual-stack browser (`cua-driver 0.73.1+` & 33-action Chrome DevTools), and Windows GUI / WinRT OCR.**
+> **Universal cross-platform (Windows / macOS / Linux) local MCP & OpenAPI 3.1 Master Hub (`v2.0.0`, 53 tools across 9 groups) — turn Gemini (Web/Desktop/Mobile), Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI, Dify, or any cloud AI into an Antigravity-grade local engineering & desktop automation agent on one shared computer without collisions.**
 
-Out of the box, Gemini stays in the cloud — it cannot read your local codebase, run scripts or PowerShell commands, inspect live browser DevTools, control Windows desktop apps, or dispatch heavy tasks to local CLI agents.
+Out of the box, cloud AI products stay trapped in the cloud — they cannot read your local codebase, keep persistent interactive terminals/REPLs open, run multi-step local pipelines, inspect Chrome DevTools, control Windows desktop software, or coordinate multiple local CLI agents.
 
-**Gemini Local Master Hub (`v1.8.1`)** runs natively across **Windows, macOS, and Linux**, wrapping your local filesystem, native Node/Python script runner, cross-platform Shell, dual-stack browser bridges (`cua-driver 0.73.1+` + `chrome-devtools-mcp`), zero-dependency local vision (WinRT OCR + `.NET` C# template matching + Gemini Flash Vision), shared `MEMORY.md`, and **any local CLI agents you choose** (`Claude Code` / `Codex` / `Cline` / `DSH` / `Antigravity` / `Gemini CLI` / custom) into a single **Streamable HTTP & stdio MCP server** — exposed safely via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, no domain needed)** or **Cloudflare Tunnel**, governed by a **loopback-only Studio Admin Console (`:28791`)**.
+**Gemini Local Master Hub (`v2.0.0`)** runs natively across **Windows, macOS, and Linux** in a clean **23-module (`hub/lib/` + `hub/tools/`) architecture**, exposing **53 local tools across 9 selectable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json` + `/rest/<tool>`), and standard **`--stdio`** — reachable anywhere via **Tailscale Funnel (free permanent `*.ts.net` HTTPS, zero domain)**, **Cloudflare Tunnel**, or **`ngrok`**, and governed by a loopback-only **Studio Admin Console (`:28791`)** with **per-tool P95 latency metrics**.
 
 ---
 
@@ -47,7 +47,7 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 | Platform / Directory | Status & Rating | Highlights |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to latest `v1.8.1` |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` synced to **`v2.0.0`** |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **Live Automated Supply-Chain Audit (CodeQL + Dependabot)** | **`10/10`** across `Vulnerabilities`, `SAST`, `Security-Policy`, `Token-Permissions`, `Dependency-Update-Tool`, `Binary-Artifacts`, `Dangerous-Workflow`, and `License` |
@@ -55,17 +55,33 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## Supported Clients
-- **Gemini Web (`gemini.google.com`)**: ✅ Fully supported
-- **Gemini Desktop**: ✅ Fully supported
-- **Standard stdio MCP clients**: ✅ `npx -y gemini-local-master-hub --stdio`
-- **Mobile**:
-  - **Continue existing sessions**: Conversations started on Gemini Web/Desktop continue to work with MCP inside the **Gemini mobile app** ✅
-  - **Start a new MCP session on mobile**: Open **`gemini.google.com` in a mobile browser** to initiate new MCP-enabled chats.
+## Universal Cloud AI Compatibility Matrix
+
+One local hub simultaneously serves all your cloud AI products — each with its own isolated route (`clientPaths`), optional Bearer token, independent permission profile, per-client `enabledToolGroups` trimming, desktop/browser anti-collision lock, Chrome DevTools tab isolation, and cross-client shared memory handoff (`MEMORY.handoff.md`):
+
+| Cloud AI / Client | Protocol Used | Setup Highlights |
+| :--- | :--- | :--- |
+| **Gemini (Web / Desktop / Mobile)** | Remote MCP (Streamable HTTP) | SecretPath direct URL (`Custom apps`) or OAuth 2.1 + PIN; continue desktop chats in Gemini Mobile App or start new MCP chats in mobile browser |
+| **Meta Muse** | Remote MCP (Streamable HTTP) | Dedicated `clientPaths.muse` route with `[muse]` identity, anti-collision locks & DevTools tab binding |
+| **Today** | Remote MCP (Streamable HTTP) | Native HTTPS Streamable HTTP + optional per-client Bearer Token card (`requireBearerHeader: true`) |
+| **Manus Cue** | Remote MCP (Streamable HTTP) | Dedicated `clientPaths.cue` route; optionally trim via `enabledToolGroups` to save context tokens |
+| **Claude.ai (Web / Mobile) & ChatGPT (Developer Mode)** | Remote MCP (OAuth 2.1 + PIN or SecretPath) | Full RFC 9728/8414/7591 DCR + PKCE `S256` + one-time local PIN gate |
+| **ChatGPT Custom GPT Actions / Open WebUI / Dify / Coze** | Built-in **OpenAPI 3.1 REST** | Import `<authorizedBase>/openapi.json?groups=core,git,exec&maxOps=25` → calls `POST .../rest/<toolName>` with full security & audit middleware |
+| **Web Chat Extensions (e.g. MCP-SuperAssistant)** | Streamable HTTP + Explicit CORS | Add exact origin to `config.json -> allowedOrigins` (wildcards `*` blocked) |
+| **Local IDEs & Desktop Clients (Cursor / Claude Desktop / VS Code / Antigravity)** | Standard `--stdio` | `npx -y gemini-local-master-hub --stdio` (zero tunnel required) |
 
 ---
 
-## What's New in `v1.8.1` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v2.0.0` (Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **Universal Multi-Client Virtual Routes + Built-in OpenAPI 3.1 Facade + Explicit CORS** — Connect **Gemini, Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI & Dify** concurrently via isolated `clientPaths`, `GET <base>/openapi.json?groups=...&maxOps=30`, `POST <base>/rest/<tool>`, `createClientResourceLocker`, **DevTools Per-Client Tab Isolation**, and **Cross-Client Shared Memory Delta Sync**.
+- **53 Tools Across 9 Selectable Tool Groups (`enabledToolGroups`)** — Trim active tools globally or per client (`core`, `git`, `exec`, `agents`, `memory`, `desktop`, `browser`, `cocos`, `mcp_hub`) to cut context usage by 60%+ and respect client tool-count limits.
+- **Declarative Multi-Step Pipeline (`run_pipeline`, Tool #51)** — Safe Code Mode with zero `vm`/`eval`: chain 1–15 Hub tools in a single remote round-trip with `{{steps.<id>.json.field}}` interpolation, prototype-pollution protection, recursion guard, and exact `completedSteps`/`executedSteps`/`failedSteps` counts.
+- **Pure-Node Persistent Interactive Terminal (`terminal_session`, Tool #52)** — Keep stateful `powershell` (UTF-8 Base64-framed dot-sourced `*>&1` loop — zero CP936 mojibake, zero `#< CLIXML`, full `Write-Error`/`Write-Host`/native `stderr` fidelity), `bash`/Git Bash, `python` (UTF-8), and `node` REPL sessions alive across turns without native `node-pty`, with `expectRegex`, 600s idle reaper & process-tree cleanup.
+- **Zero-Shell System Inspector (`system_inspect`, Tool #50) & Human Handoff (`browser_ask_user`, Tool #53)** — 7 read-only hardware/disk/dir/file/toolchain/process/port/task actions (no shell needed), plus compliant desktop notifications when a browser flow requires manual 2FA/CAPTCHA/login.
+- **Gateway Observability, Spellcheck, Safe Hot-Reload & Modular Refactor** — Per-tool **P95/Avg/Max latency & error-rate metrics** (`GET /api/metrics` + Admin Console P95 card), Levenshtein **"Did you mean?"** tool spellcheck, `validatePolicyPatch` reload guard (`restartRequired` + rejects unsafe/wildcard configs), 1-click `+ ast-grep`/`+ serena`/`+ context7` Admin presets, shared `cua-driver` socket attach, single-text-block bridge collapsing, and **23 modular `.mjs` files**.
+- **Hardened Windows Security & 23/23 Automated Tests** — Blocked Windows `\\?\`/`\\.\` device prefixes, NTFS `::$DATA` Alternate Data Streams, and 8.3 short-path bypasses in `SensitivePathGuard`; guarded all `browser_devtools`/`browser_cua` file paths & mutating actions; fixed `batch_edit(rollbackOnFail=true)`, atomic `edit_file`, `manage_process(list_ports)` dedup, and unified line-count parity (`file_stat` === `read_file` === `batch_read` === `code_outline`).
+
+## What's New in `v1.8.1`
 - **First-Run `doctor` & `install-rule` CLIs (`hub/doctor.mjs`)** — Run `gemini-local-master-hub doctor` to inspect Node, config, `:28790`/`:28791`, Tailscale/Cloudflare/ngrok, Chrome `9222`, and enabled agents; run `install-rule` to idempotently add hub rules for Antigravity, Claude Code, or Cursor.
 - **`ngrok` Tunnel & Desktop Notifications** — Added `--ngrok` (`ngrokDomain` + `4040` probe) and cross-platform rate-limited `notifyDesktop` (`GEMINI_HUB_NO_NOTIFY=1` opt-out).
 
@@ -129,15 +145,19 @@ Out of the box, Gemini stays in the cloud — it cannot read your local codebase
 
 ---
 
-## Toolset Overview (47 General Tools + 1 Optional Engine Tool = 48 Tools)
+## Toolset Overview (53 Tools Across 9 Selectable Groups)
 
-| Category | Tools | Highlights |
-| :--- | :--- | :--- |
-| **Code, Batch & Filesystem (16)** | `project_bootstrap`, `list_dir`, `code_outline`, `batch_outline`, `read_file`, `batch_read`, `write_file`, `edit_file`, `batch_edit`, `find_files`, `grep_search`, `batch_search`, `fs_manage`, `git_inspect`, `git_action`, `project_diagnostics` | Pure Node.js, water-filling fair quotas, streaming >10 MB reads, Windows case-normalized atomic multi-file edits with rollback & post-edit `verify`, trash-backed delete, non-interactive whitelisted Git ops |
-| **Scripts, System, Memory & Agents (15)** | `dispatch_agent`, `run_script`, `run_shell`, `run_checks`, `manage_process`, `local_memory`, `dispatch_antigravity`, `dispatch_gemini_cli`, `wait_task`, `get_task_status`, `list_tasks`, `cancel_task`, `list_antigravity_conversations`, `read_conversation_transcript`, `cocos_build` *(optional)* | User-selectable multi-agent dispatch (Claude/Codex/Cline/OpenCode/Aider/DSH/Antigravity/Gemini CLI/custom), shell-free Node/Python `run_script`, UTF-16LE `-EncodedCommand` PowerShell with head+tail spill, parallel checks, WMI detached services, bounded shared `MEMORY.md`, multi-task `wait_task(any/all)`, managed `cocos_build` |
-| **Dual-Stack Browser (2)** | `browser_cua`, `browser_devtools` | Human-like browser automation via `cua-driver 0.73.1+` (incl. file upload) + all 33 Chrome DevTools actions (`chrome-devtools-mcp`) with auto-attach (`9222`), dedicated profile & `--isolated` retry |
-| **Desktop GUI Control (12)** | `desktop_list_windows`, `desktop_get_window_state`, `desktop_get_desktop_state`, `desktop_bring_to_front`, `desktop_click`, `desktop_drag`, `desktop_type_text`, `desktop_hotkey`, `desktop_scroll`, `desktop_clipboard`, `desktop_run_steps`, `desktop_window_control` | Persistent `cua-driver 0.73.1+` bridge on `WinSta0\Default` with `structuredContent` passthrough, clipboard text/image/file, window/menu/value control, diagnostics (`health_report`, `verify_state`) & recording |
-| **Local Vision (3)** | `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Offline Windows WinRT OCR, zero-Python `.NET` C# NCC template matching, local Gemini Flash vision-to-pixel coordinates with regional `crop` & `curl -K` header-only API key protection |
+| Group | Count | Tools | Highlights |
+| :--- | :---: | :--- | :--- |
+| **`core`** | 14 | `list_dir`, `read_file`, `write_file`, `edit_file`, `batch_read`, `batch_edit`, `find_files`, `grep_search`, `code_outline`, `batch_outline`, `batch_search`, `fs_manage`, `system_inspect`, `run_pipeline` | Pure Node.js, water-filling fair quotas, >10 MB streaming reads, atomic `edit_file`/`batch_edit` with `rollbackOnFail` + Checkpoints, zero-shell `system_inspect`, safe 1–15 step declarative `run_pipeline` |
+| **`git`** | 3 | `git_inspect`, `git_action`, `project_bootstrap` | Non-interactive allowlisted Git ops + 1-shot project snapshot |
+| **`exec`** | 6 | `terminal_session`, `run_script`, `run_shell`, `run_checks`, `project_diagnostics`, `manage_process` | Persistent UTF-8 PowerShell/Bash/Python/Node REPL, shell-free Node/Python runner, parallel checks, deduplicated `list_ports` with `localAddress` & WMI detached launch |
+| **`agents`** | 7 | `dispatch_agent`, `dispatch_antigravity`, `dispatch_gemini_cli`, `list_tasks`, `get_task_status`, `wait_task`, `cancel_task` | Pluggable local CLI agents (Claude/Codex/Cline/OpenCode/Aider/DSH/Antigravity/Gemini CLI/custom), local `SKILL.md` discovery, multi-task `wait_task(any/all)` + SSE progress |
+| **`memory`** | 3 | `local_memory`, `list_antigravity_conversations`, `read_conversation_transcript` | Cross-client shared `MEMORY.md` + sidecar + auto rolling `MEMORY.handoff.md` |
+| **`desktop`** | 15 | 12 `desktop_*` (`cua-driver 0.73.1+`) + `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Shared `\\.\pipe\cua-driver` socket attach, merged single-text-block output, offline WinRT / Apple Vision / tesseract OCR, .NET C# NCC matching & cropped Gemini Vision |
+| **`browser`** | 3 | `browser_devtools`, `browser_cua`, `browser_ask_user` | All 33 Chrome DevTools actions with **per-client tab isolation**, human-like `cua-driver` browser control & compliant manual 2FA/CAPTCHA desktop handoff |
+| **`mcp_hub`** | 1 | `mcp_hub` (+ dynamic `mcp_ext_*` direct tools) | Aggregates external local `stdio` MCPs (`catalog`/`direct`), process-tree cleanup, recursion guard & 1-click `+ ast-grep`/`+ serena`/`+ context7` Admin presets |
+| **`cocos`** | 1 | `cocos_build` *(optional)* | Managed Cocos CLI build with per-project mutex, env cleanup, false-success guard & serial postbuild |
 
 ---
 
