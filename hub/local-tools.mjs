@@ -12,7 +12,8 @@ import {
   configureEditBackupDir,
   getEditBackupDir,
   saveEditBackup,
-  preserveFileMode
+  preserveFileMode,
+  atomicWriteFilePreserveMode
 } from "./lib/exec-utils.mjs";
 
 export {
@@ -315,15 +316,7 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
     let origMode = null;
     try { origMode = fs.statSync(filePath).mode & 0o777; } catch {}
     backupPath = saveEditBackup(filePath, buf);
-    const tmpFile = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
-    try {
-      fs.writeFileSync(tmpFile, outBuf);
-      preserveFileMode(tmpFile, origMode);
-      fs.renameSync(tmpFile, filePath);
-    } catch (writeErr) {
-      try { fs.rmSync(tmpFile, { force: true }); } catch {}
-      throw writeErr;
-    }
+    atomicWriteFilePreserveMode(filePath, outBuf, origMode);
   }
   const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
   return {
@@ -842,11 +835,8 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       const outBuf = st.hasBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(outText, "utf8")]) : Buffer.from(outText, "utf8");
       if (!dryRun) {
         const bk = saveEditBackup(st.filePath, st.origBuf);
-        const tmpFile = `${st.filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, origMode: st.origMode, backupPath: bk, tmpFile });
-        fs.writeFileSync(tmpFile, outBuf);
-        preserveFileMode(tmpFile, st.origMode);
-        fs.renameSync(tmpFile, st.filePath);
+        writtenBackups.push({ filePath: st.filePath, origBuf: st.origBuf, origMode: st.origMode, backupPath: bk });
+        atomicWriteFilePreserveMode(st.filePath, outBuf, st.origMode);
       }
       const sha256After = crypto.createHash("sha256").update(outBuf).digest("hex");
       filesSummary.push({
@@ -865,11 +855,7 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
     let rolledBack = 0;
     for (let i = writtenBackups.length - 1; i >= 0; i--) {
       try {
-        if (writtenBackups[i].tmpFile) {
-          try { fs.rmSync(writtenBackups[i].tmpFile, { force: true }); } catch {}
-        }
-        fs.writeFileSync(writtenBackups[i].filePath, writtenBackups[i].origBuf);
-        preserveFileMode(writtenBackups[i].filePath, writtenBackups[i].origMode);
+        atomicWriteFilePreserveMode(writtenBackups[i].filePath, writtenBackups[i].origBuf, writtenBackups[i].origMode);
         rolledBack++;
       } catch {}
     }
@@ -1039,9 +1025,7 @@ export function fsManageSafe({
       try { originalMode = fs.statSync(target).mode & 0o777; } catch {}
     }
     const preRestore = fs.existsSync(target) ? saveEditBackup(target, fs.readFileSync(target)) : null;
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(bk, target);
-    preserveFileMode(target, originalMode);
+    atomicWriteFilePreserveMode(target, fs.readFileSync(bk), originalMode);
     return { ok: true, action, restoredFrom: bk, restoredTo: target, ...(preRestore ? { preRestoreBackup: preRestore } : {}) };
   }
 

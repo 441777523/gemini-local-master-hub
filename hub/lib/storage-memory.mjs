@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
-import { formatLocalDate, formatLocalTimestamp, getEditBackupDir, preserveFileMode } from "./exec-utils.mjs";
+import { formatLocalDate, formatLocalTimestamp, getEditBackupDir, atomicWriteFilePreserveMode } from "./exec-utils.mjs";
 
 export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
   const cpDir = path.join(dataDir, "checkpoints");
@@ -89,16 +89,7 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
     const applied = [];
     try {
       for (const item of plan) {
-        fs.mkdirSync(path.dirname(item.filePath), { recursive: true });
-        const tmp = `${item.filePath}.cp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
-        try {
-          fs.writeFileSync(tmp, item.origBuf);
-          preserveFileMode(tmp, item.origMode);
-          fs.renameSync(tmp, item.filePath);
-        } catch (err) {
-          try { fs.rmSync(tmp, { force: true }); } catch {}
-          throw err;
-        }
+        atomicWriteFilePreserveMode(item.filePath, item.origBuf, item.origMode);
         applied.push(item);
         restored.push(item.filePath);
       }
@@ -107,8 +98,7 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
         const prev = applied[i];
         try {
           if (prev.prevBuf !== null) {
-            fs.writeFileSync(prev.filePath, prev.prevBuf);
-            preserveFileMode(prev.filePath, prev.prevMode);
+            atomicWriteFilePreserveMode(prev.filePath, prev.prevBuf, prev.prevMode);
           } else {
             fs.rmSync(prev.filePath, { force: true });
           }

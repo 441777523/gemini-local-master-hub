@@ -109,6 +109,31 @@ export function preserveFileMode(destPath, mode) {
   } catch {}
 }
 
+export function atomicWriteFilePreserveMode(targetPath, dataBuf, mode = null) {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmp = `${targetPath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, dataBuf);
+    preserveFileMode(tmp, mode);
+    try {
+      fs.renameSync(tmp, targetPath);
+    } catch (renErr) {
+      if (process.platform === "win32" && (renErr?.code === "EPERM" || renErr?.code === "EACCES") && fs.existsSync(targetPath)) {
+        try { fs.chmodSync(targetPath, 0o666); } catch {}
+        fs.renameSync(tmp, targetPath);
+        if (typeof mode === "number" && (mode & 0o222) === 0) {
+          try { fs.chmodSync(targetPath, 0o444); } catch {}
+        }
+      } else {
+        throw renErr;
+      }
+    }
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
+}
+
 export function saveEditBackup(filePath, origBuf) {
   try {
     fs.mkdirSync(EDIT_BACKUP_DIR, { recursive: true });

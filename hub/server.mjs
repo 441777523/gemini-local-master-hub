@@ -67,7 +67,7 @@ import { registerSystemTools } from "./tools/system-tools.mjs";
 import { registerAgentTaskTools } from "./tools/agent-task-tools.mjs";
 import { registerPipelineTools } from "./tools/pipeline-tools.mjs";
 import { registerTerminalTools } from "./tools/terminal-tools.mjs";
-import { execPowershellAsync, preserveFileMode } from "./lib/exec-utils.mjs";
+import { execPowershellAsync, atomicWriteFilePreserveMode } from "./lib/exec-utils.mjs";
 import { createTerminalSessionManager } from "./lib/terminal-sessions.mjs";
 import {
   suggestClosestTools,
@@ -79,7 +79,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.3";
+let HUB_VERSION = "2.0.4";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -2627,7 +2627,6 @@ function createMcpServer(requestContext = {}) {
                 rollbackErrors.push(`Backup missing for ${f.filePath}`);
                 continue;
               }
-              const tmp = `${f.filePath}.rb-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
               try {
                 const origBuf = fs.readFileSync(f.backupPath);
                 let origMode = null;
@@ -2638,12 +2637,9 @@ function createMcpServer(requestContext = {}) {
                 if (origMode === null && fs.existsSync(f.filePath)) {
                   try { origMode = fs.statSync(f.filePath).mode & 0o777; } catch {}
                 }
-                fs.writeFileSync(tmp, origBuf);
-                preserveFileMode(tmp, origMode);
-                fs.renameSync(tmp, f.filePath);
+                atomicWriteFilePreserveMode(f.filePath, origBuf, origMode);
                 restoredFiles.push(f.filePath);
               } catch (rbErr) {
-                try { fs.rmSync(tmp, { force: true }); } catch {}
                 rollbackErrors.push(`${f.filePath}: ${rbErr?.message || rbErr}`);
               }
             }

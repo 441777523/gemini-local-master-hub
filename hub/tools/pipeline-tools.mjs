@@ -74,10 +74,12 @@ export function registerPipelineTools(server, ctx) {
       const started = Date.now();
       const stepMap = new Map();
       const stepSummaries = [];
+      const stepFullOutputs = [];
       let failed = false;
       let lastText = "";
       let lastMediaBlocks = [];
       const allMediaBlocks = [];
+      let totalAllMediaCount = 0;
       const MAX_ATTACHED_MEDIA = 8;
 
       for (let i = 0; i < steps.length; i++) {
@@ -86,6 +88,7 @@ export function registerPipelineTools(server, ctx) {
         if (st.tool === "run_pipeline") {
           const errMsg = "Recursive run_pipeline calls are not allowed.";
           stepSummaries.push({ index: i, id: stepId, tool: st.tool, ok: false, error: errMsg });
+          stepFullOutputs.push(null);
           failed = true;
           if (stopOnError && !st.continueOnError) break;
           continue;
@@ -129,11 +132,11 @@ export function registerPipelineTools(server, ctx) {
         if (st.id) stepMap.set(st.id, rec);
         lastText = text;
         lastMediaBlocks = nonTextBlocks;
+        totalAllMediaCount += nonTextBlocks.length;
         for (const blk of nonTextBlocks) {
           if (allMediaBlocks.length < MAX_ATTACHED_MEDIA) allMediaBlocks.push(blk);
         }
 
-        const perStepCap = Math.min(3000, Math.max(200, Math.floor(maxOutputChars / Math.max(2, steps.length))));
         const summary = {
           index: i,
           id: stepId,
@@ -141,10 +144,10 @@ export function registerPipelineTools(server, ctx) {
           ok,
           durationMs: Date.now() - t0,
           outputChars: text.length,
-          ...(nonTextBlocks.length ? { mediaCount: nonTextBlocks.length, mediaTypes } : {}),
-          ...(returnAllSteps || !ok ? { output: text.slice(0, perStepCap) } : {})
+          ...(nonTextBlocks.length ? { mediaCount: nonTextBlocks.length, mediaTypes } : {})
         };
         stepSummaries.push(summary);
+        stepFullOutputs.push((returnAllSteps || !ok) ? text : null);
         if (!ok) {
           failed = true;
           if (stopOnError && !st.continueOnError) break;
@@ -153,32 +156,146 @@ export function registerPipelineTools(server, ctx) {
 
       const succeededSteps = stepSummaries.filter((s) => s.ok).length;
       const failedSteps = stepSummaries.length - succeededSteps;
+      const totalMediaCount = returnAllSteps ? totalAllMediaCount : lastMediaBlocks.length;
       const attachedMedia = (returnAllSteps ? allMediaBlocks : lastMediaBlocks).slice(0, MAX_ATTACHED_MEDIA);
-      const budgetForFinal = Math.max(1000, maxOutputChars - JSON.stringify(stepSummaries).length - 400);
-      let finalOutput = lastText.length > budgetForFinal
-        ? lastText.slice(0, budgetForFinal) + `\n... [truncated at ${budgetForFinal} chars by run_pipeline]`
-        : lastText;
-      if (!finalOutput && attachedMedia.length > 0) {
+      const droppedMediaCount = Math.max(0, totalMediaCount - attachedMedia.length);
+      const mediaTruncated = droppedMediaCount > 0;
+
+      let rawFinalOutput = lastText;
+      if (!rawFinalOutput && totalMediaCount > 0) {
         const types = attachedMedia.map((b) => b.mimeType || b.type || "binary").join(", ");
-        finalOutput = `[${attachedMedia.length} non-text content block(s) attached: ${types}]`;
+        rawFinalOutput = mediaTruncated
+          ? `[${attachedMedia.length}/${totalMediaCount} non-text content block(s) attached (${droppedMediaCount} omitted due to ${MAX_ATTACHED_MEDIA}-block cap): ${types}]`
+          : `[${attachedMedia.length} non-text content block(s) attached: ${types}]`;
+      }
+
+      const buildPayload = (stepsArr, finalStr, { outputTruncated = false, omittedStepsCount = 0 } = {}) => ({
+        ok: !failed,
+        completedSteps: succeededSteps,
+        executedSteps: stepSummaries.length,
+        failedSteps,
+        totalSteps: steps.length,
+        elapsedMs: Date.now() - started,
+        ...(totalMediaCount > 0 ? { attachedMediaCount: attachedMedia.length, totalMediaCount } : {}),
+        ...(mediaTruncated ? { droppedMediaCount, mediaTruncated: true, mediaLimit: MAX_ATTACHED_MEDIA } : {}),
+        ...(outputTruncated ? { outputTruncated: true } : {}),
+        ...(omittedStepsCount > 0 ? { omittedStepsCount } : {}),
+        steps: stepsArr,
+        finalOutput: finalStr
+      });
+
+      const clipText = (str, cap) => {
+        if (cap <= 0) return "";
+        if (str.length <= cap) return str;
+        const suffix = "...[truncated]";
+        if (cap <= suffix.length) return str.slice(0, cap);
+        return str.slice(0, cap - suffix.length) + suffix;
+      };
+
+      const stepIndicesWithOutput = stepFullOutputs
+        .map((v, idx) => (v !== null ? idx : -1))
+        .filter((idx) => idx >= 0);
+
+      // Fit serialized JSON payload strictly within maxOutputChars
+      let outputTruncated = false;
+      const renderFit = (pretty) => {
+        const serialize = (obj) => (pretty ? JSON.stringify(obj, null, 2) : JSON.stringify(obj));
+        const baseSteps = stepSummaries.map((s) => ({ ...s }));
+        const skeletonLen = serialize(buildPayload(baseSteps, "", { outputTruncated: true })).length;
+        if (skeletonLen > maxOutputChars) return null;
+
+        let remaining = Math.max(0, maxOutputChars - skeletonLen - 40);
+        const totalDesiredSteps = stepIndicesWithOutput.reduce((sum, idx) => sum + stepFullOutputs[idx].length, 0);
+        const totalDesired = totalDesiredSteps + rawFinalOutput.length;
+
+        let finalBudget;
+        let stepBudgetPool;
+        if (totalDesired <= remaining) {
+          finalBudget = rawFinalOutput.length;
+          stepBudgetPool = totalDesiredSteps;
+        } else {
+          outputTruncated = true;
+          if (stepIndicesWithOutput.length === 0) {
+            finalBudget = remaining;
+            stepBudgetPool = 0;
+          } else {
+            finalBudget = Math.min(rawFinalOutput.length, Math.floor(remaining * (returnAllSteps ? 0.45 : 0.7)));
+            stepBudgetPool = Math.max(0, remaining - finalBudget);
+          }
+        }
+
+        const perStepCap = stepIndicesWithOutput.length > 0
+          ? Math.min(3000, Math.floor(stepBudgetPool / stepIndicesWithOutput.length))
+          : 0;
+
+        const builtSteps = baseSteps.map((s, idx) => {
+          const full = stepFullOutputs[idx];
+          if (full === null) return s;
+          if (perStepCap <= 0) {
+            if (full.length > 0) outputTruncated = true;
+            return s;
+          }
+          if (full.length > perStepCap) outputTruncated = true;
+          return { ...s, output: clipText(full, perStepCap) };
+        });
+
+        let finalStr = clipText(rawFinalOutput, finalBudget);
+        if (finalStr.length < rawFinalOutput.length) outputTruncated = true;
+
+        let outText = serialize(buildPayload(builtSteps, finalStr, { outputTruncated }));
+        // Tightening loop for JSON-escaping expansion (quotes/newlines/unicode)
+        let guard = 0;
+        while (outText.length > maxOutputChars && guard < 12) {
+          guard++;
+          outputTruncated = true;
+          const excess = outText.length - maxOutputChars;
+          if (finalStr.length > 0) {
+            const cutBy = Math.min(finalStr.length, Math.max(excess, Math.ceil(finalStr.length * 0.25)));
+            finalStr = clipText(finalStr, Math.max(0, finalStr.length - cutBy));
+          } else {
+            let trimmedAny = false;
+            for (let k = builtSteps.length - 1; k >= 0; k--) {
+              if (typeof builtSteps[k].output === "string" && builtSteps[k].output.length > 0) {
+                const nextCap = Math.max(0, Math.floor(builtSteps[k].output.length * 0.5) - 8);
+                if (nextCap === 0) delete builtSteps[k].output;
+                else builtSteps[k].output = clipText(builtSteps[k].output, nextCap);
+                trimmedAny = true;
+              }
+            }
+            if (!trimmedAny) return null;
+          }
+          outText = serialize(buildPayload(builtSteps, finalStr, { outputTruncated }));
+        }
+        return outText.length <= maxOutputChars ? outText : null;
+      };
+
+      let payloadText = renderFit(true);
+      if (payloadText === null) {
+        outputTruncated = true;
+        payloadText = renderFit(false);
+      }
+      if (payloadText === null) {
+        // Extreme case: many steps exceed maxOutputChars even without step outputs -> compact trailing steps to fit strictly
+        outputTruncated = true;
+        const keptSteps = stepSummaries.map((s) => ({ index: s.index, id: s.id, tool: s.tool, ok: s.ok, ...(s.mediaCount ? { mediaCount: s.mediaCount } : {}) }));
+        let omitted = 0;
+        let finalStr = clipText(rawFinalOutput, Math.min(rawFinalOutput.length, Math.floor(maxOutputChars * 0.3)));
+        payloadText = JSON.stringify(buildPayload(keptSteps, finalStr, { outputTruncated: true, omittedStepsCount: omitted }));
+        while (payloadText.length > maxOutputChars && keptSteps.length > 0) {
+          keptSteps.shift();
+          omitted++;
+          payloadText = JSON.stringify(buildPayload(keptSteps, finalStr, { outputTruncated: true, omittedStepsCount: omitted }));
+        }
+        if (payloadText.length > maxOutputChars && finalStr.length > 0) {
+          const room = Math.max(0, maxOutputChars - (payloadText.length - finalStr.length) - 20);
+          finalStr = clipText(finalStr, room);
+          payloadText = JSON.stringify(buildPayload(keptSteps, finalStr, { outputTruncated: true, omittedStepsCount: omitted }));
+        }
       }
 
       return {
         content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              ok: !failed,
-              completedSteps: succeededSteps,
-              executedSteps: stepSummaries.length,
-              failedSteps,
-              totalSteps: steps.length,
-              elapsedMs: Date.now() - started,
-              ...(attachedMedia.length ? { attachedMediaCount: attachedMedia.length } : {}),
-              steps: stepSummaries,
-              finalOutput
-            }, null, 2)
-          },
+          { type: "text", text: payloadText },
           ...attachedMedia
         ],
         ...(failed ? { isError: true } : {})

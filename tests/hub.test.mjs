@@ -1216,3 +1216,98 @@ test("v2.0.3 regressions: POSIX exec mode preservation, --local Studio override,
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("v2.0.4 regressions: 0444 read-only edit+restore_backup, strict run_pipeline maxOutputChars, >8 media truncation notice & manifest version parity", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-v204-"));
+  const backupDir = path.join(dir, "edit_backups");
+  configureEditBackupDir(backupDir);
+  try {
+    // 1. Read-only (0444) file can be edited AND restored via restore_backup without EACCES while preserving 0444
+    const roFile = path.join(dir, "readonly.txt");
+    fs.writeFileSync(roFile, "original readonly content\n", "utf8");
+    fs.chmodSync(roFile, 0o444);
+
+    const edited = editFileSafe({ filePath: roFile, target: "original", replacement: "modified" });
+    assert.equal(edited.ok, true);
+    assert.match(fs.readFileSync(roFile, "utf8"), /modified readonly content/);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(roFile).mode & 0o777, 0o444, "editFileSafe must preserve 0444");
+    }
+
+    const restored = fsManageSafe({ action: "restore_backup", sourcePath: edited.backupPath, resolvePathSafe: (p) => p });
+    assert.equal(restored.ok, true);
+    assert.match(fs.readFileSync(roFile, "utf8"), /original readonly content/);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(roFile).mode & 0o777, 0o444, "restore_backup must preserve 0444");
+    }
+    // Restore writable mode before cleanup on Windows
+    try { fs.chmodSync(roFile, 0o666); } catch {}
+
+    // 2. run_pipeline strictly honors maxOutputChars=1000 even across 15 steps with returnAllSteps=true
+    let pipelineHandler = null;
+    const fakeServer = {
+      tool: (name, _desc, _schema, handler) => {
+        if (name === "run_pipeline") pipelineHandler = handler;
+      }
+    };
+    const fakePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    registerPipelineTools(fakeServer, {
+      audit: () => {},
+      invokeInternalTool: async (toolName, args) => {
+        if (toolName === "big_text") {
+          return { content: [{ type: "text", text: `STEP_${args.n}_` + "A".repeat(800) }] };
+        }
+        if (toolName === "nine_images") {
+          return {
+            content: Array.from({ length: 9 }, () => ({ type: "image", data: fakePng, mimeType: "image/png" }))
+          };
+        }
+        return { content: [{ type: "text", text: "ok" }] };
+      }
+    });
+
+    const fifteenSteps = Array.from({ length: 15 }, (_, n) => ({ id: `s${n}`, tool: "big_text", arguments: { n } }));
+    const bounded = await pipelineHandler({
+      steps: fifteenSteps,
+      stopOnError: true,
+      returnAllSteps: true,
+      maxOutputChars: 1000
+    }, {});
+    assert.equal(Boolean(bounded.isError), false);
+    const boundedText = bounded.content[0].text;
+    assert.ok(boundedText.length <= 1000, `Expected run_pipeline text <= 1000 chars, got ${boundedText.length}`);
+    const boundedJson = JSON.parse(boundedText);
+    assert.equal(boundedJson.ok, true);
+    assert.equal(boundedJson.outputTruncated, true);
+    assert.equal(boundedJson.completedSteps, 15);
+
+    // 3. run_pipeline reports media truncation explicitly when >8 images are produced
+    const mediaRes = await pipelineHandler({
+      steps: [{ id: "imgs", tool: "nine_images", arguments: {} }],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 12000
+    }, {});
+    assert.equal(Boolean(mediaRes.isError), false);
+    assert.equal(mediaRes.content.length, 9, "1 JSON summary + 8 attached image blocks");
+    const mediaJson = JSON.parse(mediaRes.content[0].text);
+    assert.equal(mediaJson.attachedMediaCount, 8);
+    assert.equal(mediaJson.totalMediaCount, 9);
+    assert.equal(mediaJson.droppedMediaCount, 1);
+    assert.equal(mediaJson.mediaTruncated, true);
+    assert.match(mediaJson.finalOutput, /8\/9/);
+
+    // 4. All release manifests stay on the exact same version
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const pkgVer = JSON.parse(fs.readFileSync(path.join(repoRoot, "hub", "package.json"), "utf8")).version;
+    const lockVer = JSON.parse(fs.readFileSync(path.join(repoRoot, "hub", "package-lock.json"), "utf8")).version;
+    const srvJson = JSON.parse(fs.readFileSync(path.join(repoRoot, "server.json"), "utf8"));
+    const plugVer = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8")).version;
+    assert.equal(lockVer, pkgVer, "hub/package-lock.json version must match hub/package.json");
+    assert.equal(srvJson.version, pkgVer, "server.json version must match hub/package.json");
+    assert.equal(srvJson.packages?.[0]?.version, pkgVer, "server.json packages[0].version must match hub/package.json");
+    assert.equal(plugVer, pkgVer, "plugin.json version must match hub/package.json");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

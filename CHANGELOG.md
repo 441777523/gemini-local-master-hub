@@ -4,6 +4,16 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.4] - 2026-12-10
+
+### Bug Fixes & Release Hygiene (v2.0.3 Cloud Linux Audit)
+- **Atomic Read-Only (`0444`) File Restore & Rollback (`hub/lib/exec-utils.mjs`, `hub/local-tools.mjs`, `hub/lib/storage-memory.mjs`, `hub/server.mjs`)**: Added `atomicWriteFilePreserveMode` and switched `fs_manage(action="restore_backup")` (plus `batch_edit` and `restore_checkpoint` rollback paths) from direct overwrite / `copyFileSync` to atomic temp-file + `preserveFileMode` + `renameSync` (with Windows read-only attribute handling), eliminating `EACCES` when restoring `0444` files.
+- **Strict `run_pipeline` `maxOutputChars` Enforcement (`hub/tools/pipeline-tools.mjs`)**: Removed the fixed `200`-char per-step and `1000`-char `finalOutput` floors; dynamically fits serialized JSON output within `maxOutputChars` (gracefully compacting JSON / trimming step outputs with `outputTruncated: true` when needed) so 15-step `returnAllSteps` pipelines never blow past the caller's budget.
+- **Explicit `run_pipeline` Media Truncation Reporting (`hub/tools/pipeline-tools.mjs`)**: When total non-text/image blocks exceed the 8-block attachment cap, returns `attachedMediaCount`, `totalMediaCount`, `droppedMediaCount`, `mediaTruncated: true`, and `mediaLimit: 8` instead of silently dropping extra images.
+- **Manifest Version Parity (`plugin.json` + CI Guard)**: Synced `plugin.json` to `2.0.4` and added an automated CI regression test asserting version parity across `hub/package.json`, `hub/package-lock.json`, `server.json`, and `plugin.json` (**26 test suites**).
+
+---
+
 ## [2.0.3] - 2026-12-10
 
 ### Bug Fixes & Data Safety (v2.0.2 Cloud Linux Audit)
