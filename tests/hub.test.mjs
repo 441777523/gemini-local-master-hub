@@ -1578,6 +1578,15 @@ test("v2.0.6 regressions: rollback conflict/delete/atomic guard, backup integrit
     const e2eData = path.join(dir, "e2e_data");
     fs.mkdirSync(e2eWork, { recursive: true });
     fs.mkdirSync(e2eData, { recursive: true });
+    fs.writeFileSync(path.join(e2eData, "config.json"), JSON.stringify({
+      host: "127.0.0.1",
+      port: 29987,
+      adminPort: 29988,
+      allowedRoots: [dir],
+      defaultCwd: e2eWork,
+      disableUpdateCheck: true,
+      disableAdminConsole: true
+    }, null, 2));
     const fileA = path.join(e2eWork, "a.txt");
     const fileB = path.join(e2eWork, "b.txt");
     const fileDel = path.join(e2eWork, "del.txt");
