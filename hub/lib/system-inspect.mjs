@@ -216,13 +216,25 @@ async function probeSingleToolchain(name, versionArgs, { explicitPath = "", extr
   }
 
   try {
-    let exe = resolvedPath;
-    let args = versionArgs;
+    let stdout = "";
+    let stderr = "";
     if (isWin && /\.(cmd|bat)$/i.test(resolvedPath)) {
-      exe = process.env.ComSpec || "cmd.exe";
-      args = ["/d", "/c", resolvedPath, ...versionArgs];
+      const psScript = "$a = @(); if ($env:HUB_TOOL_ARGS_JSON) { $a = @(ConvertFrom-Json $env:HUB_TOOL_ARGS_JSON) }; & $env:HUB_TOOL_BIN @a";
+      const enc = Buffer.from(psScript, "utf16le").toString("base64");
+      ({ stdout, stderr } = await execPowershellAsync(
+        ["-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+        {
+          timeout: 5000,
+          env: {
+            ...process.env,
+            HUB_TOOL_BIN: resolvedPath,
+            HUB_TOOL_ARGS_JSON: JSON.stringify(versionArgs || [])
+          }
+        }
+      ));
+    } else {
+      ({ stdout, stderr } = await execFileAsync(resolvedPath, versionArgs, { timeout: 5000 }));
     }
-    const { stdout, stderr } = await execFileAsync(exe, args, { timeout: 5000 });
     const raw = (stdout || stderr || "").trim();
     const firstLine = raw.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
     return { name, installed: true, healthy: Boolean(firstLine), path: resolvedPath, version: firstLine ? firstLine.slice(0, 140) : null };
