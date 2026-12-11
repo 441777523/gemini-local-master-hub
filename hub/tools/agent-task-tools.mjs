@@ -445,7 +445,7 @@ export function registerAgentTaskTools(server, ctx) {
     },
     async ({ taskId }) => {
       audit("cancel_task", { taskId });
-      const task = loadTask(taskId);
+      let task = loadTask(taskId);
       if (!task) {
         return { content: [{ type: "text", text: `Task not found: ${taskId}` }], isError: true };
       }
@@ -471,6 +471,8 @@ export function registerAgentTaskTools(server, ctx) {
           const deadline = Date.now() + 3500;
           while (task.status === "running" && Date.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 50));
+            const refreshed = loadTask(taskId);
+            if (refreshed) task = refreshed;
           }
         }
         if (task.status !== "cancelled") note = "Cancellation was not confirmed.";

@@ -80,7 +80,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.8";
+let HUB_VERSION = "2.0.9";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -279,9 +279,14 @@ function updateConfigLive(patch = {}) {
   const prevPause = Boolean(config.pauseWrites);
   const currentOnDisk = readFreshConfigSafe();
   const merged = { ...currentOnDisk, ...patch };
-  const tmp = `${CONFIG_PATH}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), "utf8");
-  fs.renameSync(tmp, CONFIG_PATH);
+  const tmp = `${CONFIG_PATH}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), "utf8");
+    fs.renameSync(tmp, CONFIG_PATH);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
   config = merged;
   try { lastConfigMtimeMs = fs.statSync(CONFIG_PATH).mtimeMs; } catch {}
   if (!prevPause && Boolean(config.pauseWrites) && !IS_STDIO_MODE && config.desktopNotifications !== false) {
@@ -1531,6 +1536,7 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
       resolve({
         exitCode: timedOut ? 124 : (exitCode ?? (spawnErr ? 1 : 0)),
         timedOut,
+        ...(timedOut ? { cleanupConfirmed: Boolean(cleanupConfirmed) } : {}),
         isError: timedOut || Boolean(spawnErr) || (exitCode !== 0),
         stdout: finalStdout,
         stderr,
@@ -1546,11 +1552,12 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
       stdio: ["ignore", "pipe", "pipe"]
     });
 
+    let cleanupConfirmed = false;
     if (timeoutMs > 0) {
       timer = setTimeout(async () => {
         if (settled) return;
         timedOut = true;
-        await killProcessTree(child.pid, child);
+        cleanupConfirmed = Boolean(await killProcessTree(child.pid, child));
         try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {}
         finish(124);
       }, timeoutMs);
@@ -3324,7 +3331,9 @@ function resolveAuthorizedClient(req, pathname) {
 }
 
 function resolveEffectiveAuthMode(cfg = config) {
-  return String(cfg?.authMode || "").trim().toLowerCase() === "oauth2" ? "oauth2" : "legacy";
+  const m = String(cfg?.authMode || "").trim().toLowerCase();
+  if (m === "oauth2" || m === "dual") return m;
+  return "legacy";
 }
 
 const httpServer = http.createServer(async (req, res) => {
@@ -3383,8 +3392,8 @@ const httpServer = http.createServer(async (req, res) => {
     return;
   }
 
-  // OAuth 2.1 Discovery, DCR, PIN Approval & Token endpoints (ONLY active when authMode === 'oauth2')
-  if (authMode === "oauth2") {
+  // OAuth 2.1 Discovery, DCR, PIN Approval & Token endpoints (active when authMode === 'oauth2' or 'dual')
+  if (authMode === "oauth2" || authMode === "dual") {
     if (url.pathname === "/oauth/register" && req.method === "POST") {
       // Count DCR calls against per-IP window to prevent unbounded registration flooding
       if (recordAuthFailure(clientIp)) {
@@ -3425,7 +3434,7 @@ const httpServer = http.createServer(async (req, res) => {
   let requestPrincipal = null;
   let requestClientId = "legacy";
   let requestPolicyOverrides = {};
-  if (authMode === "oauth2") {
+  if (authMode === "oauth2" || (authMode === "dual" && effectivePathname === "/mcp")) {
     if (effectivePathname === "/mcp") {
       const oauthCheck = oauth2.verifyBearerToken(req.headers["authorization"]);
       if (!oauthCheck.ok) {
@@ -3435,6 +3444,9 @@ const httpServer = http.createServer(async (req, res) => {
       }
       requestClientId = String(oauthCheck.client_name || oauthCheck.client_id || "oauth").toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32);
       requestPrincipal = `oauth:${oauthCheck.client_name || oauthCheck.client_id}`;
+      if (config.oauthReadOnly) {
+        requestPolicyOverrides = { readOnlyMode: true, disableShell: true };
+      }
     } else {
       const limited = recordAuthFailure(clientIp);
       res.writeHead(

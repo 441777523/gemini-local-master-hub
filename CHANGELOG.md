@@ -4,6 +4,16 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.9] - 2026-12-11
+
+### Encoding Safety, Sidecar Guards, Deep/YAML Secret Redaction & Execution Reliability
+- **Non-UTF-8 Edit Protection (`hub/local-tools.mjs`)**: `editFileSafe` and `batchEditSafe` now validate file encoding via `detectFileEncoding` + fatal UTF-8 decoding before modifying files, refusing to silently corrupt GBK, UTF-16, or binary files into `U+FFFD`.
+- **Sensitive File Sidecar Guard & Fail-Closed Security Profiles (`hub/security-core.mjs`)**: `checkSensitivePath` now blocks same-prefix sidecars (`.tmp-*`, `.bak`, `~`) of single-file `blockedPaths` across all read/search entrypoints; misspelled or unknown non-empty `securityProfile` values now fail closed to `readonly` instead of falling back to `power`.
+- **Deep-Nested & Unquoted YAML Secret Redaction (`hub/security-core.mjs`)**: `redactDeep` no longer bypasses secret redaction beyond `maxDepth` (depth 9+ objects are safely redacted instead of returned raw), and `SECRET_RULES` now redacts unquoted YAML credentials (`password: ...`, `api_key: ...`, `token: ...`, `secret: ...`).
+- **Execution Cleanup Confirmation, Atomic Config Writes & Terminal Pagination (`hub/server.mjs`, `hub/tools/agent-task-tools.mjs`, `hub/lib/terminal-sessions.mjs`)**: Sync command timeout results now explicitly return `cleanupConfirmed: true|false`; `updateConfigLive` writes via unique per-call temp files to avoid concurrent `.tmp` collisions; `cancel_task` refreshes `loadTask(taskId)` on every poll iteration; `terminal_session` `sliceUnread` paginates unread output sequentially (`hasMoreUnread`, `remainingChars`) without advancing past unread head content; optional `authMode: "dual"` supports OAuth 2.1 alongside legacy routes. Expanded CI test suite to **31 test suites**.
+
+---
+
 ## [2.0.8] - 2026-12-11
 
 ### Security Hardening, Stability, Cross-Platform & Live-Audit Fixes
