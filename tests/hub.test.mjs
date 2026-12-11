@@ -8,6 +8,9 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   evaluateToolPolicy,
+  mergeSecurityProfile,
+  isLoopbackHttpUrl,
+  validateToolPathArgs,
   createFileReceiptLedger,
   redactSecrets,
   checkSensitivePath,
@@ -28,6 +31,7 @@ import {
   createCheckpointStore,
   createSharedMemorySync,
   pruneHubStorage,
+  projectBootstrapSafe,
   configureEditBackupDir,
   getEditBackupDir
 } from "../hub/local-tools.mjs";
@@ -1858,6 +1862,126 @@ test("v2.0.7 regressions: standard profile shell guard, dispatch_agent default l
     }
   } finally {
     configureEditBackupDir(prevBkDir);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("v2.0.8 regressions: monotonic policy, desktop_run_steps/mcp_hub(search)/browser_devtools guards, SSRF, projectBootstrap memoryHits, OAuth2 revoke, auditJsonl prune, OpenAPI & pipeline abort", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-test-v208-"));
+  try {
+    // 1. Monotonic mergeSecurityProfile: per-client override can only tighten, never weaken global profile
+    assert.equal(mergeSecurityProfile("readonly", "power"), "readonly");
+    assert.equal(mergeSecurityProfile("standard", "power"), "standard");
+    assert.equal(mergeSecurityProfile("power", "standard"), "standard");
+    assert.equal(mergeSecurityProfile("power", "readonly"), "readonly");
+    assert.equal(mergeSecurityProfile("standard", "readonly"), "readonly");
+    assert.equal(mergeSecurityProfile("power", undefined), "power");
+
+    // 2. Policy tightening: desktop_run_steps, mcp_hub(search), browser_devtools(reconnect/select_page), browser_cua(motion_policy)
+    assert.equal(evaluateToolPolicy("desktop_run_steps", {}, { securityProfile: "standard" }).allowed, false);
+    assert.equal(evaluateToolPolicy("desktop_run_steps", {}, { disableShell: true }).allowed, false);
+    assert.equal(evaluateToolPolicy("mcp_hub", { action: "search" }, { securityProfile: "readonly" }).allowed, false);
+    assert.equal(evaluateToolPolicy("mcp_hub", { action: "search" }, { pauseWrites: true }).allowed, false);
+    assert.equal(evaluateToolPolicy("browser_devtools", { action: "list_pages", reconnect: true }, { readOnlyMode: true }).allowed, false);
+    assert.equal(evaluateToolPolicy("browser_devtools", { action: "list_pages", browserUrl: "http://127.0.0.1:9222" }, { pauseWrites: true }).allowed, false);
+    assert.equal(evaluateToolPolicy("browser_devtools", { action: "select_page" }, { readOnlyMode: true }).allowed, false);
+    assert.equal(evaluateToolPolicy("browser_cua", { action: "motion_policy" }, { readOnlyMode: true }).allowed, false);
+
+    // 3. Loopback SSRF guard & validateToolPathArgs
+    assert.equal(isLoopbackHttpUrl("http://127.0.0.1:9222"), true);
+    assert.equal(isLoopbackHttpUrl("http://localhost:9222"), true);
+    assert.equal(isLoopbackHttpUrl("http://[::1]:9222"), true);
+    assert.equal(isLoopbackHttpUrl("http://169.254.169.254/latest/meta-data"), false);
+    assert.equal(isLoopbackHttpUrl("https://evil.example.com"), false);
+    assert.equal(isLoopbackHttpUrl("file:///etc/passwd"), false);
+
+    const seenPaths = [];
+    validateToolPathArgs(
+      { script_path: "/a/b.py", files: ["/c/d.txt", ""], other: 123 },
+      ["script_path", "files"],
+      (p) => seenPaths.push(p)
+    );
+    assert.deepEqual(seenPaths, ["/a/b.py", "/c/d.txt"]);
+
+    // 4. projectBootstrapSafe actually queries localMemorySafe & scans 1st-level subPackageJsons when root lacks package.json
+    const projDir = path.join(dir, "my-demo-app");
+    fs.mkdirSync(path.join(projDir, "hub"), { recursive: true });
+    fs.writeFileSync(path.join(projDir, "README.md"), "# my-demo-app\n", "utf8");
+    fs.writeFileSync(path.join(projDir, "hub", "package.json"), JSON.stringify({ name: "my-demo-hub", version: "1.2.3" }), "utf8");
+    const memPath = path.join(dir, "MEMORY.md");
+    fs.writeFileSync(memPath, "# MEMORY\n- my-demo-app uses port 3000\n", "utf8");
+    const boot = await projectBootstrapSafe(projDir, { memoryPath: memPath });
+    assert.equal(boot.projectName, "my-demo-app");
+    assert.equal(boot.packageJson, null);
+    assert.ok(Array.isArray(boot.subPackageJsons) && boot.subPackageJsons.length === 1 && boot.subPackageJsons[0].dir === "hub");
+    assert.ok(Array.isArray(boot.memoryHits) && boot.memoryHits.length >= 1, "projectBootstrapSafe must return memoryHits from MEMORY.md");
+
+    // 5. OAuth2 revokeTokenByHash rejects empty string & deletes superseded sibling tokens sharing refreshHash
+    const oauthDir = path.join(dir, "oauth");
+    fs.mkdirSync(oauthDir, { recursive: true });
+    const seedState = {
+      clients: { "c1": { client_id: "c1", client_name: "Test", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] } },
+      tokens: {
+        "aaaa111122223333": { accessHash: "aaaa111122223333", refreshHash: "shared_ref_hash", client_id: "c1", superseded: false, expiresAt: Date.now() + 60000, refreshExpiresAt: Date.now() + 120000 },
+        "bbbb444455556666": { accessHash: "bbbb444455556666", refreshHash: "shared_ref_hash", client_id: "c1", superseded: true, expiresAt: Date.now() + 60000, refreshExpiresAt: Date.now() + 120000 },
+        "cccc777788889999": { accessHash: "cccc777788889999", refreshHash: "other_ref_hash", client_id: "c2", superseded: false, expiresAt: Date.now() + 60000, refreshExpiresAt: Date.now() + 120000 }
+      }
+    };
+    fs.writeFileSync(path.join(oauthDir, "oauth-state.json"), JSON.stringify(seedState, null, 2), "utf8");
+    const oauth = createOAuth2Manager({ dataDir: oauthDir, getConfig: () => ({ authMode: "oauth2" }) });
+    assert.equal(oauth.revokeTokenByHash(""), false, "empty string must not revoke any token");
+    assert.equal(oauth.revokeTokenByHash("   "), false, "whitespace must not revoke any token");
+    assert.equal(oauth.revokeTokenByHash("aaaa1111"), true);
+    const persistedOAuth = JSON.parse(fs.readFileSync(path.join(oauthDir, "oauth-state.json"), "utf8"));
+    assert.equal(Object.keys(persistedOAuth.tokens).length, 1, "revoking active token must also purge superseded siblings sharing refreshHash");
+    assert.ok(persistedOAuth.tokens["cccc777788889999"]);
+
+    // 6. pruneHubStorage trims auditJsonl as well as auditLog
+    const auditLog = path.join(dir, "audit.log");
+    const auditJsonl = path.join(dir, "audit.jsonl");
+    const bigLines = Array.from({ length: 400 }, (_, i) => `{"seq":${i},"tool":"read_file","ok":true}\n`).join("");
+    fs.writeFileSync(auditLog, bigLines, "utf8");
+    fs.writeFileSync(auditJsonl, bigLines, "utf8");
+    const pruned = pruneHubStorage({ auditLog, auditJsonl, maxAuditBytes: 1024 });
+    assert.equal(pruned.auditTrimmed, true);
+    assert.equal(pruned.auditJsonlTrimmed, true);
+    assert.ok(fs.statSync(auditJsonl).size < bigLines.length);
+
+    // 7. OpenAPI spec: IPv6 CORS, securitySchemes for oauth2, truncation metadata
+    assert.equal(matchAllowedCorsOrigin("http://[::1]:3000", ["http://[::1]:3000"]), "http://[::1]:3000");
+    const fakeTools = Array.from({ length: 35 }, (_, i) => ({
+      name: `tool_${i}`,
+      description: `Tool ${i}`,
+      inputSchema: { type: "object", properties: { x: { type: "string" } }, required: i === 0 ? ["x"] : [] }
+    }));
+    const oaSpec = buildOpenApiSpec({ tools: fakeTools, maxOps: 10, authMode: "oauth2" });
+    assert.equal(oaSpec["x-hub-tools-total"], 35);
+    assert.equal(oaSpec["x-hub-tools-included"], 10);
+    assert.equal(oaSpec["x-hub-tools-truncated"], true);
+    assert.equal(oaSpec.paths["/tool_0"].post.requestBody.required, true);
+    assert.equal(oaSpec.paths["/tool_1"].post.requestBody.required, false);
+    assert.ok(oaSpec.components?.securitySchemes?.bearerAuth);
+
+    // 8. run_pipeline respects AbortSignal and clears stale media on failed step
+    let pipeHandler = null;
+    const mockSrv = { tool: (n, _d, _s, h) => { if (n === "run_pipeline") pipeHandler = h; } };
+    const ac = new AbortController();
+    ac.abort();
+    registerPipelineTools(mockSrv, {
+      audit: () => {},
+      invokeInternalTool: async () => ({ content: [{ type: "text", text: "should not run" }] })
+    });
+    const abortedRes = await pipeHandler({
+      steps: [{ id: "s1", tool: "read_file", arguments: {} }],
+      stopOnError: true,
+      returnAllSteps: false,
+      maxOutputChars: 12000
+    }, { signal: ac.signal });
+    assert.equal(abortedRes.isError, true);
+    const abortedJson = JSON.parse(abortedRes.content[0].text);
+    assert.equal(abortedJson.invokedSteps, 0);
+    assert.equal(abortedJson.steps[0].aborted, true);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

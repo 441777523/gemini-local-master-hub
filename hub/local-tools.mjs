@@ -24,6 +24,7 @@ export {
   getEditBackupDir
 } from "./lib/exec-utils.mjs";
 export { detectProxyUrl, visionInspectGemini } from "./lib/vision.mjs";
+import { localMemorySafe } from "./lib/storage-memory.mjs";
 export {
   createCheckpointStore,
   notifyDesktop,
@@ -95,6 +96,7 @@ function execManagedProcess(exe, args, { cwd, env, timeoutMs = 45000, maxOutputB
       cwd,
       env: env || process.env,
       windowsHide: true,
+      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"]
     });
 
@@ -1059,9 +1061,17 @@ export function fsManageSafe({
 }) {
   if (action === "restore_backup") {
     const backupDir = getEditBackupDir();
-    const backupRoot = path.resolve(backupDir).toLowerCase() + path.sep;
+    const isWin = process.platform === "win32";
+    const normCmp = (p) => (isWin ? p.toLowerCase() : p);
+    let realBackupDir = path.resolve(backupDir);
+    try { realBackupDir = fs.realpathSync(realBackupDir); } catch {}
+    const backupRoot = normCmp(realBackupDir) + path.sep;
     const bk = path.resolve(String(sourcePath || ""));
-    if (!bk.toLowerCase().startsWith(backupRoot) || !bk.toLowerCase().endsWith(".bak")) {
+    let realBk = bk;
+    if (fs.existsSync(bk)) {
+      try { realBk = fs.realpathSync(bk); } catch {}
+    }
+    if (!normCmp(realBk).startsWith(backupRoot) || !bk.toLowerCase().endsWith(".bak")) {
       throw new Error(`restore_backup only accepts .bak files inside the hub edit backup directory (${backupDir}).`);
     }
     if (!fs.existsSync(bk)) throw new Error(`Backup not found: ${bk}`);
@@ -1091,8 +1101,10 @@ export function fsManageSafe({
 
   if (action === "delete") {
     if (backupOnDelete && trashDir) {
-      const normSrc = path.resolve(src).toLowerCase();
-      const normTrash = path.resolve(trashDir).toLowerCase();
+      const isWin = process.platform === "win32";
+      const normCmp = (p) => (isWin ? p.toLowerCase() : p);
+      const normSrc = normCmp(path.resolve(src));
+      const normTrash = normCmp(path.resolve(trashDir));
       const normSrcWithSep = normSrc.endsWith(path.sep) ? normSrc : normSrc + path.sep;
       if (normTrash === normSrc || normTrash.startsWith(normSrcWithSep)) {
         throw new Error(`Refusing to backup-delete a directory containing trashDir (${trashDir}).`);
@@ -1462,10 +1474,15 @@ export function prepareTempScriptFile({ runtime, code, esm = false, tmpDir }) {
 }
 
 export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45, defaultCwd } = {}) {
+  // Pre-validate all cwd paths before spawning any child process so an invalid cwd never orphans sibling checks
+  const resolvedChecks = checks.map((chk, idx) => ({
+    chk,
+    idx,
+    name: chk.name || `check_${idx + 1}`,
+    cwd: resolvePathSafe(chk.cwd || defaultCwd || process.cwd())
+  }));
   const settled = await Promise.all(
-    checks.map(async (chk, idx) => {
-      const name = chk.name || `check_${idx + 1}`;
-      const cwd = resolvePathSafe(chk.cwd || defaultCwd || process.cwd());
+    resolvedChecks.map(async ({ chk, idx, name, cwd }) => {
       const t0 = Date.now();
       const inv = buildShellInvocation(chk.command, { prefix: `hub_chk_${idx}` });
       try {
@@ -1519,11 +1536,26 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
   }
 
   let pkg = null;
+  const subPackageJsons = [];
   const pkgPath = path.join(projectDir, "package.json");
   if (fs.existsSync(pkgPath)) {
     try {
       const j = JSON.parse(fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, ""));
       pkg = { name: j.name, version: j.version, type: j.type, scripts: j.scripts || {} };
+    } catch {}
+  } else {
+    // Scan 1st-level non-excluded subdirectories so monorepo / nested-hub layouts are visible without misrepresenting root packageJson
+    try {
+      for (const e of fs.readdirSync(projectDir, { withFileTypes: true })) {
+        if (!e.isDirectory() || e.name.startsWith(".") || DEFAULT_EXCLUDES.has(e.name.toLowerCase())) continue;
+        const subPkg = path.join(projectDir, e.name, "package.json");
+        if (!fs.existsSync(subPkg)) continue;
+        try {
+          const j = JSON.parse(fs.readFileSync(subPkg, "utf8").replace(/^\uFEFF/, ""));
+          subPackageJsons.push({ dir: e.name, name: j.name, version: j.version, type: j.type, scripts: j.scripts || {} });
+          if (subPackageJsons.length >= 6) break;
+        } catch {}
+      }
     } catch {}
   }
 
@@ -1550,7 +1582,16 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
     memoryHits = (mem.matches || []).slice(0, 15);
   } catch {}
 
-  const out = { projectDir, projectName, topLevel: entries, git, packageJson: pkg, docs, memoryHits };
+  const out = {
+    projectDir,
+    projectName,
+    topLevel: entries,
+    git,
+    packageJson: pkg,
+    ...(subPackageJsons.length ? { subPackageJsons } : {}),
+    docs,
+    memoryHits
+  };
   const raw = JSON.stringify(out);
   if (raw.length > maxChars) {
     out.docs = Object.fromEntries(Object.entries(docs).map(([k, v]) => [k, v.slice(0, 800)]));
@@ -1587,8 +1628,8 @@ export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, cas
   if (!isRegex) args.push("-F");
   if (filesOnly) args.push("-l");
   else args.push("-n", "-m", String(Math.max(1, maxResults + 1)));
-  for (const d of [...DEFAULT_EXCLUDES, ...excludeDirs]) args.push("-g", `!**/${d}/**`);
-  args.push("-g", "!**/_backup*/**");
+  for (const d of [...DEFAULT_EXCLUDES, ...excludeDirs]) args.push("--iglob", `!**/${d}/**`);
+  args.push("--iglob", "!**/_backup*/**");
   const gLower = String(fileGlob || "*").toLowerCase();
   if (!gLower.includes("audit") && !gLower.includes(".log") && !gLower.includes(".jsonl")) {
     args.push("-g", "!audit.log", "-g", "!audit.jsonl");

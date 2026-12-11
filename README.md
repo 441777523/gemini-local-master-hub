@@ -44,7 +44,7 @@
 
 平时用网页版或桌面版 **Gemini**，它只能隔着屏幕给你贴代码、出主意——碰不到你硬盘里的项目、跑不了终端和脚本、看不到网页报错、点不了桌面软件，也没法指挥你电脑里装的其他 AI 工具。
 
-**Gemini Local Master Hub（v2.0.7）** 原生支持 **Windows / macOS / Linux**，装在自己电脑上就能把 **53 个本地工具（9 大功能组）** 安全接进 Gemini，同时提供免费永久公网直连和本地网页控制台：
+**Gemini Local Master Hub（v2.0.8）** 原生支持 **Windows / macOS / Linux**，装在自己电脑上就能把 **53 个本地工具（9 大功能组）** 安全接进 Gemini，同时提供免费永久公网直连和本地网页控制台：
 
 - **像本机编程助手一样写代码、改完不怕翻车**：批量读文件、查代码结构、搜全项目、一次改多个文件；改完自动跑检查，一旦报错**自动恢复原状**，还支持在控制台点一下按钮整批回滚。
 - **一句顶十句，省时间也省对话额度**：支持**多步连跑**（一次指令连做「搜文件 → 读代码 → 改代码 → 跑测试」），减少公网来回等待；自带**不会断线的中文交互终端**（PowerShell / Bash / Python / Node），变量和上下文跨轮保留，彻底告别中文乱码。
@@ -57,7 +57,7 @@
 
 | 权威平台 / 榜单 | 收录与评级状态 | 实测亮点 |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **官方总注册表已认证（`active`）** | 官方命名空间 `io.github.441777523/gemini-local-master-hub` 已通过 GitHub OIDC 自动同步至 **`v2.0.7`**，供全球 MCP 客户端与目录索引 |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **官方总注册表已认证（`active`）** | 官方命名空间 `io.github.441777523/gemini-local-master-hub` 已通过 GitHub OIDC 自动同步至 **`v2.0.8`**，供全球 MCP 客户端与目录索引 |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`**（最高安全等级） | 本地高权限系统操控类 MCP 仍通过安全审计获评 **`A`**，且支持本地免登录直用（`high access, no sign-in`） |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **作者认证（Claimed）· License `A` · TDQS `B` (`3.2/5.0`)** | 容器自动探测已通过：开源合规 **`A`**、功能完备度 **`4/5`**、命名规范性 **`4/5`**、质量 **`B`**、维护 **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **实时动态安全评分（已接入 CodeQL SAST & Dependabot）** | `Vulnerabilities`、`SAST`、`Security-Policy`、`Token-Permissions`、`Dependency-Update-Tool`、`Binary-Artifacts`、`Dangerous-Workflow`、`License` 均获 **`10/10`** |
@@ -102,11 +102,11 @@
 
 ---
 
-## 更新日志（已同步至 v2.0.7，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
+## 更新日志（已同步至 v2.0.8，完整记录见 [CHANGELOG.md](./CHANGELOG.md)）
 
 | 版本 | 新增 / 修复核心项 | 解决什么痛点 & 有什么作用 |
 | :--- | :--- | :--- |
-| **v2.0.1–v2.0.7**（最新） | **7 轮连续安全硬化、回滚完整性与实测体验精修（29/29 自动化 CI 全绿）**：<br>1. **备份防篡改 + 两阶段原子回滚**：编辑备份写失败即熔断、`.bak.json` 强校验 SHA-256 与字节数，`batch_edit` 两阶段预检拦截验证期间并发修改/删文件，`verify` 失败即使不回滚也准确报失败并保留 `checkpointId`，`restore_checkpoint`（MCP + Studio）全面过路径白名单并记入交接日志；<br>2. **权限档位与管道加固**：封堵 `standard` 档 `run_checks`/`batch_edit(verify)`/`project_diagnostics`/`cocos_build`/`mcp_hub(search)`/`wait_task(sendInput)` 绕过，放行默认只读 `dispatch_agent({})`；`run_pipeline` 拦截纯数字/重复别名与未解析 `{{steps.*}}`、支持纯图片透传、严格控 `maxOutputChars` 与公平注水预算、捕获 `batch_*` 全失败中止；<br>3. **读写/搜索与系统体检精修**：`read_file`/`batch_read` 拦截倒挂与越界起始行；纯 Node `find_files`/`grep_search` `N+1` 精准截断并兼容 Windows 反斜杠路径；编辑/恢复保留 POSIX `0755`/`0444` 权限位；`--local` 正确覆盖 Studio 地址；回收站按删除时间算 14 天；`system_inspect` 拆分高速 `listening_ports`/`scheduled_tasks`、路径去重与多词浏览器计数；<br>4. **官方发布自动化**：接入 GitHub OIDC 自动发布 Official MCP Registry 工作流、全清单版本一致性 CI 守护，新增官方开源 QQ 群 `1103202551`。 | 经过多轮云端 Linux 与本机 Windows 交叉极限压测，把改码回滚、安全边界、流水线编排、行号搜索与跨平台发版打磨到生产级零死角。 |
+| **v2.0.1–v2.0.8**（最新） | **8 轮连续安全硬化、稳定性防崩、回滚完整性与实测精修（30/30 自动化 CI 全绿）**：<br>1. **单调策略收紧 + OAuth2 吊销闭环 + 路径/SSRF 防护**：子客户端 `policyOverrides` 只可收紧不可放宽全局 `securityProfile` / `enabledToolGroups`；补齐 `desktop_window_control` 路径白名单、`desktop_run_steps`/`mcp_hub(search)`/`browser_devtools(reconnect/select_page)` 策略拦截与 loopback-only `browserUrl`；OAuth2 吊销同步清退宽限期 Token 与 403/429 防点击劫持；<br>2. **进程防崩与并发治理**：修复 `terminal_session` `stdin` `EPIPE` 与 Windows 定时器抖动、POSIX 脱离启动与端口过滤、`new URL` 异常防挂死、`mcp_hub` 连接超时与配置同步、`devtools-bridge` 多端串行队列、`audit.jsonl` 自动轮转与 Windows `-EncodedCommand` 桌面提醒；<br>3. **备份防篡改 + 两阶段原子回滚 + 实测精修**：`.bak.json` SHA-256 强校验、`batch_edit` 两阶段预检与 `verify` 失败语义、`read_file`/`batch_read` 严格行号与 `N+1` 精准截断；修复 `toolchains` `#< CLIXML`、`list_skills` 来源消歧、`project_bootstrap` 记忆检索与一级子目录 `subPackageJsons`、跨平台 `vision.mjs` 尺寸/MIME 解析及 OpenAPI `securitySchemes`。 | 经过多轮云端 Linux 与本机 Windows 交叉极限压测，把改码回滚、安全边界、并发稳定性、流水线编排与跨平台发版打磨到生产级零死角。 |
 | **v2.0.0** | **全云端 AI 通用版（53 工具 / 9 大分组）+ OpenAPI 3.1 + 声明式管道 + 持久 UTF-8 终端 + P95 看板 + Windows 安全硬化**：<br>1. **全云端多端隔离（`clientPaths`）+ 内建 OpenAPI 3.1 出口 + CORS 白名单**：同时服务 **Gemini / Meta Muse / Today / Manus Cue / Claude / ChatGPT / Open WebUI / Dify**；新增 `GET /openapi.json?groups=...&maxOps=30` 与 `POST /rest/<tool>`，叠加桌面/浏览器防抢锁、DevTools 按端标签页隔离与跨端共享记忆同步；<br>2. **新增 4 大高频工具**：`run_pipeline`（无 `vm`/`eval` 安全多步编排）、`terminal_session`（纯 Node 持久交互终端，PowerShell 5.1 全流 UTF-8 零乱码/零 CLIXML）、`system_inspect`（7 项零 Shell 硬件/工具链/端口体检）、`browser_ask_user`（2FA/登录人工接力提醒）；<br>3. **9 大工具分组（`enabledToolGroups`）+ 网关可观测**：单工具 P95 延迟/错误率看板（`/api/metrics`）、工具拼写纠错、防呆热重载、Admin 1 键 `ast-grep`/`serena`/`context7` 预设、`cua-driver` 共享管道复用、单文本块合并防 UIA 树覆盖与 23 文件模块化拆分；<br>4. **安全与稳定性大扫除**：封堵 Windows `\\?\`/`\\.\`、NTFS `::$DATA` 与 8.3 短路径绕过，补齐 DevTools 全路径/写策略守卫，修复 `batch_edit(rollbackOnFail)`、端口去重、行数口径统一与 23/23 自动化回归测试。 | 从单一 Gemini 插件正式跃升为**全云端 AI 通用本地中枢**，一套本地内核同时赋能你手机和电脑上的所有云端 AI 产品，公网往返更少、上下文更省、安全与稳定性拉满。 |
 | **v1.8.1** | **首跑诊断 `doctor` + 一键规则注入 `install-rule` + `ngrok` 隧道 + 桌面气泡提醒**：<br>1. 新增 `gemini-local-master-hub doctor` 一键体检（Node、配置、`:28790`/`:28791`、三大隧道、Chrome `9222`、已启用 Agent）；<br>2. 新增 `install-rule --agent antigravity\|claude\|cursor` 一键幂等写入规则；<br>3. 新增 `--ngrok`（含 `ngrokDomain` 与 `4040` 探测）及跨平台限频桌面通知 `notifyDesktop`。 | 吸收了首跑排障与一键接入体验，降低新手配置与排错门槛。 |
 | **v1.8.0** | **49 工具：外部 MCP 聚合 + `rollbackOnFail`/Checkpoints + 三档权限 + CI 单元测试**：<br>1. **新增 `mcp_hub`（`hub/mcp-hub.mjs`）**：一键扫描并聚合本机第三方 `stdio` MCP（支持 `catalog` 防爆上下文检索与 `direct` 模式、600s 空闲回收、3 次崩溃熔断与密钥环境变量剥离）；<br>2. **改码安全升级**：`edit_file`/`batch_edit` 新增 `expectedSha256` 并发锁、`rollbackOnFail` 验证失败自动回滚与框架感知测试压缩；每次改码自动生成 Checkpoint（`fs_manage` + `:28791` 控制台支持列表与一键还原）；<br>3. **三档权限（`power`/`standard`/`readonly`）+ 紧急 `pauseWrites`（`423 Locked`）**：`standard` 档允许改码跑 `run_checks` 但禁用任意 Shell；<br>4. **跨平台离线 OCR 兜底 + SSE `notifications/progress` 保活 + GitHub Actions CI（`tests/hub.test.mjs`）**。 | 把单机中枢升级为可扩展的外部 MCP 聚合平台，补齐验证失败自动回滚、整批 Checkpoint、细粒度权限与自动化 CI 测试。 |

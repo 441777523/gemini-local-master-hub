@@ -132,7 +132,8 @@ export function notifyDesktop(title, message, { minIntervalMs = 5000 } = {}) {
         `$n.ShowBalloonTip(4000, '${safeTitle.replace(/'/g, "''")}', '${safeMsg.replace(/'/g, "''")}', [System.Windows.Forms.ToolTipIcon]::Info);`,
         "Start-Sleep -Seconds 4; $n.Dispose()"
       ].join(" ");
-      execFile("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], { windowsHide: true, timeout: 8000 }, () => {});
+      const encoded = Buffer.from(ps, "utf16le").toString("base64");
+      execFile("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], { windowsHide: true, timeout: 8000 }, () => {});
       return true;
     }
     if (process.platform === "darwin") {
@@ -269,23 +270,29 @@ export function localMemorySafe({ action = "read", query = "", entry = "", memor
   throw new Error(`Unsupported action: ${action}`);
 }
 
-export function pruneHubStorage({ auditLog, tasksDir, trashDir, spillDir, checkpointsDir = "", maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
-  const report = { auditTrimmed: false, tasksRemoved: 0, trashRemoved: 0 };
-  try {
-    if (auditLog && fs.existsSync(auditLog)) {
-      const st = fs.statSync(auditLog);
-      if (st.size > maxAuditBytes) {
-        const keepBytes = Math.floor(maxAuditBytes * 0.4);
-        const buf = fs.readFileSync(auditLog);
-        let slice = buf.subarray(buf.length - keepBytes);
-        const nlIdx = slice.indexOf(0x0a);
-        if (nlIdx >= 0 && nlIdx + 1 < slice.length) {
-          slice = slice.subarray(nlIdx + 1);
-        }
-        fs.writeFileSync(auditLog, slice);
-        report.auditTrimmed = true;
-      }
+export function pruneHubStorage({ auditLog, auditJsonl = "", tasksDir, trashDir, spillDir, checkpointsDir = "", maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
+  const report = { auditTrimmed: false, auditJsonlTrimmed: false, tasksRemoved: 0, trashRemoved: 0 };
+  const trimLogFile = (filePath) => {
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    const st = fs.statSync(filePath);
+    if (st.size <= maxAuditBytes) return false;
+    const keepBytes = Math.floor(maxAuditBytes * 0.4);
+    const buf = fs.readFileSync(filePath);
+    let slice = buf.subarray(buf.length - keepBytes);
+    const nlIdx = slice.indexOf(0x0a);
+    if (nlIdx >= 0 && nlIdx + 1 < slice.length) {
+      slice = slice.subarray(nlIdx + 1);
     }
+    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+    fs.writeFileSync(tmp, slice);
+    fs.renameSync(tmp, filePath);
+    return true;
+  };
+  try {
+    report.auditTrimmed = trimLogFile(auditLog);
+  } catch {}
+  try {
+    report.auditJsonlTrimmed = trimLogFile(auditJsonl);
   } catch {}
 
   try {
@@ -401,7 +408,7 @@ export function createSharedMemorySync({
   function saveState() {
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      const tmp = `${statePath}.tmp`;
+      const tmp = `${statePath}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
       fs.renameSync(tmp, statePath);
     } catch {}
@@ -505,7 +512,7 @@ export function createSharedMemorySync({
 
     try {
       fs.mkdirSync(path.dirname(snap.handoffPath), { recursive: true });
-      const tmp = `${snap.handoffPath}.tmp`;
+      const tmp = `${snap.handoffPath}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
       fs.writeFileSync(tmp, doc, "utf8");
       fs.renameSync(tmp, snap.handoffPath);
     } catch {

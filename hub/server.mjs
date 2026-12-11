@@ -53,6 +53,7 @@ import {
   redactMcpToolResult,
   resolvePathWithSecurity,
   evaluateToolPolicy,
+  mergeSecurityProfile,
   createAuditLogger,
   createFileReceiptLedger,
   resolveResourceLockSlot,
@@ -79,7 +80,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.7";
+let HUB_VERSION = "2.0.8";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -287,6 +288,7 @@ function updateConfigLive(patch = {}) {
     notifyDesktop("Gemini Hub — Writes Paused (423)", "Emergency pauseWrites enabled; remote mutations are blocked.");
   }
   if (Object.prototype.hasOwnProperty.call(patch, "externalMcpServers")) {
+    mcpHub.syncConfig();
     mcpHub.warmDirectServers().catch(() => {});
   }
   return config;
@@ -303,8 +305,14 @@ configureDevtoolsBridge({
   userDataDir: config.chromeDevtoolsUserDataDir || "",
   isolated: Boolean(config.chromeDevtoolsIsolated)
 });
-const DEFAULT_WORKSPACE = config.defaultWorkspaceDir || (config.allowedRoots?.[0]) || USER_HOME || process.cwd();
-const DEFAULT_CWD = config.defaultCwd || DEFAULT_WORKSPACE;
+function getDefaultWorkspace() {
+  return config.defaultWorkspaceDir || (config.allowedRoots?.[0]) || USER_HOME || process.cwd();
+}
+function getDefaultCwd() {
+  return config.defaultCwd || getDefaultWorkspace();
+}
+const DEFAULT_WORKSPACE = getDefaultWorkspace();
+const DEFAULT_CWD = getDefaultCwd();
 const AGY_BIN = config.agyPath || (IS_WIN ? path.join(LOCAL_APPDATA, "agy", "bin", "agy.exe") : "agy");
 const GEMINI_CLI_BIN = config.geminiCliPath || (IS_WIN ? "gemini.cmd" : "gemini");
 
@@ -2011,10 +2019,11 @@ function startCocosBuildJob({
 }
 
 reconcileOrphanedTasks();
-pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR, spillDir: SPILL_DIR });
+const AUDIT_JSONL_PATH = path.join(DATA_DIR, "audit.jsonl");
+pruneHubStorage({ auditLog: AUDIT_LOG, auditJsonl: AUDIT_JSONL_PATH, tasksDir: TASKS_DIR, trashDir: TRASH_DIR, spillDir: SPILL_DIR });
 if (!IS_STDIO_MODE) {
   setInterval(() => {
-    try { pruneHubStorage({ auditLog: AUDIT_LOG, tasksDir: TASKS_DIR, trashDir: TRASH_DIR, spillDir: SPILL_DIR }); } catch {}
+    try { pruneHubStorage({ auditLog: AUDIT_LOG, auditJsonl: AUDIT_JSONL_PATH, tasksDir: TASKS_DIR, trashDir: TRASH_DIR, spillDir: SPILL_DIR }); } catch {}
   }, 6 * 60 * 60 * 1000).unref();
   checkForUpdates().catch(() => {});
   setInterval(() => checkForUpdates().catch(() => {}), 24 * 60 * 60 * 1000).unref();
@@ -2024,11 +2033,15 @@ function createMcpServer(requestContext = {}) {
   const requestPrincipal = requestContext.principal || (IS_STDIO_MODE ? "stdio" : "http");
   const requestClientId = requestContext.clientId || (IS_STDIO_MODE ? "stdio" : "legacy");
   const requestPolicyOverrides = requestContext.policyOverrides || {};
-  const effectiveToolGroups = normalizeToolGroups(
-    requestPolicyOverrides.enabledToolGroups !== undefined
-      ? requestPolicyOverrides.enabledToolGroups
-      : config.enabledToolGroups
-  );
+  const globalGroups = normalizeToolGroups(config.enabledToolGroups);
+  let effectiveToolGroups = globalGroups;
+  let emptyToolGroupsIntersection = false;
+  if (requestPolicyOverrides.enabledToolGroups !== undefined) {
+    const overrideGroups = normalizeToolGroups(requestPolicyOverrides.enabledToolGroups);
+    const inter = overrideGroups.filter((g) => globalGroups.includes(g));
+    effectiveToolGroups = inter;
+    emptyToolGroupsIntersection = inter.length === 0;
+  }
   const server = new McpServer({
     name: "gemini-local-master-hub",
     version: HUB_VERSION
@@ -2036,7 +2049,7 @@ function createMcpServer(requestContext = {}) {
   const _origRegisterTool = server.tool.bind(server);
   const registeredToolNames = [];
   server.tool = (name, ...rest) => {
-    if (!isToolEnabledForGroups(name, effectiveToolGroups)) return;
+    if (emptyToolGroupsIntersection || !isToolEnabledForGroups(name, effectiveToolGroups)) return;
     registeredToolNames.push(name);
     return _origRegisterTool(name, ...rest);
   };
@@ -2048,8 +2061,8 @@ function createMcpServer(requestContext = {}) {
     TASKS_DIR,
     TRASH_DIR,
     TMP_CAPTURES_DIR,
-    DEFAULT_CWD,
-    DEFAULT_WORKSPACE,
+    DEFAULT_CWD: getDefaultCwd(),
+    DEFAULT_WORKSPACE: getDefaultWorkspace(),
     requestClientId,
     getConfig: () => config,
     getMemoryPaths,
@@ -3052,7 +3065,7 @@ function createMcpServer(requestContext = {}) {
         const policyCheck = evaluateToolPolicy(toolName, toolArgs, {
           readOnlyMode: Boolean(config.readOnlyMode || requestPolicyOverrides.readOnlyMode),
           disableShell: Boolean(config.disableShell || requestPolicyOverrides.disableShell),
-          securityProfile: requestPolicyOverrides.securityProfile || config.securityProfile || "power",
+          securityProfile: mergeSecurityProfile(config.securityProfile, requestPolicyOverrides.securityProfile),
           pauseWrites: Boolean(config.pauseWrites || requestPolicyOverrides.pauseWrites)
         });
         if (!policyCheck.allowed) {
@@ -3315,7 +3328,14 @@ function resolveEffectiveAuthMode(cfg = config) {
 }
 
 const httpServer = http.createServer(async (req, res) => {
-  const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+  let url;
+  try {
+    url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+  } catch {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Invalid request URL or Host header" }));
+    return;
+  }
   syncConfigFromDiskIfChanged();
   const authMode = resolveEffectiveAuthMode(config);
 
@@ -3469,16 +3489,20 @@ const httpServer = http.createServer(async (req, res) => {
       const listRes = emptyIntersection
         ? { tools: [] }
         : (typeof listHandler === "function" ? await listHandler({ method: "tools/list", params: {} }, {}) : { tools: [] });
-      const host = String(req.headers.host || config.publicDomain || `127.0.0.1:${config.port || 28790}`).trim();
-      const isLoopbackReq = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host);
+      const rawHost = String(req.headers.host || "").split(",")[0].trim();
+      const safeHost = rawHost && !/[\s/\\@]/.test(rawHost) && /^[a-z0-9.:\[\]-]+$/i.test(rawHost)
+        ? rawHost
+        : (config.publicDomain || `127.0.0.1:${config.port || 28790}`);
+      const isLoopbackReq = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(safeHost);
       const rawProto = String(req.headers["x-forwarded-proto"] || (isLoopbackReq ? "http" : (config.publicDomain ? "https" : "http"))).split(",")[0].trim().toLowerCase();
       const proto = (rawProto === "https" || rawProto === "http") ? rawProto : "https";
       const maxOps = Number(url.searchParams.get("maxOps") || 30);
       const spec = buildOpenApiSpec({
         tools: listRes?.tools || [],
-        serverUrl: `${proto}://${host}${effectivePathname}/rest`,
+        serverUrl: `${proto}://${safeHost}${effectivePathname}/rest`,
         version: HUB_VERSION,
-        maxOps
+        maxOps,
+        authMode
       });
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end(JSON.stringify(spec, null, 2));

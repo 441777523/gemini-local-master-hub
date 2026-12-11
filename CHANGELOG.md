@@ -4,6 +4,16 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.8] - 2026-12-11
+
+### Security Hardening, Stability, Cross-Platform & Live-Audit Fixes
+- **Monotonic Multi-Client Policy & Path/SSRF Guards (`hub/security-core.mjs`, `hub/server.mjs`, `hub/tools/desktop-tools.mjs`, `hub/tools/browser-tools.mjs`)**: Per-client `policyOverrides` can now only tighten global `securityProfile` (`readonly < standard < power`) and `enabledToolGroups` (set intersection); added `desktop_run_steps` to `ALWAYS_SHELL_TOOLS` / `STANDARD_BLOCKED_SHELL`, blocked `mcp_hub(search)` in `readonly` / `pauseWrites`, blocked `browser_devtools(reconnect/select_page)` & `browser_cua(motion_policy)` in read-only/paused modes, enforced loopback-only `browserUrl` (SSRF guard), and added `validateToolPathArgs` path validation to `desktop_window_control`.
+- **OAuth2 Revocation & Approval Hardening (`hub/oauth2.mjs`, `hub/admin-console.mjs`)**: `revokeTokenByHash` now rejects empty input and purges all superseded grace-window tokens sharing the same `refreshHash`; `POST /oauth/authorize` enforces `client_id`, adds `X-Frame-Options: DENY` + `CSP: frame-ancestors 'none'` on 403/429 responses, and bounds `state.tokens`.
+- **Crash Prevention & Concurrency Safety (`hub/lib/terminal-sessions.mjs`, `hub/tools/system-tools.mjs`, `hub/mcp-hub.mjs`, `hub/devtools-bridge.mjs`, `hub/server.mjs`)**: Attached `child.stdin.on("error")` and removed Windows timer-jitter stall in `terminal_session`; guarded POSIX `manage_process(start_detached)` spawn errors and `ports` filtering; added `try/catch` around HTTP `new URL(...)`; added 25s connect timeout + `syncConfig()` cleanup in `mcp-hub`; added serialized queue + reconnect generation guard + `onclose` binding reset in `devtools-bridge`.
+- **Toolchain, Skills, Bootstrap & Cross-Platform Fixes (`hub/lib/system-inspect.mjs`, `hub/tools/agent-task-tools.mjs`, `hub/local-tools.mjs`, `hub/lib/storage-memory.mjs`, `hub/lib/vision.mjs`, `hub/tools/pipeline-tools.mjs`, `hub/lib/openapi-bridge.mjs`, `hub/run-all.mjs`, `hub/doctor.mjs`)**: Fixed Windows `.cmd` `#< CLIXML` version pollution in `system_inspect(toolchains)`; added `id`/`source` disambiguation in `dispatch_agent(list_skills/read_skill)`; fixed `projectBootstrapSafe` `localMemorySafe` import and added 1st-level `subPackageJsons` discovery; rotated `audit.jsonl` with unique atomic `.tmp` files and UTF-16LE `-EncodedCommand` Windows `notifyDesktop`; added pure-Node PNG/JPEG dimension & MIME parsing in `vision.mjs`, POSIX `detached: true` process-group killing, `run_pipeline` `AbortSignal` support, OpenAPI `securitySchemes` + IPv6 CORS + `DELETE` method, live config reload in `run-all.mjs`, and `doctor` path checks. Expanded CI test suite to **30 test suites**.
+
+---
+
 ## [2.0.7] - 2026-12-11
 
 ### Security Policy, Verification Semantics & Search Precision
