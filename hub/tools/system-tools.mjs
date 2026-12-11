@@ -241,7 +241,7 @@ export function registerSystemTools(server, ctx) {
           return { content: [{ type: "text", text: JSON.stringify({ checkpoints: checkpointStore.listCheckpoints({ limit: 20 }) }, null, 2) }] };
         }
         if (action === "restore_checkpoint") {
-          const cpRes = checkpointStore.restoreCheckpoint(checkpointId);
+          const cpRes = checkpointStore.restoreCheckpoint(checkpointId, { resolvePathSafe });
           return { content: [{ type: "text", text: JSON.stringify(cpRes, null, 2) }] };
         }
         if (!sourcePath) throw new Error("sourcePath is required for this fs_manage action.");

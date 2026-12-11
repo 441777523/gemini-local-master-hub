@@ -336,9 +336,19 @@ export function editFileSafe({ filePath, target, replacement, replaceAll = false
   };
 }
 
+function normalizeGlobPattern(pattern) {
+  let s = String(pattern || "*");
+  if (process.platform === "win32") {
+    s = s.replace(/\\/g, "/");
+  }
+  s = s.replace(/^\.\//, "");
+  return s || "*";
+}
+
 // Simple wildcard (* and ?) matcher
 function globToRegex(pattern) {
-  const esc = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const norm = normalizeGlobPattern(pattern);
+  const esc = norm.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
   return new RegExp(`^${esc}$`, "i");
 }
 
@@ -356,11 +366,7 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
   const deadline = Date.now() + maxScanMs;
 
   function walk(dir) {
-    if (results.length >= maxResults) {
-      truncated = true;
-      limitReason = limitReason || "maxResults";
-      return;
-    }
+    if (truncated) return;
     if (scannedDirs >= maxDirsScanned) {
       truncated = true;
       limitReason = limitReason || "maxDirsScanned";
@@ -379,19 +385,21 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
       return;
     }
     for (const e of entries) {
-      if (results.length >= maxResults) {
-        truncated = true;
-        limitReason = limitReason || "maxResults";
-        return;
-      }
+      if (truncated) return;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
         if (!isExcludedDirName(e.name, excludes)) {
           walk(full);
+          if (truncated) return;
         }
       } else if (e.isFile()) {
         const rel = path.relative(rootDir, full).replace(/\\/g, "/");
         if (re.test(e.name) || re.test(rel)) {
+          if (results.length >= maxResults) {
+            truncated = true;
+            limitReason = limitReason || "maxResults";
+            return;
+          }
           results.push(rel);
         }
       }
@@ -439,11 +447,7 @@ export function grepSearchSafe({
   const deadline = Date.now() + maxScanMs;
 
   function walk(dir) {
-    if (realMatchCount >= maxResults || matches.length >= MAX_EMITTED_LINES) {
-      truncated = true;
-      limitReason = limitReason || "maxResults";
-      return;
-    }
+    if (truncated) return;
     if (filesSearched >= maxFilesScanned) {
       truncated = true;
       limitReason = limitReason || "maxFilesScanned";
@@ -461,11 +465,7 @@ export function grepSearchSafe({
       return;
     }
     for (const e of entries) {
-      if (realMatchCount >= maxResults || matches.length >= MAX_EMITTED_LINES) {
-        truncated = true;
-        limitReason = limitReason || "maxResults";
-        return;
-      }
+      if (truncated) return;
       if (filesSearched >= maxFilesScanned) {
         truncated = true;
         limitReason = limitReason || "maxFilesScanned";
@@ -473,7 +473,10 @@ export function grepSearchSafe({
       }
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!isExcludedDirName(e.name, excludes)) walk(full);
+        if (!isExcludedDirName(e.name, excludes)) {
+          walk(full);
+          if (truncated) return;
+        }
         continue;
       }
       if (!e.isFile()) continue;
@@ -514,12 +517,13 @@ export function grepSearchSafe({
       }
       if (hitIndices.length === 0) continue;
       if (filesOnly) {
-        matches.push(rel);
-        realMatchCount++;
         if (realMatchCount >= maxResults) {
           truncated = true;
+          limitReason = limitReason || "maxResults";
           return;
         }
+        matches.push(rel);
+        realMatchCount++;
         continue;
       }
       const hitSet = ctx > 0 ? new Set(hitIndices) : null;
@@ -528,6 +532,7 @@ export function grepSearchSafe({
         if (ctx > 0) {
           if (realMatchCount >= maxResults) {
             truncated = true;
+            limitReason = limitReason || "maxResults";
             return;
           }
           const lo = Math.max(0, i - ctx);
@@ -537,24 +542,27 @@ export function grepSearchSafe({
             const isHit = hitSet.has(j);
             if (isHit && realMatchCount >= maxResults) {
               truncated = true;
+              limitReason = limitReason || "maxResults";
+              return;
+            }
+            if (matches.length >= MAX_EMITTED_LINES) {
+              truncated = true;
+              limitReason = limitReason || "maxResults";
               return;
             }
             emittedLines.add(j);
             const mark = isHit ? ":" : "-";
             matches.push(`${rel}${mark}${j + 1}${mark} ${lines[j].trim().slice(0, 220)}`);
             if (isHit) realMatchCount++;
-            if (matches.length >= MAX_EMITTED_LINES) {
-              truncated = true;
-              return;
-            }
           }
         } else {
-          matches.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 220)}`);
-          realMatchCount++;
           if (realMatchCount >= maxResults) {
             truncated = true;
+            limitReason = limitReason || "maxResults";
             return;
           }
+          matches.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 220)}`);
+          realMatchCount++;
         }
       }
     }
@@ -665,9 +673,18 @@ export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 16000 } 
   const prepared = [];
 
   for (const item of items.slice(0, 10)) {
-    const startLine = Math.max(1, item.startLine || 1);
-    const endLine = Math.max(startLine, item.endLine || (startLine + 120));
     try {
+      const startLine = item.startLine !== undefined && item.startLine !== null ? Number(item.startLine) : 1;
+      const endLine = item.endLine !== undefined && item.endLine !== null ? Number(item.endLine) : (startLine + 120);
+      if (!Number.isInteger(startLine) || startLine < 1) {
+        throw new Error(`Invalid line range: startLine (${item.startLine}) must be an integer >= 1.`);
+      }
+      if (!Number.isInteger(endLine) || endLine < 1) {
+        throw new Error(`Invalid line range: endLine (${item.endLine}) must be an integer >= 1.`);
+      }
+      if (endLine < startLine) {
+        throw new Error(`Invalid line range: endLine (${endLine}) is less than startLine (${startLine}).`);
+      }
       const resolved = resolvePathSafe(item.filePath);
       const st = fs.statSync(resolved);
       if (!st.isFile()) throw new Error(`Not a regular file: ${resolved}`);
@@ -681,13 +698,20 @@ export function batchReadSafe(items, resolvePathSafe, { maxTotalChars = 16000 } 
       }
       const lines = rawBuf.length === 0 ? [] : rawBuf.toString("utf8").split(/\r?\n/);
       if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+      if (lines.length === 0) {
+        if (startLine > 1) {
+          throw new Error(`Line range out of bounds: startLine (${startLine}) exceeds file length (0 lines).`);
+        }
+      } else if (startLine > lines.length) {
+        throw new Error(`Line range out of bounds: startLine (${startLine}) exceeds file length (${lines.length} lines).`);
+      }
       const slice = lines.slice(startLine - 1, endLine);
       const body = slice.map((l, idx) => `${startLine + idx}: ${l}`).join("\n");
       prepared.push({
         ok: true,
         filePath: resolved,
         startLine,
-        endLine: Math.min(endLine, lines.length),
+        endLine: lines.length === 0 ? 0 : Math.min(endLine, lines.length),
         totalLines: lines.length,
         body
       });
@@ -1569,7 +1593,8 @@ export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, cas
   if (!gLower.includes("audit") && !gLower.includes(".log") && !gLower.includes(".jsonl")) {
     args.push("-g", "!audit.log", "-g", "!audit.jsonl");
   }
-  if (fileGlob && fileGlob !== "*") args.push("-g", fileGlob);
+  const normGlob = normalizeGlobPattern(fileGlob);
+  if (normGlob && normGlob !== "*") args.push("-g", normGlob);
   args.push("-e", query, "--", ".");
   const r = spawnSync(rgPath, args, { cwd: rootDir, encoding: "utf8", windowsHide: true, timeout: maxScanMs, maxBuffer: 16 * 1024 * 1024 });
   if (r.error || (r.status !== 0 && r.status !== 1)) return null;

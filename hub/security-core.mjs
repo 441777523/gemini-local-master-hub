@@ -420,7 +420,7 @@ export function resolvePathWithSecurity(targetPath, {
   return resolved;
 }
 
-// ---- Runtime Kill-Switch Policy Evaluator (exact 48 registered tool names) ----
+// ---- Runtime Kill-Switch Policy Evaluator (exact 53 registered tool names) ----
 
 const ALWAYS_WRITE_TOOLS = new Set([
   "write_file",
@@ -482,7 +482,7 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
   const isWriteOrMutation =
     ALWAYS_WRITE_TOOLS.has(name) ||
     (name === "manage_process" && MUTATING_MANAGE_PROCESS_ACTIONS.has(action)) ||
-    (name === "dispatch_agent" && (action === "run" || !action)) ||
+    (name === "dispatch_agent" && action === "run") ||
     (CLICK_CAPABLE_VISION_TOOLS.has(name) && args?.click === true) ||
     (name === "wait_task" && args?.sendInput !== undefined && args?.sendInput !== "") ||
     (name === "fs_manage" && MUTATING_FS_ACTIONS.has(action)) ||
@@ -500,12 +500,26 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
   }
 
   if (effectiveProfile === "standard") {
-    const STANDARD_BLOCKED_SHELL = new Set(["run_shell", "run_script", "dispatch_antigravity", "dispatch_gemini_cli"]);
+    const STANDARD_BLOCKED_SHELL = new Set([
+      "run_shell",
+      "run_script",
+      "run_checks",
+      "project_diagnostics",
+      "cocos_build",
+      "dispatch_antigravity",
+      "dispatch_gemini_cli"
+    ]);
     if (STANDARD_BLOCKED_SHELL.has(name)) {
       return { allowed: false, reason: `Blocked by policy (securityProfile=standard): arbitrary shell/agent execution (${name}) requires securityProfile=power.` };
     }
-    if (name === "dispatch_agent" && (action === "run" || !action)) {
+    if (name === "batch_edit" && (args?.verify || args?.verifyCommand)) {
+      return { allowed: false, reason: "Blocked by policy (securityProfile=standard): batch_edit(verify) executes shell commands and requires securityProfile=power." };
+    }
+    if (name === "dispatch_agent" && action === "run") {
       return { allowed: false, reason: "Blocked by policy (securityProfile=standard): dispatch_agent(run) requires securityProfile=power." };
+    }
+    if (name === "wait_task" && args?.sendInput !== undefined && args?.sendInput !== "") {
+      return { allowed: false, reason: "Blocked by policy (securityProfile=standard): wait_task(sendInput) requires securityProfile=power." };
     }
     if (name === "manage_process" && MUTATING_MANAGE_PROCESS_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy (securityProfile=standard): manage_process(${action}) requires securityProfile=power.` };
@@ -513,8 +527,8 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     if (name === "desktop_window_control" && SHELL_DESKTOP_WINDOW_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy (securityProfile=standard): desktop_window_control(${action}) requires securityProfile=power.` };
     }
-    if ((name === "mcp_hub" && MUTATING_MCP_HUB_ACTIONS.has(action)) || name.startsWith("mcp_ext_")) {
-      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): external MCP execution (${name}) requires securityProfile=power.` };
+    if ((name === "mcp_hub" && SPAWNING_MCP_HUB_ACTIONS.has(action)) || name.startsWith("mcp_ext_")) {
+      return { allowed: false, reason: `Blocked by policy (securityProfile=standard): external stdio MCP execution (${name}) requires securityProfile=power.` };
     }
     if (name === "terminal_session" && MUTATING_TERMINAL_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy (securityProfile=standard): terminal_session(${action}) requires securityProfile=power.` };
@@ -525,7 +539,7 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     if (ALWAYS_SHELL_TOOLS.has(name)) {
       return { allowed: false, reason: `Blocked by policy: shell/execution tools are currently disabled (${name}). Re-enable in Admin Console or config.json.` };
     }
-    if (name === "dispatch_agent" && (action === "run" || !action)) {
+    if (name === "dispatch_agent" && action === "run") {
       return { allowed: false, reason: "Blocked by policy: agent dispatch execution is disabled while disableShell=true." };
     }
     if (name === "batch_edit" && (args?.verify || args?.verifyCommand)) {
@@ -558,7 +572,7 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     if (name === "manage_process" && MUTATING_MANAGE_PROCESS_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks manage_process(${action}).` };
     }
-    if (name === "dispatch_agent" && (action === "run" || !action)) {
+    if (name === "dispatch_agent" && action === "run") {
       return { allowed: false, reason: "Blocked by policy: Read-Only Mode blocks dispatch_agent(run)." };
     }
     if (CLICK_CAPABLE_VISION_TOOLS.has(name) && args?.click === true) {

@@ -55,7 +55,7 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
     return out;
   }
 
-  function restoreCheckpoint(checkpointId) {
+  function restoreCheckpoint(checkpointId, { resolvePathSafe = null } = {}) {
     if (!checkpointId || !/^[a-zA-Z0-9_-]{3,80}$/.test(checkpointId)) {
       throw new Error(`Invalid checkpointId: ${checkpointId}`);
     }
@@ -63,15 +63,18 @@ export function createCheckpointStore({ dataDir, maxCheckpoints = 50 } = {}) {
     if (!fs.existsSync(cpFile)) throw new Error(`Checkpoint not found: ${checkpointId}`);
     const cp = JSON.parse(fs.readFileSync(cpFile, "utf8"));
     const plan = [];
+    const resolvedEntries = [];
     for (const f of cp.files || []) {
       if (!f?.filePath) {
         throw new Error(`Invalid file entry in checkpoint ${checkpointId}`);
       }
+      const targetPath = typeof resolvePathSafe === "function" ? resolvePathSafe(f.filePath) : f.filePath;
       if (!f.backupPath || !fs.existsSync(f.backupPath)) {
-        throw new Error(`Backup missing for ${f.filePath}; cannot restore checkpoint ${checkpointId}`);
+        throw new Error(`Backup missing for ${targetPath}; cannot restore checkpoint ${checkpointId}`);
       }
+      resolvedEntries.push({ ...f, filePath: targetPath });
     }
-    for (const f of cp.files || []) {
+    for (const f of resolvedEntries) {
       const verified = readAndVerifyEditBackup(f.backupPath, { expectedSha256: f.sha256Before || null });
       const origBuf = verified.buf;
       let origMode = verified.originalMode;

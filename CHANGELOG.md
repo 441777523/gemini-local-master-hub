@@ -4,6 +4,18 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.0.7] - 2026-12-11
+
+### Security Policy, Verification Semantics & Search Precision
+- **Close `securityProfile="standard"` Shell Execution Bypass (`hub/security-core.mjs`)**: `standard` profile now blocks `run_checks`, `batch_edit(verify)`, `project_diagnostics`, `cocos_build`, `mcp_hub(SPAWNING_MCP_HUB_ACTIONS)` (including `search`), and `wait_task(sendInput)` while keeping allowlisted `git_action` available.
+- **Path-Guarded `restore_checkpoint` & Handoff Tracking (`hub/lib/storage-memory.mjs`, `hub/tools/system-tools.mjs`, `hub/server.mjs`)**: Both MCP `fs_manage(restore_checkpoint)` and Admin Console checkpoint restore now validate every target path through `resolvePathSafe` before restoring, and `summarizeToolHandoff` records `restore_checkpoint` events in `MEMORY.handoff.md`.
+- **Fail `batch_edit` When `verify` Fails Even With `rollbackOnFail=false` (`hub/server.mjs`)**: Returns `ok: false`, `verifyPassed: false`, `editsApplied: true`, `rolledBack: false`, and `isError: true` (halting pipelines) while still recording `checkpointId` for undo; rollback responses also report `unrestoredFiles` and `partialRollback`.
+- **Strict Line-Range Validation for `read_file` & `batch_read` (`hub/server.mjs`, `hub/local-tools.mjs`)**: Rejects inverted ranges (`endLine < startLine`) and out-of-bounds `startLine > totalLines` with clear errors, while preserving normal clamping when `endLine > totalLines`, empty-file `startLine=1` reads, and `read_file` open-ended `startLine` pagination (`endLine` defaults to `startLine + 249`).
+- **Exact `N+1` Truncation & Windows Backslash Glob Normalization (`hub/local-tools.mjs`)**: Pure-Node `find_files` and `grep_search` only set `truncated: true` when a `(maxResults + 1)`-th match actually exists (matching `ripgrep`); Windows relative globs like `lib\exec-utils.mjs` now normalize `\` to `/` across `find_files`, `grep_search`, and `ripgrep`.
+- **Allow Default Read-Only `dispatch_agent({})` & Hygiene (`hub/security-core.mjs`, `hub/server.mjs`, `hub/lib/openapi-bridge.mjs`)**: Policy checks and handoff logging match `action === "run"` strictly so omitting `action` (default `"list"`) is no longer blocked or logged as a mutation; synced OpenAPI fallback version and tool-count comment. Expanded CI test suite to **29 test suites**.
+
+---
+
 ## [2.0.6] - 2026-12-11
 
 ### Data Integrity, Rollback Safety & Pipeline Hardening
