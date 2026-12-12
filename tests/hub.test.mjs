@@ -52,6 +52,7 @@ import {
 import { createTerminalSessionManager } from "../hub/lib/terminal-sessions.mjs";
 import { registerPipelineTools } from "../hub/tools/pipeline-tools.mjs";
 import { systemInspectSafe } from "../hub/lib/system-inspect.mjs";
+import { buildPowershellInvocation, stripPowershellClixml } from "../hub/lib/exec-utils.mjs";
 
 test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profiles", () => {
   const paused = evaluateToolPolicy("edit_file", {}, { pauseWrites: true });
@@ -2054,4 +2055,18 @@ test("v2.0.9 hardening: non-UTF8 edit guard, sensitive sidecars, deep & YAML red
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Windows PowerShell CLIXML cleanup & winrt-ocr.ps1 AllowEmptyString regression", () => {
+  const inv = buildPowershellInvocation("Write-Host 'hello'");
+  assert.ok(inv.args.includes("-OutputFormat"));
+  assert.ok(inv.args.includes("Text"));
+  inv.cleanup();
+
+  const clixmlSample = '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="information"><ToString>hi</ToString></Obj></Objs>\r\nreal stderr line';
+  assert.equal(stripPowershellClixml(clixmlSample), "real stderr line");
+  assert.equal(stripPowershellClixml("plain stderr"), "plain stderr");
+
+  const ocrScript = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "hub", "winrt-ocr.ps1"), "utf8");
+  assert.match(ocrScript, /\[AllowEmptyString\(\)\]\[string\]\$Query/);
 });

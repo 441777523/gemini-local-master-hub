@@ -68,7 +68,7 @@ import { registerSystemTools } from "./tools/system-tools.mjs";
 import { registerAgentTaskTools } from "./tools/agent-task-tools.mjs";
 import { registerPipelineTools } from "./tools/pipeline-tools.mjs";
 import { registerTerminalTools } from "./tools/terminal-tools.mjs";
-import { execPowershellAsync, atomicWriteFilePreserveMode, readAndVerifyEditBackup } from "./lib/exec-utils.mjs";
+import { execPowershellAsync, atomicWriteFilePreserveMode, readAndVerifyEditBackup, stripPowershellClixml } from "./lib/exec-utils.mjs";
 import { createTerminalSessionManager } from "./lib/terminal-sessions.mjs";
 import {
   suggestClosestTools,
@@ -2141,13 +2141,14 @@ async function runManagedSyncProcess({ exe, args, cwd, env, timeoutMs, maxOutput
         }
         finalStdout = `${stdoutHead}\n... [${Math.max(0, omitted)} chars omitted from middle (total ${stdoutTotal})${spillNote}] ...\n${stdout}`;
       }
+      const finalStderr = IS_WIN ? stripPowershellClixml(stderr) : stderr;
       resolve({
         exitCode: timedOut ? 124 : (exitCode ?? (spawnErr ? 1 : 0)),
         timedOut,
         ...(timedOut ? { cleanupConfirmed: Boolean(cleanupConfirmed) } : {}),
         isError: timedOut || Boolean(spawnErr) || (exitCode !== 0),
         stdout: finalStdout,
-        stderr,
+        stderr: finalStderr,
         ...(spillPath ? { spillPath, spillComplete: !spillTruncated && !spillWriteError } : {})
       });
     };
