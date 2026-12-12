@@ -52,6 +52,15 @@ if (cliCmd === "doctor" || cliCmd === "install-rule") {
 
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
+const _origLog = console.log.bind(console);
+const _origErr = console.error.bind(console);
+function _logTs() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `[${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}]`;
+}
+console.log = (...args) => _origLog(_logTs(), ...args);
+console.error = (...args) => _origErr(_logTs(), ...args);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const USER_HOME = process.env.USERPROFILE || process.env.HOME || os.homedir() || "";
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
@@ -65,6 +74,8 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
 const TUNNEL_CFG = path.join(DATA_DIR, "tunnel-config.yml");
 const URL_FILE = path.join(DATA_DIR, "current-public-url.txt");
+const LOCK_FILE = path.join(DATA_DIR, "hub-daemon.lock");
+const EADDRINUSE_EXIT_CODE = 42;
 const BASE_RESTART_DELAY_MS = 5000;
 const MAX_RESTART_DELAY_MS = 60000;
 const STABLE_RESET_MS = 60000;
@@ -271,6 +282,11 @@ function startMcpServer() {
   });
   child.on("exit", (code, signal) => {
     if (mcpChild === child) mcpChild = null;
+    if (code === EADDRINUSE_EXIT_CODE) {
+      console.error(`[hub-daemon] MCP port ${port} is already in use (exit code ${EADDRINUSE_EXIT_CODE}). Exiting daemon instead of entering a restart loop.`);
+      shutdown("EADDRINUSE", 0);
+      return;
+    }
     scheduleMcpRestart(`code=${code}, signal=${signal}`);
   });
 }
@@ -496,7 +512,74 @@ function killTree(child) {
   try { child.kill("SIGKILL"); } catch {}
 }
 
-function shutdown(sig) {
+let daemonLockOwned = false;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function acquireDaemonLock() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const payload = JSON.stringify({
+        pid: process.pid,
+        port,
+        adminPort,
+        startedAt: new Date().toISOString()
+      });
+      fs.writeFileSync(LOCK_FILE, payload, { encoding: "utf8", flag: "wx" });
+      daemonLockOwned = true;
+      return true;
+    } catch (err) {
+      if (err?.code !== "EEXIST") return true;
+      let existingPid = 0;
+      try {
+        const raw = JSON.parse(fs.readFileSync(LOCK_FILE, "utf8"));
+        existingPid = Number(raw?.pid || 0);
+      } catch {}
+      if (existingPid && existingPid !== process.pid && isPidAlive(existingPid)) {
+        console.log(`[hub-daemon] Another daemon instance is already running (pid=${existingPid}). Exiting cleanly.`);
+        return false;
+      }
+      try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}
+    }
+  }
+  return true;
+}
+
+function releaseDaemonLock() {
+  if (!daemonLockOwned) return;
+  daemonLockOwned = false;
+  try {
+    if (fs.existsSync(LOCK_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(LOCK_FILE, "utf8"));
+      if (!raw?.pid || Number(raw.pid) === process.pid) {
+        fs.rmSync(LOCK_FILE, { force: true });
+      }
+    }
+  } catch {
+    try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}
+  }
+}
+
+async function isHubAlreadyHealthy() {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data?.ok && data?.service === "gemini-local-master-hub");
+  } catch {
+    return false;
+  }
+}
+
+function shutdown(sig, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[hub-daemon] Received ${sig}, shutting down...`);
@@ -507,18 +590,31 @@ function shutdown(sig) {
   killTree(wakeLockChild);
   killTree(tunnelChild);
   killTree(mcpChild);
-  process.exit(0);
+  releaseDaemonLock();
+  process.exit(exitCode);
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("exit", () => releaseDaemonLock());
 process.on("uncaughtException", (err) => {
   console.error("[hub-daemon] Uncaught exception:", err?.stack || err);
-  shutdown("uncaughtException");
+  shutdown("uncaughtException", 1);
 });
 process.on("unhandledRejection", (reason) => {
   console.error("[hub-daemon] Unhandled rejection:", reason instanceof Error ? (reason.stack || reason.message) : String(reason));
 });
+
+if (await isHubAlreadyHealthy()) {
+  console.log(`[hub-daemon] Healthy gemini-local-master-hub is already listening on 127.0.0.1:${port}. Skipping duplicate startup.`);
+  if (process.argv.includes("--open-ui") || process.argv.includes("--gui")) {
+    openBrowserUrl(`http://127.0.0.1:${adminPort}`);
+  }
+  process.exit(0);
+}
+if (!acquireDaemonLock()) {
+  process.exit(0);
+}
 
 startWakeLock();
 startMcpServer();
