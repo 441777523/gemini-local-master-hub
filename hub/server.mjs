@@ -306,9 +306,11 @@ configureDevtoolsBridge({
   wsEndpoint: config.chromeDevtoolsWsEndpoint || "",
   autoConnect: Boolean(config.chromeDevtoolsAutoConnect),
   channel: config.chromeDevtoolsChannel || "",
+  executablePath: config.chromeDevtoolsExecutablePath || "",
   fallbackToLaunch: config.chromeDevtoolsFallbackToLaunch !== false,
   userDataDir: config.chromeDevtoolsUserDataDir || "",
-  isolated: Boolean(config.chromeDevtoolsIsolated)
+  isolated: Boolean(config.chromeDevtoolsIsolated),
+  pageIdRouting: Boolean(config.chromeDevtoolsPageIdRouting)
 });
 function getDefaultWorkspace() {
   return config.defaultWorkspaceDir || (config.allowedRoots?.[0]) || USER_HOME || process.cwd();
@@ -994,9 +996,15 @@ function buildHealthMatrix() {
     {
       id: "devtools",
       name: "浏览器 DevTools 桥",
-      status: devtoolsStatus?.connected ? "ok" : "off",
-      detail: devtoolsStatus?.connected ? `已连接 (${devtoolsStatus.browserUrl || "CDP"})` : "按需连接 (待机)",
-      reason: devtoolsStatus?.lastError ? `上次连接异常: ${devtoolsStatus.lastError}` : "首次调用 browser_devtools 时自动探测本机 Chrome/Edge 调试端口"
+      status: devtoolsStatus?.connected ? "ok" : (devtoolsStatus?.chromeExists ? "ok" : "off"),
+      detail: devtoolsStatus?.connected
+        ? `已连接 (${devtoolsStatus.attachMode || "CDP"}${devtoolsStatus.attachedUrl ? ` · ${devtoolsStatus.attachedUrl}` : ""})`
+        : (devtoolsStatus?.configuredAutoConnect ? "按需连接 (优先日常 Chrome)" : "按需连接 (待机)"),
+      reason: devtoolsStatus?.lastError
+        ? `上次连接异常: ${devtoolsStatus.lastError}`
+        : (devtoolsStatus?.configuredAutoConnect
+          ? "已开启 autoConnect：日常 Chrome 开启远程调试时直接接入，未开时自动回退独立窗口"
+          : "首次调用 browser_devtools 时自动探测本机 Chrome/Edge 调试端口")
     },
     {
       id: "python",

@@ -52,6 +52,7 @@ import {
 import { createTerminalSessionManager } from "../hub/lib/terminal-sessions.mjs";
 import { registerPipelineTools } from "../hub/tools/pipeline-tools.mjs";
 import { systemInspectSafe } from "../hub/lib/system-inspect.mjs";
+import { configureDevtoolsBridge, getDevtoolsStatus, findLocalChromeExecutable } from "../hub/devtools-bridge.mjs";
 
 test("evaluateToolPolicy enforces pauseWrites (423) and standard/readonly profiles", () => {
   const paused = evaluateToolPolicy("edit_file", {}, { pauseWrites: true });
@@ -2053,5 +2054,26 @@ test("v2.0.9 hardening: non-UTF8 edit guard, sensitive sidecars, deep & YAML red
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("devtools-bridge: channel normalization, executablePath & autoConnect status", () => {
+  const prev = getDevtoolsStatus();
+  try {
+    configureDevtoolsBridge({
+      channel: "Google Chrome",
+      autoConnect: true,
+      executablePath: ""
+    });
+    const st = getDevtoolsStatus();
+    assert.equal(st.configuredChannel, "stable");
+    assert.equal(st.configuredAutoConnect, true);
+    assert.equal(typeof st.chromeExists, "boolean");
+    assert.equal(typeof findLocalChromeExecutable(""), "string");
+  } finally {
+    configureDevtoolsBridge({
+      channel: prev.configuredChannel || "stable",
+      autoConnect: Boolean(prev.configuredAutoConnect)
+    });
   }
 });
