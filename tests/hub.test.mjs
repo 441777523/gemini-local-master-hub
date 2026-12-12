@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   evaluateToolPolicy,
@@ -2053,5 +2053,68 @@ test("v2.0.9 hardening: non-UTF8 edit guard, sensitive sidecars, deep & YAML red
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("win32-desktop fallback parity: actions and parameter flags match win32-desktop.ps1", () => {
+  const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const psPath = path.join(repoDir, "hub", "win32-desktop.ps1");
+  const psSrc = fs.readFileSync(psPath, "utf8");
+  const paramBlockMatch = psSrc.match(/param\s*\(([\s\S]*?)\r?\n\)/);
+  assert.ok(paramBlockMatch, "Expected param(...) block in hub/win32-desktop.ps1");
+  const paramBlock = paramBlockMatch[1];
+
+  const validParams = new Set([...paramBlock.matchAll(/\$([A-Za-z0-9_]+)/g)].map((m) => m[1]));
+  const actionSetMatch = paramBlock.match(/\[ValidateSet\(([^)]+)\)\]\s*\r?\n\s*\[string\]\$Action/);
+  assert.ok(actionSetMatch, "Expected ValidateSet on $Action in hub/win32-desktop.ps1");
+  const validActions = new Set([...actionSetMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+
+  const callerFiles = [
+    path.join(repoDir, "hub", "server.mjs"),
+    path.join(repoDir, "hub", "tools", "desktop-tools.mjs")
+  ];
+  for (const file of callerFiles) {
+    const src = fs.readFileSync(file, "utf8");
+    const blocks = [...src.matchAll(/const\s+psArgs\s*=\s*\[([\s\S]*?)runWin32DesktopFallback\(/g)];
+    assert.ok(blocks.length > 0, `Expected runWin32DesktopFallback call(s) in ${path.basename(file)}`);
+    for (const m of blocks) {
+      const snippet = m[1];
+      for (const actMatch of snippet.matchAll(/"-Action"\s*,\s*"([^"]+)"/g)) {
+        assert.ok(
+          validActions.has(actMatch[1]),
+          `${path.basename(file)} passes invalid -Action "${actMatch[1]}" (valid: ${[...validActions].join(", ")})`
+        );
+      }
+      for (const flagMatch of snippet.matchAll(/"-([A-Z][A-Za-z0-9_]*)"/g)) {
+        assert.ok(
+          validParams.has(flagMatch[1]),
+          `${path.basename(file)} passes unknown parameter -${flagMatch[1]} (valid: ${[...validParams].join(", ")})`
+        );
+      }
+    }
+  }
+
+  if (process.platform === "win32") {
+    const raw = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psPath, "-Action", "list-windows", "-OnScreenOnly", "0"],
+      { encoding: "utf8", timeout: 15000 }
+    );
+    const parsed = JSON.parse(raw.trim());
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.backend, "win32-native-fallback");
+    assert.ok(Array.isArray(parsed.windows));
+
+    const clipRaw = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psPath, "-Action", "clipboard-read", "-IncludeText", "0"],
+      { encoding: "utf8", timeout: 15000 }
+    );
+    const clip = JSON.parse(clipRaw.trim());
+    assert.equal(clip.ok, true);
+    assert.equal(clip.backend, "win32-native-fallback");
+    assert.equal(typeof clip.has_text, "boolean");
+    assert.equal(typeof clip.has_image, "boolean");
+    assert.equal(typeof clip.has_files, "boolean");
   }
 });

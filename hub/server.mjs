@@ -132,8 +132,34 @@ function execFileAsync(exe, args, opts = {}) {
   });
 }
 
+const WIN32_DESKTOP_SCRIPT = path.join(ROOT_DIR, "win32-desktop.ps1");
+
+function canUseWin32DesktopFallback() {
+  return IS_WIN && fs.existsSync(WIN32_DESKTOP_SCRIPT);
+}
+
+async function runWin32DesktopFallback(psArgs, timeoutMs = 20000) {
+  const { stdout } = await execPowershellAsync(
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", WIN32_DESKTOP_SCRIPT, ...psArgs],
+    { timeout: timeoutMs }
+  );
+  const trimmed = String(stdout || "").trim();
+  if (!trimmed) throw new Error("win32-desktop.ps1 returned empty output");
+  return JSON.parse(trimmed);
+}
+
 async function captureToTempPng({ pid, window_id }) {
   const file = path.join(TMP_CAPTURES_DIR, `cap_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`);
+  if (!getCuaStatus().binaryExists && canUseWin32DesktopFallback()) {
+    const psArgs = ["-Action", "capture", "-OutPath", file];
+    if (pid) psArgs.push("-TargetPid", String(pid));
+    if (window_id) psArgs.push("-WindowId", String(window_id));
+    await runWin32DesktopFallback(psArgs, 20000);
+    if (!fs.existsSync(file)) {
+      throw new Error("Win32 native screenshot capture completed without producing output image");
+    }
+    return file;
+  }
   let res;
   if (pid && window_id) {
     res = await callCuaTool("get_window_state", {
@@ -159,6 +185,18 @@ async function captureToTempPng({ pid, window_id }) {
 
 async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
   const isWindow = Boolean(pid && window_id);
+  if (!getCuaStatus().binaryExists && canUseWin32DesktopFallback()) {
+    try {
+      const psArgs = ["-Action", "click", "-X", String(Math.round(x)), "-Y", String(Math.round(y))];
+      if (isWindow) {
+        psArgs.push("-TargetPid", String(pid), "-WindowId", String(window_id));
+      }
+      const res = await runWin32DesktopFallback(psArgs, 15000);
+      return { content: [{ type: "text", text: JSON.stringify(res) }] };
+    } catch (err) {
+      return { content: [{ type: "text", text: `[win32-desktop click error] ${err?.message || err}` }], isError: true };
+    }
+  }
   const baseArgs = isWindow
     ? { pid, window_id, x, y, scope: "window", delivery_mode: delivery_mode || "background" }
     : { x, y, scope: "desktop", delivery_mode: delivery_mode || "foreground" };
@@ -986,10 +1024,10 @@ function buildHealthMatrix() {
     },
     {
       id: "cua",
-      name: "桌面自动化桥 (CUA)",
-      status: cuaStatus.attachedSocket ? "ok" : (cuaPathOk ? "ok" : "warn"),
-      detail: cuaStatus.attachedSocket ? "已附着运行中" : (cuaPathOk ? "驱动就绪 (按需拉起)" : "未检测到 cua-driver"),
-      reason: cuaPathOk ? config.cuaDriverPath : "config.json -> cuaDriverPath 未配置或文件不存在，desktop_* 工具将降级/报错"
+      name: "桌面自动化桥 (CUA / Win32)",
+      status: cuaStatus.attachedSocket ? "ok" : (cuaPathOk ? "ok" : (canUseWin32DesktopFallback() ? "ok" : "warn")),
+      detail: cuaStatus.attachedSocket ? "CUA 已附着运行中" : (cuaPathOk ? "CUA 驱动就绪 (按需拉起)" : (canUseWin32DesktopFallback() ? "Win32 原生回退已就绪" : "未检测到 cua-driver")),
+      reason: cuaPathOk ? config.cuaDriverPath : (canUseWin32DesktopFallback() ? "已启用 win32-desktop.ps1 原生回退（窗口/截图/点击/键鼠/剪贴板/OCR 可用；如需 UIA 控件树可安装 cua-driver）" : "config.json -> cuaDriverPath 未配置或文件不存在，desktop_* 工具将降级/报错")
     },
     {
       id: "devtools",
@@ -1066,8 +1104,12 @@ function buildHealthMatrix() {
         status = "warn";
         reason = `已加载，但当前策略 (${secProfile}${config.disableShell ? "/disableShell" : ""}) 已拦截命令执行`;
       } else if (g === "desktop" && !cuaPathOk) {
-        status = "warn";
-        reason = "已加载，但未找到 cua-driver（桌面点击类工具不可用）";
+        if (canUseWin32DesktopFallback()) {
+          reason = "已加载（Win32 原生回退就绪：窗口/截图/点击/键鼠/剪贴板/OCR）";
+        } else {
+          status = "warn";
+          reason = "已加载，但未找到 cua-driver（桌面点击类工具不可用）";
+        }
       } else if (g === "cocos" && !cocosOk) {
         status = "warn";
         reason = "已加载，但未配置 CocosCreator 路径";
@@ -2704,6 +2746,9 @@ function createMcpServer(requestContext = {}) {
     isValidTaskId,
     detectProxyUrl,
     callCuaTool,
+    getCuaStatus,
+    canUseWin32DesktopFallback,
+    runWin32DesktopFallback,
     callDevtoolsTool,
     getDevtoolsStatus,
     reconnectDevtoolsBridge,
@@ -4076,6 +4121,7 @@ const httpServer = http.createServer(async (req, res) => {
       pauseWrites: Boolean(config.pauseWrites),
       enabledToolGroups: normalizeToolGroups(config.enabledToolGroups) || ALL_TOOL_GROUP_NAMES,
       cuaSocket: getCuaStatus().attachedSocket || null,
+      win32DesktopFallback: canUseWin32DesktopFallback(),
       multiClientCount: (config.clientPaths && typeof config.clientPaths === "object") ? Object.keys(config.clientPaths).length : 0,
       sharedMemorySync: config.sharedMemorySync !== false,
       activeLocks: resourceLocker.getLocks(),
