@@ -4,6 +4,24 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.10.0] - 2026-12-13
+
+### Mission Control Desktop Console, Auto-Popup, Dual-Source Update Checker & 15 Hardening Fixes
+- **Redesigned Mission Control UI (`hub/admin-console.mjs`, `hub/server.mjs`)**: Linear/Raycast-style fixed-sidebar desktop console at `http://127.0.0.1:28791` (loopback-only) with 4 views: **Mission Control** (SSE live in-flight execution radar, multi-client presence & resource-lock cards, `caller → target` async task dispatch pipeline with 1-click cancel), **Health & Tools** (10-subsystem diagnostics + 9-group 53-tool load matrix), **Security & Access**, and **Audit & Metrics** (client-attributed redacted audit log + P95 latency table).
+- **Once-Per-Session Frameless Auto-Popup & Dual-Source Update Checker (`hub/admin-console.mjs`, `hub/server.mjs`)**: Automatically opens a single frameless Edge/Chrome App window on first client connect (`autoOpenStudio: "on-client" | "on-start" | "off"`, `studioWindowMode: "app" | "browser"`, with 90s cross-restart debounce); checks GitHub Releases + npm registry fallback every 2 hours, showing a non-intrusive dismissible top banner and user-triggered Check / Apply / Skip update dialog (Windows `npm.cmd` safe via `resolveWindowsSpawn`).
+- **15 Security, Reliability & Pipeline Fixes (`hub/server.mjs`, `hub/admin-console.mjs`, `hub/security-core.mjs`, `hub/local-tools.mjs`, `hub/devtools-bridge.mjs`, `hub/tools/agent-task-tools.mjs`, `hub/tools/pipeline-tools.mjs`)**:
+  - Fixed `createMcpServer` `null.includes` `TypeError` when global `enabledToolGroups` defaults to all while a client specifies subset groups (`A1`).
+  - Preserved signal-termination failure status (`code === null, signal !== null`) in `local-tools.mjs` and `runManagedSyncProcess` so killed checks fail and trigger `batch_edit(rollbackOnFail)` (`A10`).
+  - Updated `run_pipeline` to halt under `stopOnError` on failed/timeout/cancelled/orphaned tasks, all-missing batch waits, and `browser_ask_user` `handoffRequired: true` (`A4`).
+  - Enforced `idempotencyKey` payload-hash conflict detection (`isError: true, conflict: true`) in `createFileReceiptLedger` and `write_file` (`A5`).
+  - Required non-empty build artifacts (`settle.exists && settle.fileCount > 0`) before marking `cocos_build` as `done` (`A11`).
+  - Unified agent-enabled checks across `dispatch_antigravity`, `dispatch_gemini_cli`, and `dispatch_agent` (`A15`).
+  - Aborted `browser_devtools` calls safely when re-selecting a client's bound `pageId` fails (`A16`).
+  - Applied `redactSecrets` to live telemetry summaries (`summarizeLiveArgs`) and `_sharedMemorySync` handoffs, skipping handoff injection for read-only clients (`A2`/`G3`).
+  - Fixed `cancelLiveTask` to reject non-running tasks and invoke `activeTaskCancels` callbacks safely (`G2`); emitted `task_update` SSE on natural task completion (`G4`); enforced HTTP 400 fail-closed validation for invalid `securityProfile` in `/api/policy` (`G5`); added automatic CSRF reload on Hub restart (`G6`); and deduplicated SSE broadcasts with 250ms client debounce (`G7`).
+
+---
+
 ## [2.0.9] - 2026-12-11
 
 ### Encoding Safety, Sidecar Guards, Deep/YAML Secret Redaction & Execution Reliability

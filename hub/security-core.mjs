@@ -843,6 +843,9 @@ export function createFileReceiptLedger({ dataDir, maxBytes = 5 * 1024 * 1024, d
     if (!prev) return { duplicate: false, key, payloadHash };
     const windowLimit = idempotencyKey ? 300_000 : dedupeWindowMs;
     if (Date.now() - prev.atMs > windowLimit) return { duplicate: false, key, payloadHash };
+    if (idempotencyKey && prev.receipt?.payloadHash && prev.receipt.payloadHash !== payloadHash) {
+      return { duplicate: false, conflict: true, key, payloadHash, priorReceipt: prev.receipt };
+    }
     // Only deduplicate if the file still matches the post-write SHA-256 of the prior receipt
     const curSha = computeFileSha256(filePath);
     if (curSha && prev.receipt.sha256After && curSha === prev.receipt.sha256After) {

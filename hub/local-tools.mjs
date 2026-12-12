@@ -174,7 +174,13 @@ function execManagedProcess(exe, args, { cwd, env, timeoutMs = 45000, maxOutputB
       if (stderr.length > maxOutputBytes) stderr = stderr.slice(-maxOutputBytes);
     });
     child.on("error", (err) => done(err, 1));
-    child.on("close", (code) => done(null, code ?? 0));
+    child.on("close", (code, signal) => {
+      if (signal) {
+        done(new Error(`Process terminated by signal ${signal}`), 128);
+      } else {
+        done(null, code === null || code === undefined ? 1 : code);
+      }
+    });
   });
 }
 
