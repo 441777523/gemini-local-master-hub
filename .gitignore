@@ -10,6 +10,7 @@ hub/tunnel-config.yml
 hub/current-public-url.txt
 hub/start-hub-daemon.cmd
 hub/start-hub-daemon.vbs
+hub/hub-daemon.lock
 *.secret
 *.env
 .env*

@@ -132,6 +132,8 @@ function execFileAsync(exe, args, opts = {}) {
   });
 }
 
+const EADDRINUSE_EXIT_CODE = 42;
+
 async function captureToTempPng({ pid, window_id }) {
   const file = path.join(TMP_CAPTURES_DIR, `cap_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.png`);
   let res;
@@ -4353,12 +4355,6 @@ function maskSecretPath(p) {
   return `${p.slice(0, 9)}****`;
 }
 
-httpServer.on("error", (err) => {
-  console.error(`[gemini-local-master-hub] HTTP server error (${err?.code || "UNKNOWN"}): ${err?.message || err}`);
-  try { audit("http_server_error", { code: err?.code, message: err?.message }); } catch {}
-  process.exit(1);
-});
-
 let fatalExiting = false;
 process.on("uncaughtException", (err) => {
   console.error("[gemini-local-master-hub] Uncaught exception:", err?.stack || err);
@@ -4392,6 +4388,15 @@ if (IS_STDIO_MODE) {
 } else {
   const listenHost = config.host || "127.0.0.1";
   const listenPort = config.port || 28790;
+  httpServer.on("error", (err) => {
+    try { audit("http_server_error", { code: err?.code, message: err?.message }); } catch {}
+    if (err?.code === "EADDRINUSE") {
+      console.error(`[gemini-local-master-hub] Port ${listenHost}:${listenPort} is already in use. Exiting with code ${EADDRINUSE_EXIT_CODE}.`);
+      process.exit(EADDRINUSE_EXIT_CODE);
+    }
+    console.error(`[gemini-local-master-hub] HTTP server error (${err?.code || "UNKNOWN"}): ${err?.message || err}`);
+    process.exit(1);
+  });
   httpServer.listen(listenPort, listenHost, () => {
     const mode = resolveEffectiveAuthMode(config);
     if (mode === "oauth2") {

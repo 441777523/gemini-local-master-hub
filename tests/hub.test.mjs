@@ -2055,3 +2055,46 @@ test("v2.0.9 hardening: non-UTF8 edit guard, sensitive sidecars, deep & YAML red
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("run-all daemon: skips duplicate startup when healthy hub is already listening & adds log timestamps", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gmh-daemon-lock-"));
+  const mockServer = http.createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, service: "gemini-local-master-hub" }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  try {
+    await new Promise((r) => mockServer.listen(0, "127.0.0.1", r));
+    const mockPort = mockServer.address().port;
+    fs.writeFileSync(
+      path.join(dir, "config.json"),
+      JSON.stringify({ port: mockPort, adminPort: mockPort + 1, tunnelMode: "none" }),
+      "utf8"
+    );
+    const runAllPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "hub", "run-all.mjs");
+    const res = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [runAllPath], {
+        env: { ...process.env, GEMINI_HUB_DATA_DIR: dir, NODE_ENV: "test" },
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
+      child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
+      const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 10000);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+    });
+    assert.equal(res.code, 0, `Expected duplicate daemon to exit 0, got ${res.code} (stderr: ${res.stderr})`);
+    assert.match(res.stdout, /\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] \[hub-daemon\] Healthy gemini-local-master-hub is already listening/);
+  } finally {
+    mockServer.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
