@@ -24,6 +24,7 @@
     "tools/",
     "winrt-ocr.ps1",
     "template-match.ps1",
+    "win32-desktop.ps1",
     "config.example.json",
     "tunnel-config.example.yml"
   ],

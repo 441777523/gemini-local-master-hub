@@ -80,8 +80,13 @@ function findChromiumAppBinary() {
   return null;
 }
 
-function openStudioWindow(url, mode = "app") {
+function openStudioWindow(portNum, mode = "app") {
   try {
+    const safePort = Number.parseInt(String(portNum), 10);
+    if (!Number.isInteger(safePort) || safePort < 1 || safePort > 65535) {
+      return { ok: false, error: "Invalid local port" };
+    }
+    const url = `http://127.0.0.1:${safePort}`;
     const wantApp = String(mode || "app").toLowerCase() !== "browser";
     if (wantApp) {
       const bin = findChromiumAppBinary();
@@ -97,7 +102,7 @@ function openStudioWindow(url, mode = "app") {
       }
     }
     if (process.platform === "win32") {
-      const child = spawn("cmd.exe", ["/c", "start", "", url], {
+      const child = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], {
         detached: true,
         stdio: "ignore",
         windowsHide: true
@@ -116,8 +121,8 @@ function openStudioWindow(url, mode = "app") {
     child.on("error", () => {});
     child.unref();
     return { ok: true, method: "browser" };
-  } catch (err) {
-    return { ok: false, error: err?.message || String(err) };
+  } catch {
+    return { ok: false, error: "Failed to open local studio window" };
   }
 }
 
@@ -133,7 +138,7 @@ function pickNativeFolder() {
         "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }"
       ].join(" ");
       execFile("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], { timeout: 120000, windowsHide: true }, (err, stdout) => {
-        if (err) return resolve({ cancelled: true, error: err.message });
+        if (err) return resolve({ cancelled: true, error: "Folder picker unavailable" });
         const picked = String(stdout || "").trim();
         resolve(picked ? { cancelled: false, path: picked } : { cancelled: true });
       });
@@ -1844,11 +1849,10 @@ export function startAdminConsole({
     hasAutoOpenedOnce = true;
     markAutoOpenedStamp();
     const effectivePort = server.address()?.port || port;
-    const targetUrl = `http://127.0.0.1:${effectivePort}`;
     const winMode = String(cfg.studioWindowMode || "app").trim().toLowerCase();
-    const out = openStudioWindow(targetUrl, winMode);
+    const out = openStudioWindow(effectivePort, winMode);
     if (out.ok) {
-      console.log(`[admin-console] Auto-opened Mission Control once (${out.method}) for ${clientId || trigger}: ${targetUrl}`);
+      console.log(`[admin-console] Auto-opened Mission Control (${out.method})`);
     }
   }
 
@@ -2030,8 +2034,7 @@ export function startAdminConsole({
       if (url.pathname === "/api/studio/popout" && req.method === "POST") {
         const body = await readJsonBody(req);
         const mode = String(body?.mode || getConfig()?.studioWindowMode || "app").toLowerCase();
-        const targetUrl = `http://127.0.0.1:${effectivePort}`;
-        const out = openStudioWindow(targetUrl, mode);
+        const out = openStudioWindow(effectivePort, mode);
         writeJson(res, out.ok ? 200 : 500, out);
         return;
       }
@@ -2273,7 +2276,7 @@ export function startAdminConsole({
     },
     openWindow: (mode) => {
       const effectivePort = server.address()?.port || port;
-      return openStudioWindow(`http://127.0.0.1:${effectivePort}`, mode || getConfig()?.studioWindowMode || "app");
+      return openStudioWindow(effectivePort, mode || getConfig()?.studioWindowMode || "app");
     },
     close: () => {
       try { if (typeof unsubscribeLive === "function") unsubscribeLive(); } catch {}
