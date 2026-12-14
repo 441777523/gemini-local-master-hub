@@ -11,6 +11,7 @@
 *支持 Windows / macOS / Linux · 内置 53 个本地工具（9 大功能组按需开关）· 开箱即用可视控制台 · 免费永久公网直连*
 
 <p>
+  <a href="https://wool.softsky.site/?sort=new"><img src="https://img.shields.io/badge/SoftSky%20%E5%85%A8%E7%90%83%E7%BE%8A%E6%AF%9B%E7%BD%91-6172%2B%20%E5%85%8D%E8%B4%B9%20AI%2F%E4%BA%91%E8%B5%84%E6%BA%90-ff6b00?style=flat-square&logo=cloudflare&logoColor=white" alt="SoftSky 全球 AI & 云全免费资源雷达" /></a>
   <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
   <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/dt/gemini-local-master-hub?style=flat-square&logo=npm&label=npm%20Downloads&color=cb3837" alt="npm Downloads" /></a>
   <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/v/gemini-local-master-hub?style=flat-square&logo=npm&label=npm&color=007ec6" alt="npm Version" /></a>
@@ -39,6 +40,8 @@
 
 ---
 
+> 🔥 **作者力荐 · 永久免费资源导航**：[**SoftSky · 全球 AI & 云全免费资源雷达**](https://wool.softsky.site/?sort=new) —— 实时聚合全球 **6,172+** 条有效免费 AI 大模型 API、免绑卡额度、免费生图生视频、永久免费 VPS/GPU 与域名资源，每 10 分钟自动更新与去重质检！
+>
 > **装上 Gemini Local Master Hub，网页版 / 桌面端 / 手机端 Gemini 直接长出「手和眼」：**
 > 你在对话里发一句话，它就能直接帮你查电脑、改代码（改错自动还原）、开不掉线的中文终端、操控浏览器和桌面软件，还能把重活直接派给你电脑里的 Claude Code / Codex / Antigravity / Gemini CLI 后台去干。
 > 而且不只 Gemini，只要你手里还有 **Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI** 等支持远程插件或接口的云端 AI，也能一人分一条专属入口一起连进来，互相不打架。
