@@ -40,8 +40,21 @@
 
 ---
 
-> 🔥 **作者力荐 · 永久免费资源导航**：[**SoftSky · 全球 AI & 云全免费资源雷达**](https://wool.softsky.site/?sort=new) —— 实时聚合全球 **6,172+** 条有效免费 AI 大模型 API、免绑卡额度、免费生图生视频、永久免费 VPS/GPU 与域名资源，每 10 分钟自动更新与去重质检！
+> [!TIP]
+> ### 🔥 站长力荐 · 全球免费 AI & 云资源雷达：[**https://wool.softsky.site/?sort=new**](https://wool.softsky.site/?sort=new)
+> 实时聚合全球 **6,300+** 条有效免费 AI 大模型 API、免绑卡额度、免费生图生视频、永久免费 VPS/GPU、纯净住宅 IP 与域名资源，每 10 分钟自动巡检去重！
 >
+> 🎁 **本仓库粉丝专属福利 · 免费赠送 10 张「1 小时 VIP 体验卡」（每张可解锁 10 条会员严选，先到先得）**
+> 打开 [**wool.softsky.site**](https://wool.softsky.site/?sort=new) → 登录后点击「兑换码」输入以下任意一张即可激活（每账号限兑 1 次）：
+>
+> | # | 兑换码 | # | 兑换码 |
+> | :-: | :--- | :-: | :--- |
+> | 1 | `TRY1H-524ECD-7D57D5` | 6 | `TRY1H-C6A012-013364` |
+> | 2 | `TRY1H-38938F-0786AF` | 7 | `TRY1H-F0129F-DA0E8F` |
+> | 3 | `TRY1H-1172B2-41376B` | 8 | `TRY1H-7CE193-D2BEDC` |
+> | 4 | `TRY1H-DCF3EB-EF8670` | 9 | `TRY1H-FB0E1E-664877` |
+> | 5 | `TRY1H-C0100C-F105E2` | 10 | `TRY1H-7F6C9E-2184F0` |
+
 > **装上 Gemini Local Master Hub，网页版 / 桌面端 / 手机端 Gemini 直接长出「手和眼」：**
 > 你在对话里发一句话，它就能直接帮你查电脑、改代码（改错自动还原）、开不掉线的中文终端、操控浏览器和桌面软件，还能把重活直接派给你电脑里的 Claude Code / Codex / Antigravity / Gemini CLI 后台去干。
 > 而且不只 Gemini，只要你手里还有 **Meta Muse、Today、Manus Cue、Claude、ChatGPT、Open WebUI** 等支持远程插件或接口的云端 AI，也能一人分一条专属入口一起连进来，互相不打架。

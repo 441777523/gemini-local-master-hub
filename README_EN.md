@@ -40,8 +40,21 @@
 
 ---
 
-> 🔥 **Featured Companion Site**: [**SoftSky · Global Free AI & Cloud Resource Radar**](https://wool.softsky.site/?sort=new) — live-curated directory of **6,172+** verified free LLM APIs, no-card credits, free image/video generators, forever-free VPS/GPUs & domains, auto-updated and deduplicated every 10 minutes!
+> [!TIP]
+> ### 🔥 Featured Companion Site · Global Free AI & Cloud Resource Radar: [**https://wool.softsky.site/?sort=new**](https://wool.softsky.site/?sort=new)
+> Live-curated directory of **6,300+** verified free LLM APIs, no-card credits, free image/video generators, forever-free VPS/GPUs, residential IPs & domains — auto-updated and deduplicated every 10 minutes!
 >
+> 🎁 **Repo Bonus · 10 Free 1-Hour VIP Trial Codes (10 VIP unlocks each, first come first served)**
+> Visit [**wool.softsky.site**](https://wool.softsky.site/?sort=new) → Sign in → Redeem any code below (1 per account):
+>
+> | # | Code | # | Code |
+> | :-: | :--- | :-: | :--- |
+> | 1 | `TRY1H-524ECD-7D57D5` | 6 | `TRY1H-C6A012-013364` |
+> | 2 | `TRY1H-38938F-0786AF` | 7 | `TRY1H-F0129F-DA0E8F` |
+> | 3 | `TRY1H-1172B2-41376B` | 8 | `TRY1H-7CE193-D2BEDC` |
+> | 4 | `TRY1H-DCF3EB-EF8670` | 9 | `TRY1H-FB0E1E-664877` |
+> | 5 | `TRY1H-C0100C-F105E2` | 10 | `TRY1H-7F6C9E-2184F0` |
+
 > **Give Gemini Web, Desktop, and Mobile real hands and eyes on your local computer (`v2.10.0`, 53 tools across 9 groups) — with a brand-new Mission Control desktop console (auto-opens on first client connect), live execution radar, per-module health matrix, edit auto-rollback, persistent UTF-8 terminals, multi-step pipelines, Chrome & desktop control, and local CLI agent dispatch.**
 
 Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot touch files on your disk, keep a terminal alive, run multi-step local tasks, inspect browser console errors, click desktop software, or coordinate the local coding agents already installed on your PC.
