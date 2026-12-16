@@ -87,7 +87,7 @@ function matchesOrQuery(text, query) {
 
 function stripProxyCredentials(raw) {
   if (!raw) return "";
-  return String(raw).replace(/(https?:\/\/)[^@\s/]+@/gi, "$1[REDACTED]@");
+  return String(raw).replace(/((?:https?|socks[45]h?):\/\/)[^@\s/]+@/gi, "$1[REDACTED]@");
 }
 
 async function getDiskSpaceList() {
@@ -221,7 +221,7 @@ async function probeSingleToolchain(name, versionArgs, { explicitPath = "", extr
     let stdout = "";
     let stderr = "";
     if (isWin && /\.(cmd|bat)$/i.test(resolvedPath)) {
-      const psScript = "$ProgressPreference = 'SilentlyContinue'; $a = @(); if ($env:HUB_TOOL_ARGS_JSON) { $a = @(ConvertFrom-Json $env:HUB_TOOL_ARGS_JSON) }; (& $env:HUB_TOOL_BIN @a 2>&1 | ForEach-Object { $_.ToString() }) -join \"`n\"";
+      const psScript = "$ProgressPreference = 'SilentlyContinue'; $a = @(); if ($env:HUB_TOOL_ARGS_JSON) { $a = @(ConvertFrom-Json $env:HUB_TOOL_ARGS_JSON) }; $out = (& $env:HUB_TOOL_BIN @a 2>&1 | ForEach-Object { $_.ToString() }) -join \"`n\"; $code = $LASTEXITCODE; Write-Output $out; if ($null -ne $code -and $code -ne 0) { exit $code }";
       const enc = Buffer.from(psScript, "utf16le").toString("base64");
       ({ stdout, stderr } = await execPowershellAsync(
         ["-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
@@ -626,7 +626,7 @@ export async function systemInspectSafe({
       `;
       const { stdout } = await runPsEncoded(ps, 12000);
       const parsed = JSON.parse(stdout.trim() || "[]");
-      list = Array.isArray(parsed) ? parsed : [parsed];
+      list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
     } else {
       const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid=,rss=,args="], { timeout: 8000 });
       for (const ln of stdout.split(/\r?\n/)) {

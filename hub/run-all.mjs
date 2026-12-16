@@ -122,6 +122,17 @@ const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, "
 const port = cfg.port || 28790;
 const adminPort = cfg.adminPort || (port + 1);
 
+function normalizeTunnelModeValue(rawVal) {
+  const val = String(rawVal || "").trim().toLowerCase();
+  if (!val) return "";
+  if (val === "tailscale" || val === "funnel" || val === "tailscale-funnel") return "tailscale-funnel";
+  if (val === "quick" || val === "cloudflare-quick") return "cloudflare-quick";
+  if (val === "named" || val === "cloudflare-named") return "cloudflare-named";
+  if (val === "ngrok") return "ngrok";
+  if (val === "none" || val === "local" || val === "off" || val === "disabled") return "none";
+  return val;
+}
+
 function resolveTunnelMode() {
   const argv = process.argv.slice(2);
   if (argv.includes("--local") || argv.includes("--no-tunnel")) return { mode: "none", fromCli: true };
@@ -131,15 +142,9 @@ function resolveTunnelMode() {
   if (argv.includes("--ngrok")) return { mode: "ngrok", fromCli: true };
   const flag = argv.find((a) => a.startsWith("--tunnel="));
   if (flag) {
-    const val = flag.slice("--tunnel=".length).trim().toLowerCase();
-    if (val === "tailscale" || val === "funnel") return { mode: "tailscale-funnel", fromCli: true };
-    if (val === "quick") return { mode: "cloudflare-quick", fromCli: true };
-    if (val === "named") return { mode: "cloudflare-named", fromCli: true };
-    if (val === "ngrok") return { mode: "ngrok", fromCli: true };
-    if (val === "none" || val === "local") return { mode: "none", fromCli: true };
-    return { mode: val, fromCli: true };
+    return { mode: normalizeTunnelModeValue(flag.slice("--tunnel=".length)), fromCli: true };
   }
-  if (cfg.tunnelMode) return { mode: String(cfg.tunnelMode).trim().toLowerCase(), fromCli: false };
+  if (cfg.tunnelMode) return { mode: normalizeTunnelModeValue(cfg.tunnelMode), fromCli: false };
   return { mode: fs.existsSync(TUNNEL_CFG) ? "cloudflare-named" : "cloudflare-quick", fromCli: false };
 }
 
@@ -192,12 +197,20 @@ function maskSecretPath(p) {
 
 function openBrowserUrl(targetUrl) {
   try {
+    const u = new URL(String(targetUrl || ""));
+    if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    const safeUrl = u.toString();
+    let child = null;
     if (IS_WIN) {
-      spawn("cmd.exe", ["/c", "start", "", targetUrl], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      child = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", safeUrl], { detached: true, stdio: "ignore", windowsHide: true });
     } else if (IS_MAC) {
-      spawn("open", [targetUrl], { detached: true, stdio: "ignore" }).unref();
+      child = spawn("open", [safeUrl], { detached: true, stdio: "ignore" });
     } else {
-      spawn("xdg-open", [targetUrl], { detached: true, stdio: "ignore" }).unref();
+      child = spawn("xdg-open", [safeUrl], { detached: true, stdio: "ignore" });
+    }
+    if (child) {
+      child.on("error", () => {});
+      child.unref();
     }
   } catch {}
 }
@@ -304,11 +317,15 @@ function startWakeLock() {
         stdio: "ignore",
         windowsHide: true
       });
-      wakeLockChild.on("error", () => { wakeLockChild = null; });
+      const wl = wakeLockChild;
+      wl.on("error", () => { if (wakeLockChild === wl) wakeLockChild = null; });
+      wl.on("exit", () => { if (wakeLockChild === wl) wakeLockChild = null; });
       console.log("[hub-daemon] Sleep prevention active (Windows SetThreadExecutionState ES_SYSTEM_REQUIRED)");
     } else if (IS_MAC) {
       wakeLockChild = spawn("caffeinate", ["-is", "-w", String(process.pid)], { stdio: "ignore" });
-      wakeLockChild.on("error", () => { wakeLockChild = null; });
+      const wl = wakeLockChild;
+      wl.on("error", () => { if (wakeLockChild === wl) wakeLockChild = null; });
+      wl.on("exit", () => { if (wakeLockChild === wl) wakeLockChild = null; });
       console.log("[hub-daemon] Sleep prevention active (macOS caffeinate)");
     } else {
       const hasInhibit = spawnSync("which", ["systemd-inhibit"], { encoding: "utf8" }).status === 0;
@@ -317,7 +334,9 @@ function startWakeLock() {
           stdio: "ignore",
           detached: true
         });
-        wakeLockChild.on("error", () => { wakeLockChild = null; });
+        const wl = wakeLockChild;
+        wl.on("error", () => { if (wakeLockChild === wl) wakeLockChild = null; });
+        wl.on("exit", () => { if (wakeLockChild === wl) wakeLockChild = null; });
         console.log("[hub-daemon] Sleep prevention active (Linux systemd-inhibit)");
       }
     }
@@ -445,7 +464,7 @@ function startTunnel() {
       ["tunnel", "--config", TUNNEL_CFG, "--protocol", protocol, "--no-autoupdate", "run", tunnelName],
       { cwd: ROOT, stdio: "inherit", windowsHide: true, detached: !IS_WIN }
     );
-  } else {
+  } else if (TUNNEL_MODE === "cloudflare-quick") {
     console.log("[hub-daemon] Starting Cloudflare Quick Tunnel (trycloudflare.com)...");
     child = spawn(
       cfBin,
@@ -458,12 +477,13 @@ function startTunnel() {
       const text = buf.toString("utf8");
       process.stdout.write(text);
       quickBuf = (quickBuf + text).slice(-4096);
-      const m = quickBuf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
-      if (m && m[0] !== lastQuickUrl) {
-        lastQuickUrl = m[0];
-        const ep = formatActiveEndpoint(m[0]);
+      const allMatches = [...quickBuf.matchAll(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi)];
+      const latestUrl = allMatches.length ? allMatches[allMatches.length - 1][0] : "";
+      if (latestUrl && latestUrl !== lastQuickUrl) {
+        lastQuickUrl = latestUrl;
+        const ep = formatActiveEndpoint(latestUrl);
         try { fs.writeFileSync(URL_FILE, ep.endpoint, "utf8"); } catch {}
-        console.log(`[READY] Temporary OAuth 2.1 MCP Endpoint: ${m[0]}/mcp`);
+        console.log(`[READY] Temporary OAuth 2.1 MCP Endpoint: ${latestUrl}/mcp`);
         if (!ep.isOAuth) {
           console.log(`[READY] Temporary Legacy Endpoint: ${ep.masked} (full URL saved to ${URL_FILE})`);
         }
@@ -471,6 +491,9 @@ function startTunnel() {
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
+  } else {
+    console.error(`[hub-daemon] Unrecognized tunnelMode="${TUNNEL_MODE}". Refusing to launch a public tunnel (fail-closed); MCP remains local-only on 127.0.0.1:${port}.`);
+    return;
   }
 
   tunnelChild = child;
@@ -550,7 +573,8 @@ function acquireDaemonLock() {
       try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}
     }
   }
-  return true;
+  console.log("[hub-daemon] Failed to acquire daemon lock after contention; exiting cleanly to avoid duplicate instance.");
+  return false;
 }
 
 function releaseDaemonLock() {

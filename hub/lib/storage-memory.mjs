@@ -124,23 +124,33 @@ export function notifyDesktop(title, message, { minIntervalMs = 5000 } = {}) {
   const safeMsg = String(message || "").replace(/[\r\n]+/g, " ").slice(0, 200);
   try {
     if (process.platform === "win32") {
+      // Pass title/message via child env vars to eliminate any PowerShell quote/Unicode-quote injection
       const ps = [
         "Add-Type -AssemblyName System.Windows.Forms;",
         "$n = New-Object System.Windows.Forms.NotifyIcon;",
         "$n.Icon = [System.Drawing.SystemIcons]::Information;",
         "$n.Visible = $true;",
-        `$n.ShowBalloonTip(4000, '${safeTitle.replace(/'/g, "''")}', '${safeMsg.replace(/'/g, "''")}', [System.Windows.Forms.ToolTipIcon]::Info);`,
+        "$n.ShowBalloonTip(4000, [string]$env:HUB_NOTIFY_TITLE, [string]$env:HUB_NOTIFY_MSG, [System.Windows.Forms.ToolTipIcon]::Info);",
         "Start-Sleep -Seconds 4; $n.Dispose()"
       ].join(" ");
       const encoded = Buffer.from(ps, "utf16le").toString("base64");
-      execFile("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], { windowsHide: true, timeout: 8000 }, () => {});
+      execFile(
+        "powershell.exe",
+        ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+        {
+          windowsHide: true,
+          timeout: 8000,
+          env: { ...process.env, HUB_NOTIFY_TITLE: safeTitle, HUB_NOTIFY_MSG: safeMsg }
+        },
+        () => {}
+      );
       return true;
     }
     if (process.platform === "darwin") {
-      execFile("osascript", ["-e", "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", safeMsg, safeTitle], { timeout: 4000 }, () => {});
+      execFile("osascript", ["-e", "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", "--", safeMsg, safeTitle], { timeout: 4000 }, () => {});
       return true;
     }
-    execFile("notify-send", [safeTitle, safeMsg], { timeout: 4000 }, () => {});
+    execFile("notify-send", ["--", safeTitle, safeMsg], { timeout: 4000 }, () => {});
     return true;
   } catch {
     return false;
@@ -284,8 +294,13 @@ export function pruneHubStorage({ auditLog, auditJsonl = "", tasksDir, trashDir,
       slice = slice.subarray(nlIdx + 1);
     }
     const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
-    fs.writeFileSync(tmp, slice);
-    fs.renameSync(tmp, filePath);
+    try {
+      fs.writeFileSync(tmp, slice);
+      fs.renameSync(tmp, filePath);
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      throw err;
+    }
     return true;
   };
   try {

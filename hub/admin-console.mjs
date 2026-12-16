@@ -131,6 +131,7 @@ function pickNativeFolder() {
     const plat = process.platform;
     if (plat === "win32") {
       const ps = [
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);",
         "Add-Type -AssemblyName System.Windows.Forms;",
         "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
         "$d.Description = 'Select workspace folder for Gemini Local Master Hub';",
@@ -877,10 +878,11 @@ function renderConsoleHtml(csrfToken) {
               <label class="switch"><input type="checkbox" id="swSensitiveGuard"><span class="slider"></span></label>
             </div>
             <div class="row">
-              <div><div class="row-label">HTTP 鉴权模式</div><div class="row-desc">SecretPath 与 OAuth 2.1 二选一</div></div>
+              <div><div class="row-label">HTTP 鉴权模式</div><div class="row-desc">SecretPath / OAuth 2.1 / 双模并行</div></div>
               <select id="authModeSel">
                 <option value="legacy">SecretPath 直连</option>
                 <option value="oauth2">OAuth 2.1 (PIN)</option>
+                <option value="dual">Dual 双模并行</option>
               </select>
             </div>
           </div>
@@ -1368,7 +1370,8 @@ function renderUpdateUi(u) {
   document.getElementById("updNewVer").textContent = "最新 v" + (u.latest || u.current || "-");
   document.getElementById("updMetaTag").textContent = (u.source || "github") + " · " + (u.installType || "local");
   document.getElementById("updNotes").textContent = u.releaseNotes || "包含最新功能与修复。";
-  document.getElementById("updReleaseLink").href = u.releaseUrl || "#";
+  const rawRelUrl = String(u.releaseUrl || "").trim();
+  document.getElementById("updReleaseLink").href = /^https?:\/\//i.test(rawRelUrl) ? rawRelUrl : "#";
 }
 
 function openUpdateModal() {
@@ -1410,14 +1413,18 @@ async function refreshAll() {
   document.getElementById("autoOpenTag").textContent = autoOpen === "off" ? "手动" : (autoOpen === "on-start" ? "启动弹1次" : "接入弹1次");
   document.getElementById("autoOpenTag").className = "tag " + (autoOpen === "off" ? "off" : "ok");
 
-  const isOAuth = s.policy.authMode === "oauth2";
+  const authModeVal = (s.policy.authMode === "oauth2" || s.policy.authMode === "dual") ? s.policy.authMode : "legacy";
+  const isOAuth = authModeVal === "oauth2" || authModeVal === "dual";
+  const isLegacyOn = authModeVal === "legacy" || authModeVal === "dual";
   document.getElementById("oauthUrl").textContent = s.endpoints.oauthUrl;
   document.getElementById("legacyUrl").textContent = s.endpoints.legacyMasked;
-  document.getElementById("secretPathSection").style.display = isOAuth ? "none" : "block";
+  document.getElementById("secretPathSection").style.display = isLegacyOn ? "block" : "none";
   document.getElementById("oauthUrlSection").style.display = isOAuth ? "block" : "none";
   document.getElementById("oauthInactiveBanner").style.display = isOAuth ? "none" : "block";
   document.getElementById("oauthActiveBody").style.display = isOAuth ? "block" : "none";
-  document.getElementById("inactiveEndpointNote").textContent = isOAuth ? "当前为 OAuth 2.1 模式，SecretPath 已关闭。" : "当前为 SecretPath 快速直连模式。";
+  document.getElementById("inactiveEndpointNote").textContent = authModeVal === "dual"
+    ? "当前为 Dual 双模并行，SecretPath 与 OAuth 2.1 均已开启。"
+    : (authModeVal === "oauth2" ? "当前为 OAuth 2.1 模式，SecretPath 已关闭。" : "当前为 SecretPath 快速直连模式。");
   document.getElementById("tunnelModeSel").value = s.tunnelMode || "cloudflare-quick";
 
   document.getElementById("pinVal").textContent = s.oauth.pin;
@@ -1437,7 +1444,7 @@ async function refreshAll() {
   document.getElementById("swDisableShell").checked = Boolean(s.policy.disableShell);
   document.getElementById("swSecretShield").checked = Boolean(s.policy.secretShield);
   document.getElementById("swSensitiveGuard").checked = Boolean(s.policy.sensitivePathGuard);
-  document.getElementById("authModeSel").value = isOAuth ? "oauth2" : "legacy";
+  document.getElementById("authModeSel").value = authModeVal;
   document.getElementById("swAllowAll").checked = Boolean(s.policy.allowAllPaths);
 
   document.getElementById("rootsList").innerHTML = (s.policy.allowedRoots || []).map((r) =>
@@ -1539,7 +1546,10 @@ document.getElementById("swSensitiveGuard").onchange = (e) => savePolicy({ sensi
 document.getElementById("authModeSel").onchange = (e) => savePolicy({ authMode: e.target.value });
 document.getElementById("tunnelModeSel").onchange = (e) => savePolicy({ tunnelMode: e.target.value });
 document.getElementById("swAllowAll").onchange = (e) => savePolicy({ allowAllPaths: e.target.checked });
-document.getElementById("quickPauseBtn").onclick = () => savePolicy({ pauseWrites: !Boolean(STATE?.policy?.pauseWrites) });
+document.getElementById("quickPauseBtn").onclick = () => {
+  const curPaused = LIVE && typeof LIVE.pauseWrites === "boolean" ? LIVE.pauseWrites : Boolean(STATE?.policy?.pauseWrites);
+  savePolicy({ pauseWrites: !curPaused });
+};
 
 async function triggerPopout() {
   const r = await apiPost("/api/studio/popout", { mode: "app" });
@@ -1585,17 +1595,24 @@ document.getElementById("updNowBtn").onclick = async () => {
   btn.textContent = "正在更新...";
   logBox.style.display = "block";
   logBox.textContent = "正在执行更新，请稍候...";
-  const res = await apiPost("/api/update/apply", {});
-  if (res.ok) {
-    logBox.textContent = (res.output || "更新完成") + (res.restartNeeded ? "\\n\\n更新成功，请重启本机服务生效。" : "");
-    btn.textContent = "已完成";
-    toast("更新成功");
-    setTimeout(() => refreshUpdate(false), 800);
-  } else {
-    logBox.textContent = res.error || "自动更新未能完成";
+  try {
+    const res = await apiPost("/api/update/apply", {});
+    if (res.ok) {
+      logBox.textContent = (res.output || "更新完成") + (res.restartNeeded ? "\\n\\n更新成功，请重启本机服务生效。" : "");
+      btn.textContent = "已完成";
+      toast("更新成功");
+      setTimeout(() => refreshUpdate(false), 800);
+    } else {
+      logBox.textContent = res.error || "自动更新未能完成";
+      btn.disabled = false;
+      btn.textContent = "重试更新";
+      toast(res.error || "更新失败");
+    }
+  } catch (err) {
+    logBox.textContent = "更新请求异常: " + (err?.message || err);
     btn.disabled = false;
     btn.textContent = "重试更新";
-    toast(res.error || "更新失败");
+    toast("更新请求失败");
   }
 };
 
@@ -1704,9 +1721,11 @@ document.addEventListener("change", (e) => {
   if (inp) { toggleAgent(decodeURIComponent(inp.getAttribute("data-val") || ""), Boolean(inp.checked)); return; }
   const tg = e.target?.closest?.('input[data-action="toggle-tool-group"]');
   if (tg) {
-    const checked = [...document.querySelectorAll('input[data-action="toggle-tool-group"]:checked')].map((el) => decodeURIComponent(el.getAttribute("data-val") || ""));
     const allNames = Object.keys(STATE?.toolGroupsCatalog || {});
-    savePolicy({ enabledToolGroups: checked.length >= allNames.length ? [] : checked });
+    if (!allNames.length) return;
+    const checked = [...document.querySelectorAll('input[data-action="toggle-tool-group"]:checked')].map((el) => decodeURIComponent(el.getAttribute("data-val") || ""));
+    const nextGroups = checked.length >= allNames.length ? [] : (checked.length === 0 ? ["none"] : checked);
+    savePolicy({ enabledToolGroups: nextGroups });
   }
 });
 
@@ -1824,11 +1843,23 @@ export function startAdminConsole({
     return sseClients.size > 0 || (Date.now() - lastUiHeartbeatMs) < 15000;
   }
 
+  function dropSseClient(res) {
+    if (res && res._ssePing) {
+      clearInterval(res._ssePing);
+      res._ssePing = null;
+    }
+    sseClients.delete(res);
+  }
+
   function broadcastSse(evt) {
     if (!sseClients.size) return;
     const payload = `data: ${JSON.stringify(evt)}\n\n`;
-    for (const res of sseClients) {
-      try { res.write(payload); } catch { sseClients.delete(res); }
+    for (const res of [...sseClients]) {
+      if (res.writableEnded || res.destroyed) {
+        dropSseClient(res);
+        continue;
+      }
+      try { res.write(payload); } catch { dropSseClient(res); }
     }
   }
 
@@ -1938,21 +1969,25 @@ export function startAdminConsole({
         "Cache-Control": "no-store",
         "Connection": "keep-alive"
       });
+      res.on("error", () => dropSseClient(res));
       res.write(`data: ${JSON.stringify({ type: "hello", ts: new Date().toISOString() })}\n\n`);
       sseClients.add(res);
       const ping = setInterval(() => {
+        if (res.writableEnded || res.destroyed) {
+          dropSseClient(res);
+          return;
+        }
         try {
-          lastUiHeartbeatMs = Date.now();
           res.write(": ping\n\n");
+          lastUiHeartbeatMs = Date.now();
         } catch {
-          clearInterval(ping);
-          sseClients.delete(res);
+          dropSseClient(res);
         }
       }, 15000);
-      req.on("close", () => {
-        clearInterval(ping);
-        sseClients.delete(res);
-      });
+      if (typeof ping.unref === "function") ping.unref();
+      res._ssePing = ping;
+      req.on("close", () => dropSseClient(res));
+      res.on("close", () => dropSseClient(res));
       return;
     }
 
@@ -2302,7 +2337,10 @@ export function startAdminConsole({
     },
     close: () => {
       try { if (typeof unsubscribeLive === "function") unsubscribeLive(); } catch {}
-      for (const r of sseClients) { try { r.end(); } catch {} }
+      for (const r of [...sseClients]) {
+        dropSseClient(r);
+        try { r.end(); } catch {}
+      }
       sseClients.clear();
       try { server.close(); } catch {}
     }

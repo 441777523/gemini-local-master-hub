@@ -29,27 +29,22 @@ jobs:
         run: npm ci
       - name: Syntax check
         run: |
-          node --check hub/server.mjs
-          node --check hub/run-all.mjs
-          node --check hub/local-tools.mjs
-          node --check hub/security-core.mjs
-          node --check hub/oauth2.mjs
-          node --check hub/admin-console.mjs
-          node --check hub/mcp-hub.mjs
-          node --check hub/doctor.mjs
-          node --check hub/lib/exec-utils.mjs
-          node --check hub/lib/vision.mjs
-          node --check hub/lib/storage-memory.mjs
-          node --check hub/lib/system-inspect.mjs
-          node --check hub/lib/openapi-bridge.mjs
-          node --check hub/lib/terminal-sessions.mjs
-          node --check hub/tools/tool-groups.mjs
-          node --check hub/tools/desktop-tools.mjs
-          node --check hub/tools/browser-tools.mjs
-          node --check hub/tools/system-tools.mjs
-          node --check hub/tools/agent-task-tools.mjs
-          node --check hub/tools/pipeline-tools.mjs
-          node --check hub/tools/terminal-tools.mjs
-          node --check scripts/verify.mjs
+          node -e '
+            const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
+            const files = [];
+            function walk(dir) {
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+                const full = path.join(dir, e.name);
+                if (e.isDirectory()) walk(full);
+                else if (e.isFile() && e.name.endsWith(".mjs")) files.push(full);
+              }
+            }
+            walk("hub"); walk("scripts");
+            for (const f of files.sort()) {
+              execFileSync(process.execPath, ["--check", f], { stdio: "inherit" });
+            }
+            console.log(`Syntax check passed (${files.length} .mjs files)`);
+          '
       - name: Run unit tests
         run: node --test tests/*.test.mjs

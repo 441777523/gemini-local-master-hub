@@ -61,7 +61,11 @@ Write-Host "[1/4] Installing Node.js dependencies in $HubDir..."
 if (-not $ScanAgents) {
   Push-Location $HubDir
   npm ci --omit=dev --no-fund --no-audit
+  $npmExit = $LASTEXITCODE
   Pop-Location
+  if ($npmExit -ne 0) {
+    throw "npm ci failed with exit code $npmExit in $HubDir"
+  }
 } else {
   Write-Host "  (skipped: -ScanAgents)"
 }
@@ -173,17 +177,20 @@ if ($ScanAgents) {
 Write-Host "[3/4] Writing hidden interactive launchers..."
 $cmdFile = Join-Path $HubDir "start-hub-daemon.cmd"
 $vbsFile = Join-Path $HubDir "start-hub-daemon.vbs"
-@"
+$cmdContent = @"
 @echo off
+chcp 65001 >nul
 cd /d "$HubDir"
 node "$HubDir\run-all.mjs" >> "$HubDir\hub-daemon.log" 2>&1
-"@ | Set-Content -Path $cmdFile -Encoding ASCII
+"@
+[System.IO.File]::WriteAllText($cmdFile, $cmdContent, $Utf8NoBom)
 
-@"
+$vbsContent = @"
 Set sh = CreateObject("WScript.Shell")
 sh.CurrentDirectory = "$HubDir"
 sh.Run """$cmdFile""", 0, False
-"@ | Set-Content -Path $vbsFile -Encoding ASCII
+"@
+[System.IO.File]::WriteAllText($vbsFile, $vbsContent, [System.Text.Encoding]::Unicode)
 
 if ($RegisterTask) {
   Write-Host "[4/4] Registering interactive Windows Scheduled Task 'GeminiLocalMasterHub' (WinSta0\Default)..."

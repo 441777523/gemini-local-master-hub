@@ -34,7 +34,7 @@ const STRIP_ENV_PREFIXES = [
   "NPM_CONFIG_"
 ];
 
-function sanitizeChildEnv(extraEnv = {}) {
+export function sanitizeChildEnv(extraEnv = {}) {
   const out = {};
   for (const [k, v] of Object.entries(process.env)) {
     const upper = k.toUpperCase();
@@ -149,14 +149,20 @@ export function createMcpHubManager({
     rt.transport = null;
     rt.connecting = null;
     rt.connectingTransport = null;
+    const closePromises = [];
     for (const t of [tr, inflightTr]) {
       if (!t) continue;
-      const childPid = t?._process?.pid || t?.pid || null;
-      t.close().catch(() => {});
+      const proc = t?._process || null;
+      const childPid = proc?.pid || t?.pid || null;
+      closePromises.push(t.close().catch(() => {}));
       if (childPid) {
-        setTimeout(() => killChildTreeBestEffort(childPid), 350).unref();
+        setTimeout(() => {
+          if (proc && (proc.exitCode !== null || proc.signalCode !== null)) return;
+          killChildTreeBestEffort(childPid);
+        }, 350).unref();
       }
     }
+    return Promise.allSettled(closePromises);
   }
 
   function syncConfig() {
@@ -218,6 +224,10 @@ export function createMcpHubManager({
         env: sanitizeChildEnv(cfg.env),
         stderr: "pipe"
       });
+      if (transport.stderr) {
+        transport.stderr.on("data", () => {});
+        if (typeof transport.stderr.resume === "function") transport.stderr.resume();
+      }
       rt.connectingTransport = transport;
       const client = new Client({ name: "gemini-hub-aggregator", version: "1.0.0" }, { capabilities: {} });
 
@@ -385,14 +395,22 @@ export function createMcpHubManager({
   function getDirectTools() {
     const all = getNormalizedConfig();
     const out = [];
+    const seenNames = new Set();
     for (const cfg of Object.values(all)) {
       if (!cfg.enabled || cfg.mode !== "direct") continue;
       const rt = runtimes.get(cfg.id);
       if (!rt || !Array.isArray(rt.tools) || !rt.tools.length) continue;
       for (const t of rt.tools) {
         if (!t?.name) continue;
+        const baseName = `mcp_ext_${sanitizeToolSegment(cfg.id)}__${sanitizeToolSegment(t.name)}`;
+        let mcpName = baseName;
+        let suffix = 2;
+        while (seenNames.has(mcpName)) {
+          mcpName = `${baseName}_${suffix++}`;
+        }
+        seenNames.add(mcpName);
         out.push({
-          mcpName: `mcp_ext_${sanitizeToolSegment(cfg.id)}__${sanitizeToolSegment(t.name)}`,
+          mcpName,
           server: cfg.id,
           tool: t.name,
           description: `[External MCP: ${cfg.id}] ${String(t.description || t.name).slice(0, 260)}`,
@@ -419,7 +437,7 @@ export function createMcpHubManager({
   }
 
   function closeAll() {
-    for (const id of [...runtimes.keys()]) closeRuntime(id);
+    return Promise.allSettled([...runtimes.keys()].map((id) => Promise.resolve(closeRuntime(id)).catch(() => {})));
   }
 
   return { listServers, searchTools, callTool, reconnect, syncConfig, closeAll, scanLocalMcpConfigs, getDirectTools, warmDirectServers };

@@ -357,6 +357,26 @@ export function registerDesktopTools(server, ctx) {
     },
     async (args) => {
       audit("desktop_run_steps", { stepCount: args.steps.length, app: args.app, pid: args.pid });
+      try {
+        const pathKeys = [
+          "screenshot_out_file", "filePath", "file_path", "path",
+          "outputPath", "output_path", "output_dir", "dir",
+          "savePath", "save_path", "launch_path", "file", "files", "cwd"
+        ];
+        if (args.observe && typeof args.observe === "object") {
+          validateToolPathArgs(args.observe, pathKeys, resolvePathSafe);
+        }
+        for (const st of args.steps || []) {
+          if (st && typeof st === "object") {
+            validateToolPathArgs(st, pathKeys, resolvePathSafe);
+            if (st.args && typeof st.args === "object") {
+              validateToolPathArgs(st.args, pathKeys, resolvePathSafe);
+            }
+          }
+        }
+      } catch (err) {
+        return { content: [{ type: "text", text: `[desktop_run_steps security] ${err?.message || err}` }], isError: true };
+      }
       return await callCuaTool("run_steps", args, 90000);
     }
   );
@@ -650,9 +670,11 @@ export function registerDesktopTools(server, ctx) {
           args,
           [
             "filePath", "file_path", "path", "scriptPath", "script_path",
-            "outputPath", "output_path", "savePath", "save_path",
+            "outputPath", "output_path", "output_dir", "dir",
+            "savePath", "save_path", "launch_path",
             "trajectoryPath", "trajectory_path", "cwd", "file", "files",
-            "appPath", "app_path", "executable", "exe", "imagePath", "image_path"
+            "appPath", "app_path", "executable", "exe", "imagePath", "image_path",
+            "screenshot_out_file"
           ],
           resolvePathSafe
         );

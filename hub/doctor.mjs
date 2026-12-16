@@ -37,7 +37,7 @@ async function probeHttpOk(url, timeoutMs = 1200) {
   }
 }
 
-export async function runDoctor({ dataDir, rootDir } = {}) {
+export async function runDoctor({ dataDir = process.cwd(), rootDir = dataDir } = {}) {
   const checks = [];
   const add = (name, level, detail) => checks.push({ name, level, detail });
 
@@ -47,13 +47,18 @@ export async function runDoctor({ dataDir, rootDir } = {}) {
   add("node", major >= 20 ? "OK" : "FAIL", `v${nodeVer} (requires >=20.0.0)`);
 
   // 2. Config
-  const cfgPath = path.join(dataDir, "config.json");
+  const cfgPath = path.join(String(dataDir || process.cwd()), "config.json");
   let cfg = {};
   if (fs.existsSync(cfgPath)) {
     try {
-      cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("config.json root must be a JSON object");
+      }
+      cfg = parsed;
       add("config", "OK", `loaded (${cfgPath}), authMode=${cfg.authMode || "legacy"}, profile=${cfg.securityProfile || "power"}, pauseWrites=${Boolean(cfg.pauseWrites)}`);
     } catch (err) {
+      cfg = {};
       add("config", "FAIL", `invalid JSON in ${cfgPath}: ${err?.message || err}`);
     }
   } else {

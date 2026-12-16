@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { sanitizeChildEnv } from "./mcp-hub.mjs";
 
 function defaultCuaPath() {
   if (process.env.CUA_DRIVER_PATH) return process.env.CUA_DRIVER_PATH;
@@ -56,8 +57,9 @@ function resetClient() {
   connectedVersion = null;
   attachedSocket = null;
   if (oldTransport) {
-    oldTransport.close().catch(() => {});
+    return oldTransport.close().catch(() => {});
   }
+  return Promise.resolve();
 }
 
 async function ensureConnected() {
@@ -80,7 +82,7 @@ async function ensureConnected() {
     const nextTransport = new StdioClientTransport({
       command: configuredPath,
       args: mcpArgs,
-      env: { ...process.env },
+      env: sanitizeChildEnv(),
       stderr: "pipe"
     });
     if (nextTransport.stderr) {
@@ -223,5 +225,5 @@ export async function callCuaTool(toolName, rawArgs = {}, timeoutMs = 60000) {
 }
 
 export function closeCuaBridge() {
-  resetClient();
+  return resetClient();
 }

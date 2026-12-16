@@ -167,7 +167,7 @@ export function registerSystemTools(server, ctx) {
         }
         if (action === "start_detached") {
           if (!commandLine) return { content: [{ type: "text", text: "commandLine is required for start_detached" }], isError: true };
-          const workDir = cwd ? resolvePathSafe(cwd) : DEFAULT_CWD;
+          const workDir = resolvePathSafe(cwd || DEFAULT_CWD);
           if (!IS_WIN) {
             if (!fs.existsSync(workDir)) {
               return { content: [{ type: "text", text: `[manage_process] Working directory not found: ${workDir}` }], isError: true };

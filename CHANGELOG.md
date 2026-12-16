@@ -4,6 +4,26 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.10.2] - 2026-12-17
+
+### Full-Codebase Audit Hardening: Security Guards, OAuth2 CSP, Graceful Shutdown & 28 Fixes (`53/53` Tests)
+- **Desktop Notification & Path Guard Hardening (`hub/lib/storage-memory.mjs`, `hub/security-core.mjs`, `hub/local-tools.mjs`)**:
+  - Switched Windows `notifyDesktop()` to pass title/message via child environment variables (`HUB_NOTIFY_TITLE` / `HUB_NOTIFY_MSG`) to eliminate PowerShell ASCII/Unicode curly-quote injection, and added `--` separators for POSIX `osascript`/`notify-send`.
+  - Hardened `resolvePathWithSecurity` with post-resolve mixed-slash UNC & `\\?\` checks and bounded recursive symlink inspection (up to 16 hops); added `checkContainsSensitivePath` parent-directory protection for `fs_manage(copy/move/delete)`; wired sensitive-path filtering into `find_files`, `grep_search`, and `project_bootstrap`.
+  - Expanded browser credential detection to cover SQLite WAL/SHM/journal sidecars, `Login Data For Account`, and macOS/Linux Chrome & Firefox profiles; extended Secret Shield to match line-numbered/grep-prefixed outputs and SendGrid (`SG.`) keys; hardened `assertSafeRegex` (nested quantifiers & overlapping alternations) and `globToRegex` (consecutive `*` collapse).
+  - Fixed `Buffer.allocUnsafe` short-read leak in `createAuditLogger.readRecent` and `readTailLinesSafe`, and `USER_HOME` empty fallback (`os.homedir()`).
+- **OAuth 2.1, Auth & Policy Enforcement (`hub/oauth2.mjs`, `hub/server.mjs`, `hub/tools/*`)**:
+  - Updated `/oauth/authorize` CSP `form-action` to `'self' <approved-redirect-origin>` so Chromium/Safari allow cross-origin 302 callbacks; hardened `isTrustedPublicHost` and stripped duplicate schemes from `publicDomain`.
+  - Prevented `resolveAuthorizedClient` from falling through to `legacy:secretPath` when a matched `clientPaths` entry fails Bearer auth; removed dead `AUTH_FAIL_GLOBAL_MAX` counter and wired per-IP rate limiting to `/oauth/authorize` and `/oauth/token` failures.
+  - Fixed `tool-groups.mjs` fail-open on typo/invalid group names and Admin Console unchecking the last group; added missing path keys (`destination_root`, `output_dir`, `dir`, `launch_path`, `screenshot_out_file`) to `browser_cua`, `desktop_window_control`, and `desktop_run_steps`; enforced `readOnlyMode`/`pauseWrites` on disk-writing `browser_devtools` actions and `disableShell` on `replay_trajectory`/`start_recording`; validated default `cwd` in `terminal_session(start)` and `manage_process(start_detached)`.
+- **Graceful Shutdown, Admin Console & Runtime Reliability (`hub/admin-console.mjs`, `hub/run-all.mjs`, `hub/devtools-bridge.mjs`, `hub/mcp-hub.mjs`, `hub/winrt-ocr.ps1`, `scripts/setup.ps1`)**:
+  - Made `terminalSessions.closeAll()`, `mcpHub.closeAll()`, `closeCuaBridge()`, and `closeDevtoolsBridge()` return Promises so `SIGINT`/`SIGTERM` cleanly awaits subprocess termination; guarded delayed PID kill in `mcp-hub.mjs` against reused PIDs and deduplicated colliding `mcp_ext_*` direct tool names.
+  - Fixed Mission Control UI for `authMode: "dual"`, SSE `error` handling & `ping` cleanup on `close()`, `#quickPauseBtn` reading live SSE state, and `updReleaseLink` URL validation.
+  - Fixed `run-all.mjs` fail-open public tunnel launch on `"tunnelMode": "local"`/unknown modes, `wakeLockChild` `exit` tracking, `openBrowserUrl` error handling, and daemon lock fail-closed contention.
+  - Fixed `devtools-bridge.mjs` dead `--isolated` retry branch and `list_pages` multi-client tab-isolation poisoning; fixed `run_pipeline` multi-task `wait_task` missing-ID detection; fixed `saveClientPermission` `standard` profile `disableShell`, `tools/call` thrown-error audit/telemetry, `expandAgentArgs` placeholder corruption, `git_action(add)` `extraArgs`, `edit_file` idempotency conflict, `httpServer.requestTimeout` (620s), `applyIndentationShift`, `winrt-ocr.ps1` `Windows.Globalization.Language` fallback load, `doctor.mjs` null-config crash, `system-inspect.mjs` `.cmd` exit codes, and `setup.ps1` UTF-8/Unicode launcher encoding + `npm ci` exit check.
+
+---
+
 ## [2.10.1] - 2026-12-16
 
 ### Per-Client Permission Center, `authMode: "dual"` Preservation & Full `mcp_hub` Circuit Reset

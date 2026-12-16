@@ -224,10 +224,11 @@ export function registerPipelineTools(server, ctx) {
           typeof parsedJson === "object" &&
           !Array.isArray(parsedJson) &&
           (
-            ["failed", "timeout", "orphaned", "cancelled"].includes(String(parsedJson.status || "").toLowerCase()) ||
+            ["failed", "timeout", "orphaned", "cancelled", "not_found"].includes(String(parsedJson.status || "").toLowerCase()) ||
             (typeof parsedJson.exitCode === "number" && parsedJson.exitCode !== 0) ||
+            (Array.isArray(parsedJson.missingIds) && parsedJson.missingIds.length > 0) ||
             (Array.isArray(parsedJson.missingTaskIds) && parsedJson.missingTaskIds.length > 0 && (!Array.isArray(parsedJson.tasks) || parsedJson.tasks.length === 0)) ||
-            (Array.isArray(parsedJson.tasks) && parsedJson.tasks.length > 0 && parsedJson.tasks.some((t) => ["failed", "timeout", "orphaned", "cancelled"].includes(String(t?.status || "").toLowerCase()) || (typeof t?.exitCode === "number" && t.exitCode !== 0)))
+            (Array.isArray(parsedJson.tasks) && parsedJson.tasks.length > 0 && parsedJson.tasks.some((t) => t?.found === false || ["failed", "timeout", "orphaned", "cancelled", "not_found"].includes(String(t?.status || "").toLowerCase()) || (typeof t?.exitCode === "number" && t.exitCode !== 0)))
           )
         );
         const semanticFail = Boolean(

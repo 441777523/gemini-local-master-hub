@@ -27,7 +27,7 @@ export function registerTerminalTools(server, ctx) {
           return { content: [{ type: "text", text: JSON.stringify({ sessions: terminalSessions.listSessions() }, null, 2) }] };
         }
         if (action === "start") {
-          const workDir = cwd ? resolvePathSafe(cwd) : DEFAULT_CWD;
+          const workDir = resolvePathSafe(cwd || DEFAULT_CWD);
           const res = await terminalSessions.startSession({ id, shell, cwd: workDir, initCommand, idleTimeoutSec });
           return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
         }

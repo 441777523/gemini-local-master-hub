@@ -104,8 +104,13 @@ const SECRET_RULES = [
     }
   },
   {
+    type: "sendgrid_api_key",
+    re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g,
+    replace: () => "[REDACTED:sendgrid_key]"
+  },
+  {
     type: "env_line_secret",
-    re: /^([ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET|BEARER_TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*)([^\s"'#;,()[\]{}]{12,})([ \t]*(?:#.*)?)$/gm,
+    re: /^((?:[^\r\n:]{1,200}:\d+:[ \t]*|\d+:[ \t]*)?[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET|BEARER_TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*)([^\s"'#;,()[\]{}]{12,})([ \t]*(?:#.*)?)$/gm,
     replace: (_m, prefix, val, suffix) => {
       // Skip code expressions like os.environ.get / process.env.KEY / plain identifiers
       if (val.includes(".") || !looksLikeRealSecretLiteral(val)) return `${prefix}${val}${suffix}`;
@@ -114,7 +119,7 @@ const SECRET_RULES = [
   },
   {
     type: "yaml_unquoted_secret",
-    re: /^([ \t]*(?:-[ \t]+)?(?:[a-z0-9_.-]*(?:api[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|bearer[_-]?token|password|passwd)|secret|token)[ \t]*:[ \t]+)([^\s"'#;,()[\]{}]{8,})([ \t]*(?:#.*)?)$/gim,
+    re: /^((?:[^\r\n:]{1,200}:\d+:[ \t]*|\d+:[ \t]*)?[ \t]*(?:-[ \t]+)?(?:[a-z0-9_.-]*(?:api[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|bearer[_-]?token|password|passwd)|secret|token)[ \t]*:[ \t]+)([^\s"'#;,()[\]{}]{8,})([ \t]*(?:#.*)?)$/gim,
     replace: (_m, prefix, val, suffix) => {
       if (val.includes(".") || val.includes("/") || val.startsWith("${") || !looksLikeRealSecretLiteral(val)) {
         return `${prefix}${val}${suffix}`;
@@ -218,13 +223,34 @@ export function redactMcpToolResult(result, { enabled = true } = {}) {
 
   if (Array.isArray(result.content)) {
     next.content = result.content.map((item) => {
-      if (item && item.type === "text" && typeof item.text === "string") {
+      if (!item || typeof item !== "object") return item;
+      let updatedItem = item;
+      if (item.type === "text" && typeof item.text === "string") {
         const r = redactSecrets(item.text, { enabled: true });
         redactedCount += r.redactedCount;
         for (const t of r.types) types.add(t);
-        return r.redactedCount > 0 ? { ...item, text: r.text } : item;
+        if (r.redactedCount > 0) updatedItem = { ...updatedItem, text: r.text };
+      } else if (item.type === "resource" && item.resource && typeof item.resource === "object") {
+        const nextRes = { ...item.resource };
+        let resChanged = false;
+        if (typeof nextRes.text === "string") {
+          const r = redactSecrets(nextRes.text, { enabled: true });
+          redactedCount += r.redactedCount;
+          for (const t of r.types) types.add(t);
+          if (r.redactedCount > 0) {
+            nextRes.text = r.text;
+            resChanged = true;
+          }
+        }
+        if (resChanged) updatedItem = { ...updatedItem, resource: nextRes };
       }
-      return item;
+      if (updatedItem._meta && typeof updatedItem._meta === "object") {
+        const rm = redactDeep(updatedItem._meta, { enabled: true });
+        redactedCount += rm.redactedCount;
+        for (const t of rm.types) types.add(t);
+        if (rm.redactedCount > 0) updatedItem = { ...updatedItem, _meta: rm.value };
+      }
+      return updatedItem;
     });
   }
   if (result.structuredContent && typeof result.structuredContent === "object") {
@@ -232,6 +258,12 @@ export function redactMcpToolResult(result, { enabled = true } = {}) {
     redactedCount += r.redactedCount;
     for (const t of r.types) types.add(t);
     next.structuredContent = r.value;
+  }
+  if (result._meta && typeof result._meta === "object") {
+    const rm = redactDeep(result._meta, { enabled: true });
+    redactedCount += rm.redactedCount;
+    for (const t of rm.types) types.add(t);
+    next._meta = rm.value;
   }
 
   return { result: next, redactedCount, types: [...types] };
@@ -299,17 +331,23 @@ export function buildSensitivePathRules({ userHome = os.homedir(), dataDir = "",
     files.push(path.join(dataDir, "current-public-url.txt"));
     files.push(path.join(dataDir, "client-urls.txt"));
     files.push(path.join(dataDir, "client-sync-state.json"));
+    dirs.push(path.join(dataDir, "edit_backups"));
+    dirs.push(path.join(dataDir, "checkpoints"));
+    dirs.push(path.join(dataDir, "trash"));
+    dirs.push(path.join(dataDir, "tasks"));
   }
 
+  const DOTFILE_SENSITIVE_RE = /^\.(?:env|npmrc|netrc|pypirc|pgpass|htpasswd|git-credentials|dockerconfigjson)$/i;
   for (const raw of extraBlocked || []) {
     if (typeof raw !== "string" || !raw.trim()) continue;
     const resolved = path.resolve(raw.trim());
+    const base = path.basename(resolved);
     let isFile = false;
     try {
       if (fs.existsSync(resolved)) isFile = fs.statSync(resolved).isFile();
-      else isFile = Boolean(path.extname(resolved));
+      else isFile = Boolean(path.extname(resolved)) || DOTFILE_SENSITIVE_RE.test(base);
     } catch {
-      isFile = Boolean(path.extname(resolved));
+      isFile = Boolean(path.extname(resolved)) || DOTFILE_SENSITIVE_RE.test(base);
     }
     if (isFile) files.push(resolved);
     else dirs.push(resolved);
@@ -318,10 +356,12 @@ export function buildSensitivePathRules({ userHome = os.homedir(), dataDir = "",
   return { dirs, files };
 }
 
-const BROWSER_CREDENTIAL_RE = /(?:[\\/](?:chrome|chromium|edge|brave|arc|opera|vivaldi)[^\\/]*[\\/]user data[\\/].*(?:login data|cookies|local state|web data|network[\\/]cookies)|[\\/]firefox[\\/]profiles[\\/][^\\/]+[\\/](?:logins\.json|key4\.db|cookies\.sqlite))$/i;
+const BROWSER_CREDENTIAL_RE = /(?:[\\/](?:chrome|chromium|edge|microsoft edge|brave|brave-browser|google-chrome|arc|opera|vivaldi)[^\\/]*(?:[\\/]user data)?[\\/].*(?:login data(?: for account)?|cookies|local state|web data|network[\\/]cookies)(?:-(?:wal|shm|journal))?|[\\/](?:firefox[\\/]profiles|\.mozilla[\\/]firefox)[\\/][^\\/]+[\\/](?:logins\.json|key4\.db|cookies\.sqlite)(?:-(?:wal|shm|journal))?)$/i;
 
 export function checkSensitivePath(targetPath, { userHome = os.homedir(), dataDir = "", blockedPaths = [], allowedSensitivePaths = [] } = {}) {
-  const resolved = path.resolve(String(targetPath || ""));
+  const raw = String(targetPath || "");
+  const cleaned = IS_WIN ? raw.replace(/^\\\\[?.]\\/, "") : raw;
+  const resolved = path.resolve(cleaned);
   for (const allow of allowedSensitivePaths || []) {
     if (allow && isSameOrChildPath(resolved, allow)) return { blocked: false, reason: null };
   }
@@ -348,6 +388,27 @@ export function checkSensitivePath(targetPath, { userHome = os.homedir(), dataDi
   return { blocked: false, reason: null };
 }
 
+export function checkContainsSensitivePath(targetDir, { userHome = os.homedir(), dataDir = "", blockedPaths = [], allowedSensitivePaths = [] } = {}) {
+  const raw = String(targetDir || "");
+  const cleaned = IS_WIN ? raw.replace(/^\\\\[?.]\\/, "") : raw;
+  const resolved = path.resolve(cleaned);
+  for (const allow of allowedSensitivePaths || []) {
+    if (allow && isSameOrChildPath(resolved, allow)) return { blocked: false, reason: null };
+  }
+  const { dirs, files } = buildSensitivePathRules({ userHome, dataDir, extraBlocked: blockedPaths });
+  for (const d of dirs) {
+    if (isSameOrChildPath(d, resolved)) {
+      return { blocked: true, reason: `Directory "${resolved}" contains sensitive credential directory "${d}".` };
+    }
+  }
+  for (const f of files) {
+    if (isSameOrChildPath(f, resolved)) {
+      return { blocked: true, reason: `Directory "${resolved}" contains sensitive credential file "${f}".` };
+    }
+  }
+  return { blocked: false, reason: null };
+}
+
 export function resolvePathWithSecurity(targetPath, {
   allowAllPaths = false,
   allowedRoots = [],
@@ -361,13 +422,20 @@ export function resolvePathWithSecurity(targetPath, {
     throw new Error("Path is required.");
   }
   const rawTrimmed = targetPath.trim();
-  if (IS_WIN && (/^\\\\[?.]\\/.test(rawTrimmed) || /^\/\/[?.]\//.test(rawTrimmed))) {
-    throw new Error("Access denied (SensitivePathGuard): Windows extended-length or device namespace paths (\\\\?\\, \\\\.\\) are blocked.");
-  }
+  const assertSafeWinSyntax = (candidateRaw, candidateResolved) => {
+    if (!IS_WIN) return;
+    if (/^[\\/]{2}[?.][\\/]/.test(candidateRaw) || /^\\\\[?.]\\/.test(candidateResolved)) {
+      throw new Error("Access denied (SensitivePathGuard): Windows extended-length or device namespace paths (\\\\?\\, \\\\.\\) are blocked.");
+    }
+    if (sensitivePathGuard && (/^[\\/]{2}[^\\/]/.test(candidateRaw) || /^\\\\[^\\]/.test(candidateResolved))) {
+      throw new Error("Access denied (SensitivePathGuard): Windows UNC network paths (\\\\server\\share) are blocked to prevent credential leakage.");
+    }
+    if (candidateResolved.slice(2).includes(":")) {
+      throw new Error("Access denied (SensitivePathGuard): Windows device paths or NTFS Alternate Data Streams (:) are blocked.");
+    }
+  };
   const resolved = path.resolve(rawTrimmed);
-  if (IS_WIN && (/^\\\\[?.]\\/.test(resolved) || resolved.slice(2).includes(":"))) {
-    throw new Error("Access denied (SensitivePathGuard): Windows device paths or NTFS Alternate Data Streams (:) are blocked.");
-  }
+  assertSafeWinSyntax(rawTrimmed, resolved);
 
   const normalizedRoots = [...new Set((allowedRoots || []).flatMap((p) => {
     const abs = normPathForCompare(p);
@@ -404,54 +472,74 @@ export function resolvePathWithSecurity(targetPath, {
   }
   assertNotSensitive(resolved);
 
-  // Inspect every existing prefix + dangling symlinks to prevent symlink escape
-  const parsed = path.parse(resolved);
-  const rel = resolved.slice(parsed.root.length);
-  const parts = rel.split(/[\\/]+/).filter(Boolean);
-  let cur = parsed.root;
-  for (let i = 0; i < parts.length; i++) {
-    cur = path.join(cur, parts[i]);
-    let lst;
-    try {
-      lst = fs.lstatSync(cur);
-    } catch {
-      // Segment does not exist yet (e.g. new file/dir to be created)
-      break;
+  // Inspect every existing prefix + dangling symlinks (recursively up to 16 hops) to prevent symlink escape
+  const MAX_SYMLINK_HOPS = 16;
+  const visitedPaths = new Set();
+  const inspectSegments = (candidatePath, hopDepth = 0) => {
+    if (hopDepth > MAX_SYMLINK_HOPS) {
+      throw new Error(`Access denied: symlink resolution exceeded maximum hops (${MAX_SYMLINK_HOPS}) for "${resolved}"`);
     }
-    if (lst.isSymbolicLink()) {
-      let target;
+    const normCand = normPathForCompare(candidatePath);
+    if (visitedPaths.has(normCand)) return;
+    visitedPaths.add(normCand);
+
+    const parsed = path.parse(candidatePath);
+    const rel = candidatePath.slice(parsed.root.length);
+    const parts = rel.split(/[\\/]+/).filter(Boolean);
+    let cur = parsed.root;
+    for (let i = 0; i < parts.length; i++) {
+      cur = path.join(cur, parts[i]);
+      let lst;
       try {
-        target = fs.realpathSync(cur);
+        lst = fs.lstatSync(cur);
       } catch {
-        // Dangling symlink: resolve link target statically and verify both root + sensitive guard
+        // Segment does not exist yet (e.g. new file/dir to be created)
+        break;
+      }
+      if (lst.isSymbolicLink()) {
+        let target;
+        let resolvedViaReadlink = false;
         try {
-          const rawLink = fs.readlinkSync(cur);
-          target = path.resolve(path.dirname(cur), rawLink);
+          target = fs.realpathSync(cur);
         } catch {
-          throw new Error(`Access denied: unreadable dangling symlink at "${cur}"`);
+          // Dangling symlink: resolve link target statically and verify both root + sensitive guard
+          try {
+            const rawLink = fs.readlinkSync(cur);
+            const cleanedLink = IS_WIN ? rawLink.replace(/^\\\\\?\\/, "") : rawLink;
+            target = path.resolve(path.dirname(cur), cleanedLink);
+            resolvedViaReadlink = true;
+          } catch {
+            throw new Error(`Access denied: unreadable dangling symlink at "${cur}"`);
+          }
         }
-      }
-      const tail = parts.slice(i + 1);
-      const effective = tail.length ? path.join(target, ...tail) : target;
-      if (!allowAllPaths && !isAllowedRoot(effective)) {
-        throw new Error(`Access denied: "${resolved}" resolves via symlink outside allowedRoots (${effective})`);
-      }
-      assertNotSensitive(effective);
-    } else if (IS_WIN && typeof fs.realpathSync?.native === "function") {
-      // Canonicalize Windows 8.3 short names (e.g. ADMINI~1 -> Administrator) so short paths cannot bypass guards
-      try {
-        const nativeCur = fs.realpathSync.native(cur);
+        const cleanedTarget = IS_WIN ? target.replace(/^\\\\\?\\/, "") : target;
         const tail = parts.slice(i + 1);
-        const effective = tail.length ? path.join(nativeCur, ...tail) : nativeCur;
+        const effective = tail.length ? path.join(cleanedTarget, ...tail) : cleanedTarget;
+        assertSafeWinSyntax(effective, path.resolve(effective));
         if (!allowAllPaths && !isAllowedRoot(effective)) {
-          throw new Error(`Access denied: "${resolved}" resolves outside allowedRoots (${effective})`);
+          throw new Error(`Access denied: "${resolved}" resolves via symlink outside allowedRoots (${effective})`);
         }
         assertNotSensitive(effective);
-      } catch (e) {
-        if (String(e?.message || "").startsWith("Access denied")) throw e;
+        if (resolvedViaReadlink) {
+          inspectSegments(path.resolve(effective), hopDepth + 1);
+        }
+      } else if (IS_WIN && typeof fs.realpathSync?.native === "function") {
+        // Canonicalize Windows 8.3 short names (e.g. ADMINI~1 -> Administrator) so short paths cannot bypass guards
+        try {
+          const nativeCur = fs.realpathSync.native(cur);
+          const tail = parts.slice(i + 1);
+          const effective = tail.length ? path.join(nativeCur, ...tail) : nativeCur;
+          if (!allowAllPaths && !isAllowedRoot(effective)) {
+            throw new Error(`Access denied: "${resolved}" resolves outside allowedRoots (${effective})`);
+          }
+          assertNotSensitive(effective);
+        } catch (e) {
+          if (String(e?.message || "").startsWith("Access denied")) throw e;
+        }
       }
     }
-  }
+  };
+  inspectSegments(resolved, 0);
 
   return resolved;
 }
@@ -487,7 +575,6 @@ const ALWAYS_SHELL_TOOLS = new Set([
 ]);
 
 const MUTATING_FS_ACTIONS = new Set(["mkdir", "move", "copy", "delete", "restore_backup", "restore_checkpoint"]);
-const MUTATING_MCP_HUB_ACTIONS = new Set(["call", "reconnect"]);
 const SPAWNING_MCP_HUB_ACTIONS = new Set(["call", "search", "reconnect"]);
 const MUTATING_TERMINAL_ACTIONS = new Set(["start", "send", "close"]);
 const MUTATING_MEMORY_ACTIONS = new Set(["append", "replace_section", "write"]);
@@ -496,7 +583,7 @@ const MUTATING_DESKTOP_WINDOW_ACTIONS = new Set([
   "clipboard_write", "set_config", "set_value", "move_cursor", "zoom", "page",
   "start_recording", "stop_recording", "replay_trajectory", "run_steps", "run_script"
 ]);
-const SHELL_DESKTOP_WINDOW_ACTIONS = new Set(["launch_app", "kill_app", "run_script", "run_steps"]);
+const SHELL_DESKTOP_WINDOW_ACTIONS = new Set(["launch_app", "kill_app", "run_script", "run_steps", "replay_trajectory", "start_recording"]);
 const MUTATING_BROWSER_CUA_ACTIONS = new Set([
   "navigate", "click", "type", "select", "dialog", "set_input_files", "download", "pointer", "prepare", "motion_policy"
 ]);
@@ -554,7 +641,12 @@ export function validateToolPathArgs(args, keys, resolvePathSafe) {
 
 export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
   const name = String(toolName || "");
-  const action = String(args?.action || "").toLowerCase();
+  const action = String(args?.action || "").trim().toLowerCase();
+  const devtoolsInnerArgs = (args?.args && typeof args.args === "object") ? args.args : {};
+  const isDevtoolsDiskWriteOrNav =
+    action === "lighthouse_audit" ||
+    ((action === "take_screenshot" || action === "take_snapshot") && Boolean(devtoolsInnerArgs.filePath || devtoolsInnerArgs.outputPath)) ||
+    (action === "get_network_request" && Boolean(devtoolsInnerArgs.requestFilePath || devtoolsInnerArgs.responseFilePath));
   const profileRaw = policy.securityProfile === undefined || policy.securityProfile === null || String(policy.securityProfile).trim() === ""
     ? "power"
     : String(policy.securityProfile).trim().toLowerCase();
@@ -573,7 +665,7 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     (name === "desktop_window_control" && MUTATING_DESKTOP_WINDOW_ACTIONS.has(action)) ||
     (name === "desktop_clipboard" && (action === "write" || args?.text !== undefined || args?.image_path || args?.file_path)) ||
     (name === "browser_cua" && MUTATING_BROWSER_CUA_ACTIONS.has(action)) ||
-    (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || Boolean(args?.reconnect) || Boolean(args?.browserUrl))) ||
+    (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || isDevtoolsDiskWriteOrNav || Boolean(args?.reconnect) || Boolean(args?.browserUrl))) ||
     (name === "mcp_hub" && SPAWNING_MCP_HUB_ACTIONS.has(action)) ||
     (name === "terminal_session" && MUTATING_TERMINAL_ACTIONS.has(action)) ||
     name.startsWith("mcp_ext_");
@@ -680,7 +772,7 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
     if (name === "browser_cua" && MUTATING_BROWSER_CUA_ACTIONS.has(action)) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks browser_cua(${action}).` };
     }
-    if (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || Boolean(args?.reconnect) || Boolean(args?.browserUrl))) {
+    if (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || isDevtoolsDiskWriteOrNav || Boolean(args?.reconnect) || Boolean(args?.browserUrl))) {
       return { allowed: false, reason: `Blocked by policy: Read-Only Mode blocks browser_devtools(${action || "reconnect"}).` };
     }
     if ((name === "mcp_hub" && SPAWNING_MCP_HUB_ACTIONS.has(action)) || name.startsWith("mcp_ext_")) {
@@ -692,6 +784,76 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
   }
 
   return { allowed: true, reason: null };
+}
+
+// ---- Regex ReDoS Guard (rejects catastrophic nested quantifiers before JS RegExp execution) ----
+const REDOS_NESTED_QUANTIFIER_RE = /\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d+,\d*\})/;
+const REDOS_OVERLAP_ALT_RE = /\(([^()|]+)\|(\1)\)(?:[+*]|\{\d+,\d*\})/;
+
+export function assertSafeRegex(pattern, { maxLength = 300 } = {}) {
+  const s = String(pattern || "");
+  if (s.length > maxLength) {
+    throw new Error(`Unsafe regex rejected: length ${s.length} exceeds limit (${maxLength}).`);
+  }
+  if (REDOS_NESTED_QUANTIFIER_RE.test(s) || REDOS_OVERLAP_ALT_RE.test(s)) {
+    throw new Error("Unsafe regex rejected: nested quantifiers or overlapping repetition can cause catastrophic backtracking (ReDoS). Simplify the pattern.");
+  }
+  const stack = [];
+  let inCharClass = false;
+  const readQuantifier = (idx) => {
+    const ch = s[idx];
+    if (ch === "+" || ch === "*") return { repeating: true, next: idx + 1 };
+    if (ch === "{") {
+      const m = s.slice(idx).match(/^\{(\d+)(?:,(\d*))?\}/);
+      if (m) {
+        const min = Number(m[1]);
+        const max = m[2] === undefined ? min : (m[2] === "" ? Infinity : Number(m[2]));
+        return { repeating: max >= 2, next: idx + m[0].length };
+      }
+    }
+    return { repeating: false, next: idx };
+  };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\") { i++; continue; }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      continue;
+    }
+    if (ch === "[") { inCharClass = true; continue; }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, start: i });
+      continue;
+    }
+    if (ch === ")" && stack.length > 0) {
+      const grp = stack.pop();
+      const q = readQuantifier(i + 1);
+      if (q.repeating) {
+        if (grp.hasQuantifier) {
+          throw new Error("Unsafe regex rejected: nested quantifiers can cause catastrophic backtracking (ReDoS). Simplify the pattern.");
+        }
+        const body = s.slice(grp.start + 1, i).replace(/^\?:/, "");
+        if (body.includes("|") && !/[()[\]\\]/.test(body)) {
+          const alts = body.split("|").filter(Boolean);
+          for (let a = 0; a < alts.length; a++) {
+            for (let b = a + 1; b < alts.length; b++) {
+              if (alts[a] === alts[b] || alts[a].startsWith(alts[b]) || alts[b].startsWith(alts[a])) {
+                throw new Error("Unsafe regex rejected: overlapping alternation under repetition can cause catastrophic backtracking (ReDoS). Simplify the pattern.");
+              }
+            }
+          }
+        }
+        if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+      } else if (grp.hasQuantifier && stack.length > 0) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (stack.length > 0 && (ch === "+" || ch === "*" || ch === "{")) {
+      const q = readQuantifier(i);
+      if (q.repeating) stack[stack.length - 1].hasQuantifier = true;
+    }
+  }
 }
 
 // ---- Structured JSONL Audit Logger (with Secret Shield + auto-rotation) ----
@@ -714,7 +876,7 @@ export function createAuditLogger({ dataDir, maxBytes = 5 * 1024 * 1024, getSecr
   function log(tool, detail, meta = {}) {
     const shieldOn = Boolean(getSecretShieldEnabled());
     const safeDetail = typeof detail === "string"
-      ? redactSecrets(detail.slice(0, 1200), { enabled: shieldOn }).text
+      ? redactSecrets(detail, { enabled: shieldOn }).text.slice(0, 1200)
       : redactDeep(detail ?? null, { enabled: shieldOn }).value;
 
     const entry = {
@@ -750,13 +912,14 @@ export function createAuditLogger({ dataDir, maxBytes = 5 * 1024 * 1024, getSecr
       const readLen = Math.min(st.size, 512 * 1024);
       const start = Math.max(0, st.size - readLen);
       const fd = fs.openSync(jsonlPath, "r");
-      const buf = Buffer.allocUnsafe(readLen);
+      const buf = Buffer.alloc(readLen);
+      let bytesRead = 0;
       try {
-        fs.readSync(fd, buf, 0, readLen, start);
+        bytesRead = fs.readSync(fd, buf, 0, readLen, start);
       } finally {
         fs.closeSync(fd);
       }
-      const raw = buf.toString("utf8");
+      const raw = buf.subarray(0, bytesRead).toString("utf8");
       const lines = raw.split(/\r?\n/).filter(Boolean);
       if (start > 0 && lines.length > 0) lines.shift(); // drop partial first line
 
@@ -897,7 +1060,7 @@ const ALWAYS_DESKTOP_LOCK_TOOLS = new Set([
 
 export function resolveResourceLockSlot(toolName, args = {}) {
   const name = String(toolName || "");
-  const action = String(args?.action || "").toLowerCase();
+  const action = String(args?.action || "").trim().toLowerCase();
 
   if (ALWAYS_DESKTOP_LOCK_TOOLS.has(name)) return "desktop";
   if (name === "desktop_clipboard" && (action === "write" || args?.text !== undefined || args?.image_path || args?.file_path)) {
@@ -912,7 +1075,7 @@ export function resolveResourceLockSlot(toolName, args = {}) {
   if (name === "browser_cua" && MUTATING_BROWSER_CUA_ACTIONS.has(action)) {
     return "browser";
   }
-  if (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || action === "select_page")) {
+  if (name === "browser_devtools" && (MUTATING_DEVTOOLS_ACTIONS.has(action) || action === "select_page" || Boolean(args?.reconnect) || Boolean(args?.browserUrl))) {
     return "browser";
   }
   return null;

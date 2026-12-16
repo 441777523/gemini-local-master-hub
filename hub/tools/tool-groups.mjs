@@ -82,7 +82,8 @@ for (const [group, names] of Object.entries(TOOL_GROUPS)) {
 export function normalizeToolGroups(groups) {
   if (!Array.isArray(groups) || groups.length === 0) return null;
   const valid = [...new Set(groups.map((g) => String(g || "").trim().toLowerCase()).filter((g) => ALL_TOOL_GROUP_NAMES.includes(g)))];
-  return valid.length ? valid : null;
+  // Fail-closed: non-empty array with zero valid group names (e.g. ["none"] or typo) disables all tools instead of opening all
+  return valid;
 }
 
 export function getToolGroup(toolName) {

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { spawn, execFile } from "node:child_process";
+import { assertSafeRegex } from "../security-core.mjs";
 
 const MAX_SESSIONS = 8;
 const MAX_BUFFER_CHARS = 256 * 1024;
@@ -156,9 +157,14 @@ export function createTerminalSessionManager({
     }
 
     const spec = resolveShellSpawn(shell);
+    const cleanEnv = {};
+    for (const [k, v] of Object.entries(env || {})) {
+      if (/^GEMINI_HUB_/i.test(k)) continue;
+      cleanEnv[k] = v;
+    }
     const child = spawn(spec.exe, spec.args, {
       cwd,
-      env: { ...env, TERM: "dumb", NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+      env: { ...cleanEnv, TERM: "dumb", NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
       windowsHide: true,
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"]
@@ -258,6 +264,7 @@ export function createTerminalSessionManager({
     }
     let expectRe = null;
     if (expectRegex) {
+      assertSafeRegex(expectRegex, { maxLength: 200 });
       try {
         expectRe = new RegExp(expectRegex, "m");
       } catch (e) {
@@ -385,9 +392,7 @@ export function createTerminalSessionManager({
   }
 
   function closeAll() {
-    for (const id of [...sessions.keys()]) {
-      closeSession(id).catch(() => {});
-    }
+    return Promise.allSettled([...sessions.keys()].map((id) => closeSession(id).catch(() => {})));
   }
 
   return { startSession, sendInput, readOutput, listSessions, closeSession, closeAll };

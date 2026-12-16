@@ -57,7 +57,13 @@ export function registerBrowserTools(server, ctx) {
           ...(Array.isArray(args?.paths) ? args.paths : []),
           ...(typeof args?.file === "string" ? [args.file] : []),
           ...(typeof args?.filePath === "string" ? [args.filePath] : []),
+          ...(typeof args?.file_path === "string" ? [args.file_path] : []),
+          ...(typeof args?.path === "string" ? [args.path] : []),
+          ...(typeof args?.destination_root === "string" ? [args.destination_root] : []),
+          ...(typeof args?.output_dir === "string" ? [args.output_dir] : []),
+          ...(typeof args?.savePath === "string" ? [args.savePath] : []),
           ...(typeof args?.save_path === "string" ? [args.save_path] : []),
+          ...(typeof args?.outputPath === "string" ? [args.outputPath] : []),
           ...(typeof args?.output_path === "string" ? [args.output_path] : []),
           ...(typeof args?.screenshot_out_file === "string" ? [args.screenshot_out_file] : [])
         ];
@@ -122,7 +128,11 @@ export function registerBrowserTools(server, ctx) {
         };
       }
       try {
-        validateToolPathArgs(args, ["filePath", "path", "outputPath", "savePath", "files"], resolvePathSafe);
+        validateToolPathArgs(
+          args,
+          ["filePath", "filePaths", "path", "outputPath", "outputDirPath", "savePath", "files", "requestFilePath", "responseFilePath"],
+          resolvePathSafe
+        );
       } catch (err) {
         return { content: [{ type: "text", text: `[browser_devtools security] ${err?.message || err}` }], isError: true };
       }

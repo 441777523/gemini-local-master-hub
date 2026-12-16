@@ -25,6 +25,7 @@ export {
 } from "./lib/exec-utils.mjs";
 export { detectProxyUrl, visionInspectGemini } from "./lib/vision.mjs";
 import { localMemorySafe } from "./lib/storage-memory.mjs";
+import { checkSensitivePath, checkContainsSensitivePath } from "./security-core.mjs";
 export {
   createCheckpointStore,
   notifyDesktop,
@@ -37,6 +38,7 @@ import {
   detectFileEncoding,
   systemInspectSafe
 } from "./lib/system-inspect.mjs";
+import { assertSafeRegex } from "./security-core.mjs";
 export {
   formatBytesHuman,
   detectFileEncoding,
@@ -206,12 +208,23 @@ function findUniqueTrimmedBlockMatch(normRaw, normTarget) {
 }
 
 function applyIndentationShift(replacementText, fileFirstLine, targetFirstLine) {
+  if (replacementText === "") return "";
   const fileIndent = (fileFirstLine.match(/^([ \t]*)/) || ["", ""])[1];
   const targetIndent = (targetFirstLine.match(/^([ \t]*)/) || ["", ""])[1];
   if (fileIndent === targetIndent) return replacementText;
   const lines = replacementText.split("\n");
+  if (fileIndent.startsWith(targetIndent)) {
+    const delta = fileIndent.slice(targetIndent.length);
+    return lines.map((line) => (line.trim() ? delta + line : line)).join("\n");
+  }
+  if (targetIndent.startsWith(fileIndent)) {
+    const drop = targetIndent.slice(fileIndent.length);
+    return lines.map((line) => {
+      if (!line.trim()) return line;
+      return line.startsWith(drop) ? line.slice(drop.length) : line;
+    }).join("\n");
+  }
   const nonEmptyIndents = lines.filter((l) => l.trim().length > 0).map((l) => (l.match(/^([ \t]*)/) || ["", ""])[1]);
-  // Find longest common leading whitespace prefix across all non-empty replacement lines
   let commonRepIndent = nonEmptyIndents[0] || "";
   for (let i = 1; i < nonEmptyIndents.length; i++) {
     const cur = nonEmptyIndents[i];
@@ -376,18 +389,24 @@ function normalizeGlobPattern(pattern) {
   return s || "*";
 }
 
-// Simple wildcard (* and ?) matcher
+// Simple wildcard (* and ?) matcher (collapses consecutive * to prevent ReDoS)
 function globToRegex(pattern) {
-  const norm = normalizeGlobPattern(pattern);
+  const norm = normalizeGlobPattern(pattern).replace(/\*+/g, "*");
+  if (norm.length > 200) {
+    throw new Error(`Unsafe glob pattern rejected: length ${norm.length} exceeds limit (200).`);
+  }
   const esc = norm.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
   return new RegExp(`^${esc}$`, "i");
 }
 
 // 2. Pure Node recursive find_files
-export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, excludeDirs = [], maxDirsScanned = 15000, maxScanMs = 15000 }) {
+export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, excludeDirs = [], maxDirsScanned = 15000, maxScanMs = 15000, isSensitivePath = null }) {
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
   }
+  const sensitiveCheck = typeof isSensitivePath === "function"
+    ? isSensitivePath
+    : (p) => checkSensitivePath(p).blocked;
   const excludes = new Set([...DEFAULT_EXCLUDES, ...excludeDirs.map((d) => d.toLowerCase())]);
   const re = globToRegex(pattern);
   const results = [];
@@ -418,6 +437,7 @@ export function findFilesSafe({ rootDir, pattern = "*", maxResults = 100, exclud
     for (const e of entries) {
       if (truncated) return;
       const full = path.join(dir, e.name);
+      if (sensitiveCheck(full)) continue;
       if (e.isDirectory()) {
         if (!isExcludedDirName(e.name, excludes)) {
           walk(full);
@@ -453,17 +473,22 @@ export function grepSearchSafe({
   contextLines = 0,
   filesOnly = false,
   maxFilesScanned = 8000,
-  maxScanMs = 15000
+  maxScanMs = 15000,
+  isSensitivePath = null
 }) {
   if (!fs.existsSync(rootDir)) {
     throw new Error(`Directory not found: ${rootDir}`);
   }
+  const sensitiveCheck = typeof isSensitivePath === "function"
+    ? isSensitivePath
+    : (p) => checkSensitivePath(p).blocked;
   if (typeof query !== "string" || query.length === 0) {
     throw new Error("query must be a non-empty string.");
   }
   const ctx = Math.max(0, Math.min(5, Number(contextLines) || 0));
   const excludes = new Set([...DEFAULT_EXCLUDES, ...excludeDirs.map((d) => d.toLowerCase())]);
   const fileRe = globToRegex(fileGlob);
+  if (isRegex) assertSafeRegex(query);
   const searchRe = isRegex
     ? new RegExp(query, caseSensitive ? "" : "i")
     : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "" : "i");
@@ -503,6 +528,7 @@ export function grepSearchSafe({
         return;
       }
       const full = path.join(dir, e.name);
+      if (sensitiveCheck(full)) continue;
       if (e.isDirectory()) {
         if (!isExcludedDirName(e.name, excludes)) {
           walk(full);
@@ -1085,7 +1111,8 @@ export function fsManageSafe({
   overwrite = false,
   backupOnDelete = true,
   trashDir,
-  resolvePathSafe
+  resolvePathSafe,
+  assertNotSensitiveParent = null
 }) {
   if (action === "restore_backup") {
     const backupDir = getEditBackupDir();
@@ -1125,6 +1152,15 @@ export function fsManageSafe({
 
   if (!fs.existsSync(src)) {
     throw new Error(`Source not found: ${src}`);
+  }
+
+  if (action === "delete" || action === "copy" || action === "move") {
+    const parentHit = typeof assertNotSensitiveParent === "function"
+      ? assertNotSensitiveParent(src)
+      : checkContainsSensitivePath(src);
+    if (parentHit && parentHit.blocked) {
+      throw new Error(`Access denied (SensitivePathGuard): ${parentHit.reason}`);
+    }
   }
 
   if (action === "delete") {
@@ -1540,7 +1576,7 @@ export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45, 
   };
 }
 
-export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath, maxChars = 14000 } = {}) {
+export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath, maxChars = 14000, resolvePathSafe = null } = {}) {
   if (!fs.existsSync(projectDir)) {
     throw new Error(`Project directory not found: ${projectDir}`);
   }
@@ -1565,10 +1601,22 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
 
   let pkg = null;
   const subPackageJsons = [];
-  const pkgPath = path.join(projectDir, "package.json");
-  if (fs.existsSync(pkgPath)) {
+  const safeReadBounded = (filePath, maxBytes = 512 * 1024) => {
     try {
-      const j = JSON.parse(fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, ""));
+      const lst = fs.lstatSync(filePath);
+      if (!lst.isFile() || lst.isSymbolicLink() || lst.size > maxBytes) return null;
+      if (typeof resolvePathSafe === "function") resolvePathSafe(filePath);
+      if (checkSensitivePath(filePath).blocked) return null;
+      return fs.readFileSync(filePath, "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const pkgPath = path.join(projectDir, "package.json");
+  const pkgRaw = safeReadBounded(pkgPath);
+  if (pkgRaw !== null) {
+    try {
+      const j = JSON.parse(pkgRaw.replace(/^\uFEFF/, ""));
       pkg = { name: j.name, version: j.version, type: j.type, scripts: j.scripts || {} };
     } catch {}
   } else {
@@ -1577,9 +1625,10 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
       for (const e of fs.readdirSync(projectDir, { withFileTypes: true })) {
         if (!e.isDirectory() || e.name.startsWith(".") || DEFAULT_EXCLUDES.has(e.name.toLowerCase())) continue;
         const subPkg = path.join(projectDir, e.name, "package.json");
-        if (!fs.existsSync(subPkg)) continue;
+        const subRaw = safeReadBounded(subPkg);
+        if (subRaw === null) continue;
         try {
-          const j = JSON.parse(fs.readFileSync(subPkg, "utf8").replace(/^\uFEFF/, ""));
+          const j = JSON.parse(subRaw.replace(/^\uFEFF/, ""));
           subPackageJsons.push({ dir: e.name, name: j.name, version: j.version, type: j.type, scripts: j.scripts || {} });
           if (subPackageJsons.length >= 6) break;
         } catch {}
@@ -1588,10 +1637,10 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
   }
 
   const readExcerpt = (filename, maxLines = 50) => {
-    const p = path.join(projectDir, filename);
-    if (!fs.existsSync(p)) return null;
+    const raw = safeReadBounded(path.join(projectDir, filename));
+    if (raw === null) return null;
     try {
-      const lines = fs.readFileSync(p, "utf8").split(/\r?\n/);
+      const lines = raw.split(/\r?\n/);
       return lines.slice(0, maxLines).join("\n").slice(0, 2500);
     } catch {
       return null;
@@ -1649,38 +1698,47 @@ export function resolveRipgrepPath(configured = "") {
   return RG_PATH_CACHE;
 }
 
-export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, caseSensitive = false, fileGlob = "*", maxResults = 80, excludeDirs = [], filesOnly = false, maxScanMs = 15000 }) {
+export function grepSearchRipgrep({ rgPath, rootDir, query, isRegex = false, caseSensitive = false, fileGlob = "*", maxResults = 80, excludeDirs = [], filesOnly = false, maxScanMs = 15000, isSensitivePath = null }) {
   if (!rgPath || !fs.existsSync(rootDir)) return null;
+  const sensitiveCheck = typeof isSensitivePath === "function"
+    ? isSensitivePath
+    : (p) => checkSensitivePath(p).blocked;
   const args = ["--no-heading", "--color", "never", "--no-ignore", "--encoding", "auto", "--max-filesize", "2M", "--max-columns", "400", "--max-columns-preview"];
   if (!caseSensitive) args.push("-i");
   if (!isRegex) args.push("-F");
   if (filesOnly) args.push("-l");
   else args.push("-n", "-m", String(Math.max(1, maxResults + 1)));
+  const normGlob = normalizeGlobPattern(fileGlob);
+  if (normGlob && normGlob !== "*") args.push("-g", normGlob);
   for (const d of [...DEFAULT_EXCLUDES, ...excludeDirs]) args.push("--iglob", `!**/${d}/**`);
   args.push("--iglob", "!**/_backup*/**");
   const gLower = String(fileGlob || "*").toLowerCase();
   if (!gLower.includes("audit") && !gLower.includes(".log") && !gLower.includes(".jsonl")) {
     args.push("-g", "!audit.log", "-g", "!audit.jsonl");
   }
-  const normGlob = normalizeGlobPattern(fileGlob);
-  if (normGlob && normGlob !== "*") args.push("-g", normGlob);
   args.push("-e", query, "--", ".");
   const r = spawnSync(rgPath, args, { cwd: rootDir, encoding: "utf8", windowsHide: true, timeout: maxScanMs, maxBuffer: 16 * 1024 * 1024 });
   if (r.error || (r.status !== 0 && r.status !== 1)) return null;
   const lines = (r.stdout || "").split(/\r?\n/).filter(Boolean);
   const normRel = (p) => p.replace(/^\.[\\/]/, "").replace(/\\/g, "/");
   const matches = [];
+  let hitMax = false;
   for (const line of lines) {
-    if (matches.length >= maxResults) break;
     if (filesOnly) {
-      matches.push(normRel(line));
+      const rel = normRel(line);
+      if (sensitiveCheck(path.resolve(rootDir, rel))) continue;
+      if (matches.length >= maxResults) { hitMax = true; break; }
+      matches.push(rel);
       continue;
     }
     const m = line.match(/^(.*?):(\d+):(.*)$/);
     if (!m) continue;
-    matches.push(`${normRel(m[1])}:${m[2]}: ${m[3].trim().slice(0, 220)}`);
+    const rel = normRel(m[1]);
+    if (sensitiveCheck(path.resolve(rootDir, rel))) continue;
+    if (matches.length >= maxResults) { hitMax = true; break; }
+    matches.push(`${rel}:${m[2]}: ${m[3].trim().slice(0, 220)}`);
   }
-  const truncated = lines.length > matches.length;
+  const truncated = hitMax;
   return { rootDir, query, matchCount: matches.length, engine: "ripgrep", truncated, ...(truncated ? { limitReason: "maxResults" } : {}), matches };
 }
 
@@ -1732,7 +1790,8 @@ export function grepSearchSmart({
   excludeDirs = [],
   contextLines = 0,
   filesOnly = false,
-  maxScanMs = 15000
+  maxScanMs = 15000,
+  isSensitivePath = null
 }) {
   const runOnce = (regexFlag) => {
     let res = null;
@@ -1747,7 +1806,8 @@ export function grepSearchSmart({
         maxResults,
         excludeDirs,
         filesOnly,
-        maxScanMs
+        maxScanMs,
+        isSensitivePath
       });
     }
     if (!res) {
@@ -1761,7 +1821,8 @@ export function grepSearchSmart({
         excludeDirs,
         contextLines,
         filesOnly,
-        maxScanMs
+        maxScanMs,
+        isSensitivePath
       });
     }
     return res;

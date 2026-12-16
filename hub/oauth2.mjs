@@ -196,12 +196,17 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
   let state = loadState();
 
   function saveState() {
-    const tmp = `${statePath}.tmp`;
+    const tmp = `${statePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmp, statePath);
     if (process.platform !== "win32") {
       try { fs.chmodSync(statePath, 0o600); } catch {}
     }
+  }
+
+  function getRegisteredClient(id) {
+    if (!id || typeof id !== "string") return null;
+    return Object.prototype.hasOwnProperty.call(state.clients, id) ? state.clients[id] : null;
   }
 
   // One-time PIN state (plaintext held strictly in memory; scrypt hash used for constant-time verify)
@@ -268,11 +273,14 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
 
   function isTrustedPublicHost(hostHeader, cfg) {
     const raw = String(hostHeader || "").trim().toLowerCase();
-    if (!raw || /[\s/\\@]/.test(raw)) return false;
+    if (!raw || /[\s/\\@"'\?#,;]/.test(raw)) return false;
     const hostname = raw.replace(/^\[([^\]]+)\](:\d+)?$/, "$1").replace(/:\d+$/, "");
     if (!hostname) return false;
     if (hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1") return true;
-    if (cfg?.publicDomain && hostname === String(cfg.publicDomain).trim().toLowerCase()) return true;
+    const normDomain = cfg?.publicDomain
+      ? String(cfg.publicDomain).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "").replace(/:\d+$/, "")
+      : "";
+    if (normDomain && hostname === normDomain) return true;
     if (hostname.endsWith(".ts.net") || hostname.endsWith(".trycloudflare.com")) return true;
     const extra = Array.isArray(cfg?.oauthAllowedPublicHosts) ? cfg.oauthAllowedPublicHosts : [];
     return extra.some((h) => String(h || "").trim().toLowerCase() === hostname);
@@ -285,9 +293,11 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
     const protoHeader = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
     const isDirectLocal = !fwdHost && !req.headers["cf-connecting-ip"] && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(rawHost);
 
+    const normPublicDomain = (d) => String(d || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+
     // Prefer explicitly configured publicDomain for all proxied/external requests to prevent X-Forwarded-Host poisoning
     if (cfg?.publicDomain && !isDirectLocal) {
-      return `https://${String(cfg.publicDomain).trim()}`;
+      return `https://${normPublicDomain(cfg.publicDomain)}`;
     }
     const candidate = fwdHost || rawHost;
     if (candidate && isTrustedPublicHost(candidate, cfg)) {
@@ -295,7 +305,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
       const scheme = isLocal ? "http" : (protoHeader === "http" ? "http" : "https");
       return `${scheme}://${candidate}`;
     }
-    if (cfg?.publicDomain) return `https://${String(cfg.publicDomain).trim()}`;
+    if (cfg?.publicDomain) return `https://${normPublicDomain(cfg.publicDomain)}`;
     return `http://127.0.0.1:${cfg?.port || 28790}`;
   }
 
@@ -502,7 +512,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         writeJson(res, 400, { error: "invalid_request", error_description: vUri.reason });
         return true;
       }
-      const client = state.clients[clientId];
+      const client = getRegisteredClient(clientId);
       if (client && !client.redirect_uris.includes(redirectUri)) {
         writeJson(res, 400, { error: "invalid_request", error_description: "redirect_uri does not match registered client" });
         return true;
@@ -539,7 +549,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         "X-Frame-Options": "DENY",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+        "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${vUri.url.origin}; frame-ancestors 'none'`
       });
       res.end(html);
       return true;
@@ -572,7 +582,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         writeJson(res, 400, { error: "invalid_request", error_description: "PKCE S256 code_challenge (43-128 base64url chars) required" });
         return true;
       }
-      const registeredClient = state.clients[clientId];
+      const registeredClient = getRegisteredClient(clientId);
       if (registeredClient && !registeredClient.redirect_uris.includes(redirectUri)) {
         writeJson(res, 400, { error: "invalid_request", error_description: "redirect_uri does not match registered client" });
         return true;
@@ -599,7 +609,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         return true;
       }
 
-      const client = state.clients[clientId];
+      const client = getRegisteredClient(clientId);
       if (pinLockedUntil > Date.now()) {
         const nextCsrf = crypto.randomBytes(24).toString("hex");
         setBoundedMap(formCsrfTokens, nextCsrf, Date.now() + 10 * 60 * 1000, MAX_CSRF_TOKENS);
@@ -607,7 +617,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
           "X-Frame-Options": "DENY",
-          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+          "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${vUri.url.origin}; frame-ancestors 'none'`
         });
         res.end(renderApprovalHtml({
           clientName: client?.client_name || clientId,
@@ -637,7 +647,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
           "X-Frame-Options": "DENY",
-          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+          "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${vUri.url.origin}; frame-ancestors 'none'`
         });
         res.end(renderApprovalHtml({
           clientName: client?.client_name || clientId,
@@ -710,7 +720,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
           writeJson(res, 400, { error: "invalid_grant", error_description: "client_id mismatch" });
           return true;
         }
-        if (redirectUri && rec.redirect_uri !== redirectUri) {
+        if (rec.redirect_uri && rec.redirect_uri !== redirectUri) {
           writeJson(res, 400, { error: "invalid_grant", error_description: "redirect_uri mismatch" });
           return true;
         }
@@ -725,6 +735,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         const accessHash = sha256Hex(accessToken);
         const refreshHash = sha256Hex(refreshToken);
         const now = Date.now();
+        const maxRefreshCapMs = Math.max(refreshTtlSec * 3, 90 * 86400) * 1000;
         state.tokens[accessHash] = {
           accessHash,
           refreshHash,
@@ -735,6 +746,7 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
           createdAt: new Date(now).toISOString(),
           expiresAt: now + accessTtlSec * 1000,
           refreshExpiresAt: now + refreshTtlSec * 1000,
+          maxRefreshExpiresAt: now + maxRefreshCapMs,
           lastUsedAt: null
         };
         saveState();
@@ -765,7 +777,8 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
         }
         const [oldAccessHash, oldRec] = existingEntry;
         const now = Date.now();
-        if (oldRec.refreshExpiresAt <= now) {
+        const absMaxRefresh = oldRec.maxRefreshExpiresAt || (now + Math.max(refreshTtlSec * 3, 90 * 86400) * 1000);
+        if (oldRec.refreshExpiresAt <= now || absMaxRefresh <= now) {
           delete state.tokens[oldAccessHash];
           saveState();
           writeJson(res, 400, { error: "invalid_grant", error_description: "Expired refresh_token" });
@@ -810,7 +823,8 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
           accessHash: newAccessHash,
           refreshHash: nextRefreshHash,
           expiresAt: now + accessTtlSec * 1000,
-          refreshExpiresAt: now + refreshTtlSec * 1000
+          refreshExpiresAt: Math.min(now + refreshTtlSec * 1000, absMaxRefresh),
+          maxRefreshExpiresAt: absMaxRefresh
         };
         saveState();
         onAudit("oauth_token_refreshed", { client_id: oldRec.client_id, rotateRefresh });

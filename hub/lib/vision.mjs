@@ -276,12 +276,22 @@ export async function visionInspectGemini({
                 role: "user",
                 content: [
                   { type: "text", text: `${systemHint}\n\nUser request: ${prompt}` },
-                  { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } }
+                  { type: "image_url", image_url: { url: `data:${prepared.mimeType || "image/jpeg"};base64,${b64}` } }
                 ]
               }
             ]
           });
           let fbJson;
+          let parsedFbUrl;
+          try {
+            parsedFbUrl = new URL(String(resolvedFallbackUrl || "").trim());
+          } catch {
+            throw new Error("Invalid vision fallbackUrl");
+          }
+          if (parsedFbUrl.protocol !== "http:" && parsedFbUrl.protocol !== "https:") {
+            throw new Error(`Unsupported vision fallbackUrl protocol: ${parsedFbUrl.protocol}`);
+          }
+          const safeFallbackUrl = parsedFbUrl.toString();
           if (!isLocalFb && proxy) {
             fbBodyFile = path.join(tmpDir, `vis_fb_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.json`);
             fs.writeFileSync(fbBodyFile, fbPayload, "utf8");
@@ -293,7 +303,8 @@ export async function visionInspectGemini({
               "--data-binary", `@${fbBodyFile}`,
               "--max-time", "35",
               "--proxy", proxy,
-              resolvedFallbackUrl
+              "--",
+              safeFallbackUrl
             ], { timeout: 40000 });
             try {
               fbJson = JSON.parse(fbStdout);
@@ -301,10 +312,11 @@ export async function visionInspectGemini({
               throw new Error(`Invalid fallback JSON: ${String(fbStdout || "").replace(/\s+/g, " ").trim().slice(0, 200)}`);
             }
           } else {
-            const fbRes = await fetch(resolvedFallbackUrl, {
+            const fbRes = await fetch(safeFallbackUrl, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: fbPayload,
+              redirect: "error",
               signal: AbortSignal.timeout(35000)
             });
             if (!fbRes.ok) {

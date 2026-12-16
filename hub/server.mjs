@@ -51,6 +51,8 @@ import { createMcpHubManager, scanLocalMcpConfigs } from "./mcp-hub.mjs";
 import {
   redactSecrets,
   redactMcpToolResult,
+  checkSensitivePath,
+  checkContainsSensitivePath,
   resolvePathWithSecurity,
   evaluateToolPolicy,
   mergeSecurityProfile,
@@ -80,7 +82,7 @@ import {
 
 const IS_WIN = process.platform === "win32";
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
-let HUB_VERSION = "2.0.9";
+let HUB_VERSION = "2.10.2";
 try {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8").replace(/^\uFEFF/, ""));
   if (pkgJson?.version) HUB_VERSION = String(pkgJson.version);
@@ -88,7 +90,7 @@ try {
 
 const IS_STDIO_MODE = process.argv.includes("--stdio") || process.env.MCP_TRANSPORT === "stdio";
 const GITHUB_REPO = "441777523/gemini-local-master-hub";
-const USER_HOME = process.env.USERPROFILE || process.env.HOME || "";
+const USER_HOME = process.env.USERPROFILE || process.env.HOME || os.homedir() || "";
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(USER_HOME, "AppData", "Local");
 const IS_NPM_PKG = ROOT_DIR.split(path.sep).includes("node_modules");
 const DATA_DIR = path.resolve(
@@ -186,11 +188,13 @@ async function captureToTempPng({ pid, window_id }) {
 
 async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
   const isWindow = Boolean(pid && window_id);
+  const hasAnyWindowTarget = Boolean(pid || window_id);
   if (!getCuaStatus().binaryExists && canUseWin32DesktopFallback()) {
     try {
       const psArgs = ["-Action", "click", "-X", String(Math.round(x)), "-Y", String(Math.round(y))];
-      if (isWindow) {
-        psArgs.push("-TargetPid", String(pid), "-WindowId", String(window_id));
+      if (hasAnyWindowTarget) {
+        if (pid) psArgs.push("-TargetPid", String(pid));
+        if (window_id) psArgs.push("-WindowId", String(window_id));
       }
       const res = await runWin32DesktopFallback(psArgs, 15000);
       return { content: [{ type: "text", text: JSON.stringify(res) }] };
@@ -212,7 +216,18 @@ async function clickWithFallback({ pid, window_id, x, y, delivery_mode }) {
 
 function loadOrCreateConfig() {
   if (fs.existsSync(CONFIG_PATH)) {
-    return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
+    const raw = fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, "");
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Root value must be a JSON object.");
+      }
+      return parsed;
+    } catch (err) {
+      console.error(`[hub] Failed to parse config file "${CONFIG_PATH}": ${err?.message || err}`);
+      console.error(`[hub] Fix the JSON syntax error in "${CONFIG_PATH}" or restore a backup before restarting.`);
+      process.exit(1);
+    }
   }
   const cfg = {
     host: "127.0.0.1",
@@ -366,10 +381,17 @@ const GEMINI_CLI_BIN = config.geminiCliPath || (IS_WIN ? "gemini.cmd" : "gemini"
 let updateSnoozedUntilMs = 0;
 const clientUpdateNotifiedAt = new Map();
 
-function detectInstallType() {
+function resolveGitRepoRoot() {
   try {
-    if (fs.existsSync(path.join(ROOT_DIR, ".git"))) return "git";
+    if (fs.existsSync(path.join(ROOT_DIR, ".git"))) return ROOT_DIR;
+    const parentDir = path.resolve(ROOT_DIR, "..");
+    if (parentDir !== ROOT_DIR && fs.existsSync(path.join(parentDir, ".git"))) return parentDir;
   } catch {}
+  return null;
+}
+
+function detectInstallType() {
+  if (resolveGitRepoRoot()) return "git";
   const norm = ROOT_DIR.replace(/\\/g, "/").toLowerCase();
   if (norm.includes("/node_modules/gemini-local-master-hub")) return "npm-global";
   return "standalone";
@@ -474,7 +496,8 @@ async function performSelfUpdate() {
   const installType = detectInstallType();
   try {
     if (installType === "git") {
-      const statusOut = await execFileAsync("git", ["status", "--porcelain"], { cwd: ROOT_DIR, timeout: 15000 });
+      const gitRoot = resolveGitRepoRoot() || ROOT_DIR;
+      const statusOut = await execFileAsync("git", ["status", "--porcelain"], { cwd: gitRoot, timeout: 15000 });
       if (String(statusOut.stdout || "").trim()) {
         return {
           ok: false,
@@ -483,12 +506,13 @@ async function performSelfUpdate() {
           releaseUrl: st.releaseUrl
         };
       }
-      const pullOut = await execFileAsync("git", ["pull", "--ff-only"], { cwd: ROOT_DIR, timeout: 60000 });
+      const pullOut = await execFileAsync("git", ["pull", "--ff-only"], { cwd: gitRoot, timeout: 60000 });
       const npmCmd = IS_WIN ? "npm.cmd" : "npm";
       let npmLog = "";
       try {
         const resolvedNpm = resolveWindowsSpawn(npmCmd, ["install", "--omit=dev"]);
-        const npmOut = await execFileAsync(resolvedNpm.exe, resolvedNpm.args, { cwd: ROOT_DIR, timeout: 120000 });
+        const npmEnv = resolvedNpm.extraEnv ? { ...process.env, ...resolvedNpm.extraEnv } : process.env;
+        const npmOut = await execFileAsync(resolvedNpm.exe, resolvedNpm.args, { cwd: ROOT_DIR, env: npmEnv, timeout: 120000 });
         npmLog = String(npmOut.stdout || "").trim();
       } catch (e) {
         npmLog = `npm install 提示: ${e?.message || e}`;
@@ -504,8 +528,10 @@ async function performSelfUpdate() {
     if (installType === "npm-global") {
       const npmCmd = IS_WIN ? "npm.cmd" : "npm";
       const resolvedNpm = resolveWindowsSpawn(npmCmd, ["install", "-g", "gemini-local-master-hub@latest", "--registry=https://registry.npmjs.org"]);
+      const npmEnv = resolvedNpm.extraEnv ? { ...process.env, ...resolvedNpm.extraEnv } : process.env;
       const out = await execFileAsync(resolvedNpm.exe, resolvedNpm.args, {
         cwd: ROOT_DIR,
+        env: npmEnv,
         timeout: 120000
       });
       return {
@@ -632,19 +658,40 @@ function resolvePathSafe(targetPath) {
   });
 }
 
+function isSensitivePathSafe(targetPath) {
+  if (config.sensitivePathGuard === false) return false;
+  return checkSensitivePath(targetPath, {
+    userHome: USER_HOME,
+    dataDir: DATA_DIR,
+    blockedPaths: Array.isArray(config.blockedPaths) ? config.blockedPaths : [],
+    allowedSensitivePaths: Array.isArray(config.allowedSensitivePaths) ? config.allowedSensitivePaths : []
+  }).blocked;
+}
+
+function checkSensitiveParentSafe(targetDir) {
+  if (config.sensitivePathGuard === false) return { blocked: false, reason: null };
+  return checkContainsSensitivePath(targetDir, {
+    userHome: USER_HOME,
+    dataDir: DATA_DIR,
+    blockedPaths: Array.isArray(config.blockedPaths) ? config.blockedPaths : [],
+    allowedSensitivePaths: Array.isArray(config.allowedSensitivePaths) ? config.allowedSensitivePaths : []
+  });
+}
+
 function readTailLinesSafe(filePath, tailLines, maxWindowBytes = 512 * 1024) {
   const st = fs.statSync(filePath);
   if (st.size === 0) return [];
   const readBytes = Math.min(st.size, maxWindowBytes);
   const startPos = st.size - readBytes;
-  const buf = Buffer.allocUnsafe(readBytes);
+  const buf = Buffer.alloc(readBytes);
   const fd = fs.openSync(filePath, "r");
+  let bytesRead = 0;
   try {
-    fs.readSync(fd, buf, 0, readBytes, startPos);
+    bytesRead = fs.readSync(fd, buf, 0, readBytes, startPos);
   } finally {
     fs.closeSync(fd);
   }
-  let text = buf.toString("utf8");
+  let text = buf.subarray(0, bytesRead).toString("utf8");
   if (startPos > 0) {
     const firstNl = text.indexOf("\n");
     if (firstNl >= 0) text = text.slice(firstNl + 1);
@@ -1240,6 +1287,12 @@ async function killProcessTree(pid, child = null) {
       // Fallback below if process already exited or taskkill failed
     }
   }
+  if (!killed && pid && process.platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+      killed = true;
+    } catch {}
+  }
   if (!killed && child) {
     try {
       killed = child.kill("SIGKILL");
@@ -1731,20 +1784,21 @@ function expandAgentArgs(templateArgs, { prompt, cwd, model, modelFlag, extraArg
   let usedModel = false;
   const out = [];
   for (const rawItem of templateArgs) {
-    let s = String(rawItem);
-    if (s.includes("{{prompt}}")) {
-      usedPrompt = true;
-      s = s.replaceAll("{{prompt}}", prompt);
-    }
-    if (s.includes("{{cwd}}")) {
-      s = s.replaceAll("{{cwd}}", cwd);
-    }
-    if (s.includes("{{model}}")) {
+    const template = String(rawItem);
+    const hasPrompt = template.includes("{{prompt}}");
+    const hasModel = template.includes("{{model}}");
+    if (hasPrompt) usedPrompt = true;
+    if (hasModel) {
       usedModel = true;
       if (!model) continue;
-      s = s.replaceAll("{{model}}", model);
     }
-    out.push(s);
+    const expanded = template.replace(/\{\{(prompt|cwd|model)\}\}/g, (_m, key) => {
+      if (key === "prompt") return prompt;
+      if (key === "cwd") return cwd;
+      if (key === "model") return model;
+      return _m;
+    });
+    out.push(expanded);
   }
   if (model && modelFlag && !usedModel) {
     out.push(modelFlag, model);
@@ -2777,7 +2831,7 @@ function createMcpServer(requestContext = {}) {
     clickWithFallback,
     visionInspectGemini,
     startCocosBuildJob,
-    fsManageSafe,
+    fsManageSafe: (opts) => fsManageSafe({ ...opts, assertNotSensitiveParent: checkSensitiveParentSafe }),
     checkpointStore,
     mcpHub,
     terminalSessions,
@@ -3160,6 +3214,15 @@ function createMcpServer(requestContext = {}) {
               }]
             };
           }
+          if (dupCheck.conflict) {
+            return {
+              content: [{
+                type: "text",
+                text: JSON.stringify({ ok: false, error: `Idempotency key conflict: key "${idempotencyKey}" was already used with a different edit payload.`, priorReceipt: dupCheck.priorReceipt }, null, 2)
+              }],
+              isError: true
+            };
+          }
         }
         const sha256Before = !dryRun ? fileReceipts.computeFileSha256(resolved) : null;
         const res = editFileSafe({ filePath: resolved, target, replacement, replaceAll, dryRun, fuzzyMatch, expectedSha256 });
@@ -3207,7 +3270,7 @@ function createMcpServer(requestContext = {}) {
       const resolved = resolvePathSafe(rootDir);
       audit("find_files", { resolved, pattern, maxResults });
       try {
-        const res = findFilesSafe({ rootDir: resolved, pattern, maxResults, excludeDirs });
+        const res = findFilesSafe({ rootDir: resolved, pattern, maxResults, excludeDirs, isSensitivePath: isSensitivePathSafe });
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[find_files error] ${err?.message || err}` }], isError: true };
@@ -3235,7 +3298,7 @@ function createMcpServer(requestContext = {}) {
       audit("grep_search", { resolved, query, isRegex: isRegex ?? "auto", fileGlob, maxResults, contextLines, filesOnly });
       try {
         const rgPath = (!contextLines || contextLines === 0) ? resolveRipgrepPath(config.rgPath || "") : null;
-        const res = grepSearchSmart({ rgPath, rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly });
+        const res = grepSearchSmart({ rgPath, rootDir: resolved, query, isRegex, caseSensitive, fileGlob, maxResults, excludeDirs, contextLines, filesOnly, isSensitivePath: isSensitivePathSafe });
         return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
       } catch (err) {
         return { content: [{ type: "text", text: `[grep_search error] ${err?.message || err}` }], isError: true };
@@ -3499,7 +3562,9 @@ function createMcpServer(requestContext = {}) {
         if (paths && paths.length) {
           const pathErr = validateRepoPaths(paths);
           if (pathErr) return { content: [{ type: "text", text: `git add error: ${pathErr}` }], isError: true };
-          gitArgs.push("add", "--", ...paths);
+          gitArgs.push("add", ...extraArgs, "--", ...paths);
+        } else if (extraArgs && extraArgs.length) {
+          gitArgs.push("add", ...extraArgs);
         } else {
           gitArgs.push("add", "-A");
         }
@@ -3678,7 +3743,7 @@ function createMcpServer(requestContext = {}) {
         const defaultMemDir = path.join(homeDir, ".gemini", "config", "plugins", "agy-memory", "memory");
         const memoryPath = config.memoryFilePath || path.join(defaultMemDir, "MEMORY.md");
         const sidecarPath = path.join(path.dirname(memoryPath), "MEMORY.gemini.md");
-        const res = await projectBootstrapSafe(resolved, { memoryPath, sidecarPath, maxChars });
+        const res = await projectBootstrapSafe(resolved, { memoryPath, sidecarPath, maxChars, resolvePathSafe });
         if (updateState.updateAvailable) {
           res.updateNotice = `New Gemini Local Master Hub v${updateState.latest} is available (current v${HUB_VERSION}). Update via 'git pull' or ${updateState.releaseUrl}`;
         }
@@ -3705,18 +3770,21 @@ function createMcpServer(requestContext = {}) {
     "batch_read", "batch_outline", "batch_search", "project_bootstrap", "git_inspect",
     "system_inspect",
     "list_antigravity_conversations", "read_conversation_transcript",
-    "get_task_status", "list_tasks",
-    "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state"
-  ]);
-  const NON_DESTRUCTIVE_MIXED_TOOLS = new Set([
-    "run_checks", "project_diagnostics", "local_memory", "wait_task", "mcp_hub",
-    "run_pipeline", "terminal_session", "browser_ask_user",
-    "desktop_bring_to_front", "desktop_clipboard",
+    "get_task_status", "list_tasks", "wait_task",
+    "desktop_list_windows", "desktop_get_window_state", "desktop_get_desktop_state",
     "desktop_ocr_find", "desktop_find_image", "vision_inspect"
   ]);
-  try {
-    const handlers = server.server?._requestHandlers;
-    const origList = handlers?.get("tools/list");
+  const NON_DESTRUCTIVE_MIXED_TOOLS = new Set([
+    "run_checks", "project_diagnostics", "local_memory", "mcp_hub",
+    "run_pipeline", "terminal_session", "browser_ask_user",
+    "desktop_bring_to_front", "desktop_clipboard"
+  ]);
+  const handlers = server.server?._requestHandlers;
+  if (!(handlers instanceof Map)) {
+    throw new Error("Fatal security error: MCP SDK internal _requestHandlers Map is unavailable; refusing to start without security middleware (fail-closed).");
+  }
+  {
+    const origList = handlers.get("tools/list");
     if (typeof origList === "function") {
       handlers.set("tools/list", async (request, extra) => {
         const res = await origList(request, extra);
@@ -3829,6 +3897,29 @@ function createMcpServer(requestContext = {}) {
           } else {
             rawRes = await mcpCallContext.run(callCtx, () => origCall(request, extra));
           }
+        } catch (err) {
+          const callDurationMs = Date.now() - t0;
+          recordClientPresence(requestClientId, requestPrincipal, "tool_error", toolName);
+          recentActivity.unshift({
+            callId,
+            ts: new Date().toISOString(),
+            clientId: requestClientId,
+            principal: requestPrincipal,
+            toolName,
+            argsSummary,
+            ok: false,
+            durationMs: callDurationMs,
+            redactedCount: 0
+          });
+          if (recentActivity.length > MAX_RECENT_ACTIVITY) recentActivity.length = MAX_RECENT_ACTIVITY;
+          emitLiveEvent("call_end", { callId, clientId: requestClientId, toolName, ok: false, durationMs: callDurationMs });
+          auditLogger.log(toolName, callCtx.detail ?? { argKeys: Object.keys(toolArgs).slice(0, 12), error: String(err?.message || err).slice(0, 300) }, {
+            ok: false,
+            durationMs: callDurationMs,
+            redactedCount: 0,
+            principal: requestPrincipal
+          });
+          throw err;
         } finally {
           inFlightCalls.delete(callId);
           lockLease.release();
@@ -3968,7 +4059,7 @@ function createMcpServer(requestContext = {}) {
         return result;
       });
     }
-  } catch {}
+  }
 
   return server;
 }
@@ -3985,10 +4076,8 @@ function timingSafeEqualStr(a, b) {
 
 const AUTH_FAIL_WINDOW_MS = 60_000;
 const AUTH_FAIL_MAX = 30;
-const AUTH_FAIL_GLOBAL_MAX = 120;
 const AUTH_FAIL_MAX_KEYS = 500;
 const authFailMap = new Map();
-let globalAuthFail = { count: 0, windowStart: 0 };
 
 function getClientIp(req) {
   const remote = req.socket?.remoteAddress || "unknown";
@@ -4003,9 +4092,6 @@ function getClientIp(req) {
 
 function isAuthRateLimited(ip) {
   const now = Date.now();
-  if (now - globalAuthFail.windowStart <= AUTH_FAIL_WINDOW_MS && globalAuthFail.count > AUTH_FAIL_GLOBAL_MAX) {
-    return true;
-  }
   const rec = authFailMap.get(ip);
   if (!rec) return false;
   if (now - rec.windowStart > AUTH_FAIL_WINDOW_MS) {
@@ -4017,11 +4103,6 @@ function isAuthRateLimited(ip) {
 
 function recordAuthFailure(ip) {
   const now = Date.now();
-  if (now - globalAuthFail.windowStart > AUTH_FAIL_WINDOW_MS) {
-    globalAuthFail = { count: 1, windowStart: now };
-  } else {
-    globalAuthFail.count += 1;
-  }
   if (authFailMap.size >= AUTH_FAIL_MAX_KEYS && !authFailMap.has(ip)) {
     for (const [k, rec] of authFailMap) {
       if (now - rec.windowStart > AUTH_FAIL_WINDOW_MS) authFailMap.delete(k);
@@ -4038,7 +4119,7 @@ function recordAuthFailure(ip) {
     rec.count += 1;
   }
   authFailMap.set(ip, rec);
-  return rec.count > AUTH_FAIL_MAX || globalAuthFail.count > AUTH_FAIL_GLOBAL_MAX;
+  return rec.count > AUTH_FAIL_MAX;
 }
 
 function summarizeToolHandoff(toolName, args = {}) {
@@ -4075,6 +4156,7 @@ function resolveAuthorizedClient(req, pathname) {
   const authHeader = req.headers["authorization"] || "";
   const clientPaths = (config.clientPaths && typeof config.clientPaths === "object") ? config.clientPaths : null;
   let matched = null;
+  let pathMatchedAnyClient = false;
 
   if (clientPaths) {
     for (const [rawId, entry] of Object.entries(clientPaths)) {
@@ -4083,6 +4165,9 @@ function resolveAuthorizedClient(req, pathname) {
       const clientPath = typeof entry === "string" ? entry : (entry && typeof entry.path === "string" ? entry.path : "");
       if (!clientPath) continue;
       const pathOk = timingSafeEqualStr(pathname, clientPath);
+      if (pathOk) {
+        pathMatchedAnyClient = true;
+      }
       if (pathOk && !matched) {
         const expectedBearer = (typeof entry === "object" && entry?.bearerToken) ? entry.bearerToken : config.bearerToken;
         const needBearer = (typeof entry === "object" && typeof entry?.requireBearerHeader === "boolean")
@@ -4116,6 +4201,10 @@ function resolveAuthorizedClient(req, pathname) {
   }
 
   if (matched) return matched;
+  // Do not fall through to legacy:secretPath if a configured clientPaths entry explicitly matched this path and rejected auth
+  if (pathMatchedAnyClient) {
+    return { authorized: false, clientId: null, principal: null, policyOverrides: {} };
+  }
 
   if (timingSafeEqualStr(pathname, config.secretPath)) {
     if (!config.requireBearerHeader || timingSafeEqualStr(authHeader, `Bearer ${config.bearerToken}`)) {
@@ -4195,9 +4284,13 @@ const httpServer = http.createServer(async (req, res) => {
 
   // OAuth 2.1 Discovery, DCR, PIN Approval & Token endpoints (active when authMode === 'oauth2' or 'dual')
   if (authMode === "oauth2" || authMode === "dual") {
-    if (url.pathname === "/oauth/register" && req.method === "POST") {
-      // Count DCR calls against per-IP window to prevent unbounded registration flooding
-      if (recordAuthFailure(clientIp)) {
+    if ((url.pathname === "/oauth/register" || url.pathname === "/oauth/authorize" || url.pathname === "/oauth/token") && req.method === "POST") {
+      if (isAuthRateLimited(clientIp)) {
+        res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "60" });
+        res.end(JSON.stringify({ error: "Too Many Requests" }));
+        return;
+      }
+      if (url.pathname === "/oauth/register" && recordAuthFailure(clientIp)) {
         res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "60" });
         res.end(JSON.stringify({ error: "Too Many Requests" }));
         return;
@@ -4205,7 +4298,12 @@ const httpServer = http.createServer(async (req, res) => {
     }
     try {
       const handled = await oauth2.handleOAuthHttp(req, res, url);
-      if (handled) return;
+      if (handled) {
+        if (req.method === "POST" && (url.pathname === "/oauth/authorize" || url.pathname === "/oauth/token") && (res.statusCode === 400 || res.statusCode === 401 || res.statusCode === 403)) {
+          recordAuthFailure(clientIp);
+        }
+        return;
+      }
     } catch (err) {
       audit("oauth_http_error", err?.message || String(err), { ok: false });
       if (!res.headersSent) {
@@ -4448,7 +4546,7 @@ const httpServer = http.createServer(async (req, res) => {
 
 httpServer.keepAliveTimeout = 65_000;
 httpServer.headersTimeout = 66_000;
-httpServer.requestTimeout = 120_000;
+httpServer.requestTimeout = 620_000;
 
 function maskSecretPath(p) {
   if (!p || p.length <= 10) return "/***";
@@ -4629,7 +4727,7 @@ if (IS_STDIO_MODE) {
           }
           baseObj.securityProfile = sp;
           baseObj.readOnlyMode = sp === "readonly";
-          baseObj.disableShell = sp === "readonly" || sp === "standard";
+          baseObj.disableShell = sp === "readonly";
         }
         if (patch.pauseWrites !== undefined) baseObj.pauseWrites = Boolean(patch.pauseWrites);
         if (patch.readOnlyMode !== undefined) baseObj.readOnlyMode = Boolean(patch.readOnlyMode);
@@ -4646,8 +4744,9 @@ if (IS_STDIO_MODE) {
           if (patch.enabledTools === null) delete baseObj.enabledTools;
           else if (Array.isArray(patch.enabledTools)) {
             const allValid = new Set(Object.values(TOOL_GROUPS).flat());
-            const clean = [...new Set(patch.enabledTools.map((t) => String(t || "").trim()).filter((t) => allValid.has(t)))];
-            if (clean.length >= allValid.size) delete baseObj.enabledTools;
+            const clean = [...new Set(patch.enabledTools.map((t) => String(t || "").trim()).filter((t) => allValid.has(t) || /^mcp_ext_[a-zA-Z0-9_-]+$/.test(t)))];
+            const hasExt = clean.some((t) => t.startsWith("mcp_ext_"));
+            if (!hasExt && clean.length >= allValid.size) delete baseObj.enabledTools;
             else baseObj.enabledTools = clean;
           }
         }
@@ -4694,13 +4793,24 @@ if (IS_STDIO_MODE) {
   }
 }
 
+let shuttingDown = false;
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     try { adminConsoleHandle?.close(); } catch {}
-    try { mcpHub.closeAll(); } catch {}
-    try { terminalSessions.closeAll(); } catch {}
-    closeCuaBridge();
-    closeDevtoolsBridge();
-    process.exit(0);
+    try { httpServer?.close(); } catch {}
+    const cleanup = Promise.allSettled([
+      Promise.resolve().then(() => mcpHub.closeAll()),
+      Promise.resolve().then(() => terminalSessions.closeAll()),
+      Promise.resolve().then(() => closeCuaBridge()),
+      Promise.resolve().then(() => closeDevtoolsBridge())
+    ]);
+    const timer = setTimeout(() => process.exit(0), 2000);
+    if (typeof timer.unref === "function") timer.unref();
+    cleanup.finally(() => {
+      clearTimeout(timer);
+      process.exit(0);
+    });
   });
 }

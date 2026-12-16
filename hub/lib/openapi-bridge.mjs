@@ -153,6 +153,31 @@ export function validatePolicyPatch(patch = {}, currentConfig = {}) {
     errors.push("Refusing reload: legacy authMode requires a non-trivial secretPath (>= 8 chars) to prevent unauthenticated exposure.");
   }
 
+  if (Object.prototype.hasOwnProperty.call(patch, "allowedRoots")) {
+    if (!Array.isArray(patch.allowedRoots)) {
+      errors.push("allowedRoots must be an array of non-empty directory path strings.");
+    } else {
+      for (const root of patch.allowedRoots) {
+        if (typeof root !== "string" || !root.trim()) {
+          errors.push("allowedRoots entries must be non-empty strings.");
+          break;
+        }
+      }
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(patch, "externalMcpServers") && patch.externalMcpServers !== null) {
+    if (typeof patch.externalMcpServers !== "object" || Array.isArray(patch.externalMcpServers)) {
+      errors.push("externalMcpServers must be an object mapping server IDs to configurations.");
+    } else {
+      for (const [id, srv] of Object.entries(patch.externalMcpServers)) {
+        if (!srv || typeof srv !== "object" || Array.isArray(srv) || typeof srv.command !== "string" || !srv.command.trim()) {
+          errors.push(`externalMcpServers["${id}"] must be an object with a non-empty string "command".`);
+        }
+      }
+    }
+  }
+
   if (Object.prototype.hasOwnProperty.call(patch, "allowedOrigins")) {
     if (!Array.isArray(patch.allowedOrigins)) {
       errors.push("allowedOrigins must be an array of explicit origin strings.");
@@ -201,7 +226,7 @@ export function applyCorsHeaders(req, res, allowedOrigins = []) {
 export function buildOpenApiSpec({
   tools = [],
   serverUrl = "http://127.0.0.1:28790/mcp/rest",
-  version = "2.10.1",
+  version = "2.10.2",
   title = "Gemini Local Master Hub (OpenAPI Bridge)",
   maxOps = 30,
   authMode = "legacy"
