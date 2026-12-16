@@ -207,12 +207,14 @@ test("v2.10.2 hardening: mixed-slash UNC, \\\\?\\ prefix, parent sensitive dirs,
     );
   }
 
+  const mockHome = path.resolve(os.tmpdir(), "mock-home-testuser");
+  const mockDataDir = path.resolve(os.tmpdir(), "mock-hub-data");
   assert.equal(
-    checkContainsSensitivePath("C:\\Users\\TestUser\\.codex", { userHome: "C:\\Users\\TestUser" }).blocked,
+    checkContainsSensitivePath(path.join(mockHome, ".codex"), { userHome: mockHome }).blocked,
     true
   );
   assert.equal(
-    checkContainsSensitivePath("E:\\mock-hub-data", { userHome: "C:\\Users\\TestUser", dataDir: "E:\\mock-hub-data" }).blocked,
+    checkContainsSensitivePath(mockDataDir, { userHome: mockHome, dataDir: mockDataDir }).blocked,
     true
   );
 
