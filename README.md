@@ -68,6 +68,7 @@
 - **会看屏幕、会用浏览器，遇到登录会喊你**：既能读网页代码、看控制台报错、抓接口，也能像真人一样点按钮、填表单、操作电脑里的任意软件（支持离线识字和找图标）；遇到验证码或扫码登录，会弹桌面提醒请你接手，绝不乱点。
 - **当「总指挥」，把电脑里所有 AI 和工具串起来**：遇到大工程，可以让 Gemini 直接派活给你自己勾选的本机 AI（Claude Code / Codex / Cline / OpenCode / Aider / DSH / Antigravity / Gemini CLI 等），也能在控制台一键挂载第三方外部工具插件（`ast-grep` / `serena` / `context7` 等）。
 - **不止 Gemini，多款云端 AI 同用一台电脑不抢活**：支持给 **Gemini、Meta Muse、Today、Manus Cue、Claude、ChatGPT** 各自开一条独立链接，每条链接可单独勾选用哪些工具（轻松避开部分平台 20–30 个工具上限）；多个 AI 同时控浏览器会自动分标签页，操作桌面会自动排队防冲突，还会共享一份本地工作备忘录。
+- **新增「反向省额度模式」（`v2.11.0` 内置 `ask-gemini-mcp` + 3 款 Antigravity 配套插件）**：平时用 Antigravity 写代码觉得额度贵？现在 Antigravity 可以直接把**扫大项目、全仓查 Bug、批量改代码/写单测、读超长日志、生图**这些最费 Token 的重活，后台无抢焦点甩给电脑上的 Gemini Desktop 去干，干完只带回几行精简结论，**大幅省额度**；再配上 [agy-quota-guard](https://github.com/441777523/agy-quota-guard)（发消息前 0 扣费拦住缓存过期全价重算和 200K 高价区）和 [agy-memory](https://github.com/441777523/agy-memory)（换新对话不失忆），省钱又顺手。
 - **全新桌面级 Mission Control 控制面板（自动弹出 + 实时透视）**：当 Gemini / Meta Muse / Manus Cue / ChatGPT / Today **首次连入或调工具**时，本机自动弹出 1 个无地址栏独立桌面小窗（`http://127.0.0.1:28791`，纯本机回环、绝不暴露公网）；一眼看清**此刻正在干嘛、谁在控场、派活给谁、哪些功能正常/未加载**，自带双源更新检测与一键安全熔断。
 
 ### 🖥️ 控制面板（Mission Control）怎么打开 & 能看什么？
