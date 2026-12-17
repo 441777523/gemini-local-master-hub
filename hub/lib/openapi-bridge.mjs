@@ -226,7 +226,7 @@ export function applyCorsHeaders(req, res, allowedOrigins = []) {
 export function buildOpenApiSpec({
   tools = [],
   serverUrl = "http://127.0.0.1:28790/mcp/rest",
-  version = "2.10.2",
+  version = "2.11.0",
   title = "Gemini Local Master Hub (OpenAPI Bridge)",
   maxOps = 30,
   authMode = "legacy"

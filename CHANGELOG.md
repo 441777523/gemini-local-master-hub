@@ -4,6 +4,18 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.11.0] - 2026-12-17
+
+### Reverse Delegation MCP Bridge (`ask-gemini-mcp`) & Companion Antigravity Plugin Ecosystem
+- **Built-in Reverse Delegation Bridge (`hub/ask-gemini-mcp.mjs`, npm bin `ask-gemini-mcp`)**:
+  - Allows Antigravity (or any local MCP stdio client) to offload heavy, high-token codebase exploration, audits, bulk refactoring, test loops, and media generation to local **Gemini Desktop** connected to this Hub — using background Windows UIA injection (zero focus stealing) and a compact file-receipt protocol (`ask_gemini_<taskId>.done.md`).
+  - Exposes 3 MCP tools (`gemini_bridge_status`, `ask_gemini`, `get_gemini_task_result` with `waitSec` 0–120s polling + cancellation), atomic process lock with detached grace period, 7-day auto receipt cleanup (`pruneOldReceipts`), 150s default timeout to stay under Antigravity's 180s host limit, and CLI flags (`--status`, `--ask`, `--result <id> [--wait N]`).
+  - Added automated regression tests (`tests/ask-gemini-mcp.test.mjs`).
+- **Companion Antigravity Plugin Suite**:
+  - Published 3 standalone Antigravity plugins designed to pair with this Hub: **[agy-ask-gemini](https://github.com/441777523/agy-ask-gemini)** (reverse delegation skill + MCP), **[agy-quota-guard](https://github.com/441777523/agy-quota-guard)** (zero-cost PreInvocation quota guard hook), and **[agy-memory](https://github.com/441777523/agy-memory)** (lightweight cross-session memory synced with `MEMORY.handoff.md`).
+
+---
+
 ## [2.10.2] - 2026-12-17
 
 ### Full-Codebase Audit Hardening: Security Guards, OAuth2 CSP, Graceful Shutdown & 28 Fixes (`53/53` Tests)

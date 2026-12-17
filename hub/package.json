@@ -1,17 +1,19 @@
 {
   "name": "gemini-local-master-hub",
-  "version": "2.10.2",
+  "version": "2.11.0",
   "mcpName": "io.github.441777523/gemini-local-master-hub",
   "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Turn Gemini Web, Desktop & Mobile into your full local PC dev & automation agent (53 tools, Windows/macOS/Linux) — also works with Meta Muse, Today, Manus Cue, Claude, ChatGPT & OpenAPI clients: auto-rollback edits, run_pipeline, persistent UTF-8 terminal, browser/desktop control & Studio UI.",
   "bin": {
     "gemini-local-master-hub": "./run-all.mjs",
-    "gemini-local-master-hub-server": "./server.mjs"
+    "gemini-local-master-hub-server": "./server.mjs",
+    "ask-gemini-mcp": "./ask-gemini-mcp.mjs"
   },
   "files": [
     "server.mjs",
     "run-all.mjs",
+    "ask-gemini-mcp.mjs",
     "local-tools.mjs",
     "security-core.mjs",
     "oauth2.mjs",

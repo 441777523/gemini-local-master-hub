@@ -55,11 +55,11 @@
 > | 4 | `TRY1H-DCF3EB-EF8670` | 9 | `TRY1H-FB0E1E-664877` |
 > | 5 | `TRY1H-C0100C-F105E2` | 10 | `TRY1H-7F6C9E-2184F0` |
 
-> **Give Gemini Web, Desktop, and Mobile real hands and eyes on your local computer (`v2.10.2`, 53 tools across 9 groups) — with a brand-new Mission Control desktop console (auto-opens on first client connect), live execution radar, per-module health matrix, edit auto-rollback, persistent UTF-8 terminals, multi-step pipelines, Chrome & desktop control, and local CLI agent dispatch.**
+> **Give Gemini Web, Desktop, and Mobile real hands and eyes on your local computer (`v2.11.0`, 53 tools across 9 groups + `ask-gemini-mcp` reverse bridge) — with a Mission Control desktop console (auto-opens on first client connect), live execution radar, per-module health matrix, edit auto-rollback, persistent UTF-8 terminals, multi-step pipelines, Chrome & desktop control, and local CLI agent dispatch.**
 
 Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot touch files on your disk, keep a terminal alive, run multi-step local tasks, inspect browser console errors, click desktop software, or coordinate the local coding agents already installed on your PC.
 
-**Gemini Local Master Hub (`v2.10.2`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, and a redesigned **Mission Control Desktop Console (`http://127.0.0.1:28791`)** that stays strictly on localhost:
+**Gemini Local Master Hub (`v2.11.0`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, a built-in **`ask-gemini-mcp`** reverse-delegation bridge, and a redesigned **Mission Control Desktop Console (`http://127.0.0.1:28791`)** that stays strictly on localhost:
 
 - **Code Like a Local IDE — With an Automatic Safety Net**: Batch-read files, scan code outlines, search across your whole repo, and edit multiple files atomically; when post-edit checks fail, **`rollbackOnFail`** automatically restores everything, and every edit saves a **Checkpoint** you can roll back in one click.
 - **One Turn Instead of Ten — Faster & Cheaper**: Chain 1–15 local tool steps in a single remote round-trip via **`run_pipeline`** (zero `vm`/`eval`, recursion-guarded) and keep stateful **UTF-8 interactive terminals/REPLs** (`PowerShell`, `Bash`, `Python`, `Node`) alive across turns without native `node-pty` compilation or garbled CJK output.
@@ -74,7 +74,7 @@ Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot
 
 | Platform / Directory | Status & Rating | Highlights |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` auto-synced via GitHub OIDC to **`v2.10.2`** |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` auto-synced via GitHub OIDC to **`v2.11.0`** |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **Live Automated Supply-Chain Audit (CodeQL + Dependabot)** | **`10/10`** across `Vulnerabilities`, `SAST`, `Security-Policy`, `Token-Permissions`, `Dependency-Update-Tool`, `Binary-Artifacts`, `Dangerous-Workflow`, and `License` |
@@ -99,7 +99,11 @@ One local hub simultaneously serves all your cloud AI products — each with its
 
 ---
 
-## What's New in `v2.10.2` (Latest · Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v2.11.0` (Latest · Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **Built-in `ask-gemini-mcp` Reverse Delegation Bridge (`hub/ask-gemini-mcp.mjs`, npm bin `ask-gemini-mcp`)** — Lets Antigravity and other local MCP clients offload high-token repo exploration, audits, refactoring, and test loops to local Gemini Desktop in the background (no focus stealing, compact file-receipt protocol, 150s host-safe timeout + `waitSec` polling, 7-day auto receipt cleanup, automated tests).
+- **Companion Antigravity Plugin Suite** — Released 3 standalone Antigravity plugins designed to pair with this Hub: **[agy-ask-gemini](https://github.com/441777523/agy-ask-gemini)** (reverse delegation skill + MCP), **[agy-quota-guard](https://github.com/441777523/agy-quota-guard)** (zero-cost PreInvocation quota protection hook), and **[agy-memory](https://github.com/441777523/agy-memory)** (lightweight cross-session memory synced with `MEMORY.handoff.md`).
+
+## What's New in `v2.10.2`
 - **Full-Codebase Audit Hardening (28 Fixes, `53/53` Tests)** — Eliminated Windows `notifyDesktop()` PowerShell curly-quote injection via env-var passing; closed mixed-slash UNC, `\\?\` junction, recursive symlink, parent-directory `fs_manage`, and recursive `grep`/`find` sensitive-path gaps; expanded browser credential & line-prefixed Secret Shield rules and ReDoS/glob guards.
 - **OAuth 2.1, Auth & Mission Control Reliability** — Fixed `/oauth/authorize` CSP `form-action` blocking Chromium/Safari 302 callbacks; prevented `resolveAuthorizedClient` fallthrough to `legacy:secretPath`; fixed Mission Control `authMode: "dual"` UI, SSE error handling, and `run-all.mjs` `"local"` fail-open tunnel launch.
 - **Graceful Shutdown & Cross-Platform Fixes** — Awaited async subprocess cleanup across all 4 managers on shutdown; fixed `devtools-bridge` `--isolated` recovery & tab isolation, `run_pipeline` `missingIds`, `winrt-ocr.ps1` fallback language type load, `git_action(add)` `extraArgs`, `edit_file` idempotency conflict, and `setup.ps1` non-ASCII launcher encoding.
