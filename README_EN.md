@@ -11,7 +11,7 @@
 *Windows / macOS / Linux · 53 Local Tools (9 Selectable Groups) · Free Permanent HTTPS · Loopback Studio Admin Console*
 
 <p>
-  <a href="https://wool.softsky.site/?sort=new"><img src="https://img.shields.io/badge/SoftSky%20Free%20AI%20Radar-6172%2B%20Free%20APIs%20%26%20Cloud-ff6b00?style=flat-square&logo=cloudflare&logoColor=white" alt="SoftSky Global Free AI & Cloud Resource Radar" /></a>
+  <a href="https://wool.softsky.site/?sort=new"><img src="https://img.shields.io/badge/SoftSky%20Free%20AI%20Radar-19200%2B%20Free%20APIs%20%26%20Cloud-ff6b00?style=flat-square&logo=cloudflare&logoColor=white" alt="SoftSky Global Free AI & Cloud Resource Radar" /></a>
   <a href="https://github.com/441777523/gemini-local-master-hub/stargazers"><img src="https://img.shields.io/github/stars/441777523/gemini-local-master-hub?style=flat-square&logo=github&color=f59e0b" alt="GitHub Stars" /></a>
   <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/dt/gemini-local-master-hub?style=flat-square&logo=npm&label=npm%20Downloads&color=cb3837" alt="npm Downloads" /></a>
   <a href="https://www.npmjs.com/package/gemini-local-master-hub"><img src="https://img.shields.io/npm/v/gemini-local-master-hub?style=flat-square&logo=npm&label=npm&color=007ec6" alt="npm Version" /></a>
@@ -42,7 +42,7 @@
 
 > [!TIP]
 > ### 🔥 Featured Companion Site · Global Free AI & Cloud Resource Radar: [**https://wool.softsky.site/?sort=new**](https://wool.softsky.site/?sort=new)
-> Live-curated directory of **6,300+** verified free LLM APIs, no-card credits, free image/video generators, forever-free VPS/GPUs, residential IPs & domains — auto-updated and deduplicated every 10 minutes!
+> Live-curated directory of **19,200+** verified free LLM APIs, no-card credits, free image/video generators, forever-free VPS/GPUs, residential IPs & domains — auto-updated and deduplicated every 10 minutes!
 >
 > 🎁 **Repo Bonus · 10 Free 1-Hour VIP Trial Codes (10 VIP unlocks each, first come first served)**
 > Visit [**wool.softsky.site**](https://wool.softsky.site/?sort=new) → Sign in → Redeem any code below (1 per account):
