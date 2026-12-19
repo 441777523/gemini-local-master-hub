@@ -8,7 +8,7 @@
 
 *Also works out of the box with Meta Muse, Today, Manus Cue, Claude, ChatGPT, Open WebUI & any Remote MCP or OpenAPI client*
 
-*Windows / macOS / Linux · 53 Local Tools (9 Selectable Groups) · Free Permanent HTTPS · Loopback Studio Admin Console*
+*Windows / macOS / Linux · 53 Local Tools (9 Selectable Groups) · ~9ms Win32 Desktop Worker · Free Permanent HTTPS · Mission Control UI*
 
 <p>
   <a href="https://wool.softsky.site/?sort=new"><img src="https://img.shields.io/badge/SoftSky%20Free%20AI%20Radar-19200%2B%20Free%20APIs%20%26%20Cloud-ff6b00?style=flat-square&logo=cloudflare&logoColor=white" alt="SoftSky Global Free AI & Cloud Resource Radar" /></a>
@@ -55,11 +55,11 @@
 > | 4 | `TRY1H-DCF3EB-EF8670` | 9 | `TRY1H-FB0E1E-664877` |
 > | 5 | `TRY1H-C0100C-F105E2` | 10 | `TRY1H-7F6C9E-2184F0` |
 
-> **Give Gemini Web, Desktop, and Mobile real hands and eyes on your local computer (`v2.11.1`, 53 tools across 9 groups + `ask-gemini-mcp` reverse bridge) — with a Mission Control desktop console (auto-opens on first client connect), live execution radar, per-module health matrix, edit auto-rollback, persistent UTF-8 terminals, multi-step pipelines, Chrome & desktop control, and local CLI agent dispatch.**
+> **Give Gemini Web, Desktop, and Mobile real hands and eyes on your local computer (`v2.11.2`, 53 tools across 9 groups + `ask-gemini-mcp` reverse bridge) — with a Mission Control desktop console (auto-opens on first client connect), live execution radar, per-module health matrix, edit auto-rollback, persistent UTF-8 terminals, multi-step pipelines, Chrome & desktop control, and local CLI agent dispatch.**
 
 Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot touch files on your disk, keep a terminal alive, run multi-step local tasks, inspect browser console errors, click desktop software, or coordinate the local coding agents already installed on your PC.
 
-**Gemini Local Master Hub (`v2.11.1`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, a built-in **`ask-gemini-mcp`** reverse-delegation bridge, and a redesigned **Mission Control Desktop Console (`http://127.0.0.1:28791`)** that stays strictly on localhost:
+**Gemini Local Master Hub (`v2.11.2`)** runs natively on **Windows, macOS, and Linux** and connects **Gemini** (plus any other cloud AI you use) to **53 local tools across 9 toggleable groups** over **Streamable HTTP MCP**, a built-in **OpenAPI 3.1 REST facade** (`/openapi.json`), or local **`--stdio`** — with free permanent HTTPS via **Tailscale Funnel**, **Cloudflare Tunnel**, or **`ngrok`**, a built-in **`ask-gemini-mcp`** reverse-delegation bridge, and a redesigned **Mission Control Desktop Console (`http://127.0.0.1:28791`)** that stays strictly on localhost:
 
 - **Code Like a Local IDE — With an Automatic Safety Net**: Batch-read files, scan code outlines, search across your whole repo, and edit multiple files atomically; when post-edit checks fail, **`rollbackOnFail`** automatically restores everything, and every edit saves a **Checkpoint** you can roll back in one click.
 - **One Turn Instead of Ten — Faster & Cheaper**: Chain 1–15 local tool steps in a single remote round-trip via **`run_pipeline`** (zero `vm`/`eval`, recursion-guarded) and keep stateful **UTF-8 interactive terminals/REPLs** (`PowerShell`, `Bash`, `Python`, `Node`) alive across turns without native `node-pty` compilation or garbled CJK output.
@@ -75,7 +75,7 @@ Out of the box, Gemini Web and Desktop stay trapped in the cloud — they cannot
 
 | Platform / Directory | Status & Rating | Highlights |
 | :--- | :--- | :--- |
-| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` auto-synced via GitHub OIDC to **`v2.11.1`** |
+| **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** | **Officially Listed (`active`)** | Verified namespace `io.github.441777523/gemini-local-master-hub` auto-synced via GitHub OIDC to **`v2.11.2`** |
 | **[mcprush](https://mcprush.com/to/gemini-local-master-hub-mcp?ref=badge)** | **Security `A`** | Top security grade **`A`** (`high access, no sign-in`) despite full local system automation scope |
 | **[Glama](https://glama.ai/mcp/servers/441777523/gemini-local-master-hub)** | **Claimed · License `A` · TDQS `B` (`3.2/5.0`)** | Container-inspected listing: License **`A`**, Completeness **`4/5`**, Naming **`4/5`**, Quality **`B`**, Maintenance **`B`** |
 | **[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/441777523/gemini-local-master-hub)** | **Live Automated Supply-Chain Audit (CodeQL + Dependabot)** | **`10/10`** across `Vulnerabilities`, `SAST`, `Security-Policy`, `Token-Permissions`, `Dependency-Update-Tool`, `Binary-Artifacts`, `Dangerous-Workflow`, and `License` |
@@ -100,7 +100,11 @@ One local hub simultaneously serves all your cloud AI products — each with its
 
 ---
 
-## What's New in `v2.11.1` (Latest · Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+## What's New in `v2.11.2` (Latest · Full Notes: [CHANGELOG.md](./CHANGELOG.md))
+- **Cross-Agent Full-Codebase Audit Hardening & Persistent Win32 Worker (`86/86` Automated Tests)** — Added recursive descendant & symlink/junction guards to `fs_manage(delete)` and browser profile directory protection (`Chrome/Edge/Brave/Firefox`) in `checkContainsSensitivePath`; balanced `allowedRoots` isolation for OAuth/sub-clients and `mcp_hub(scan)` while preserving owner `local_memory`/skill ergonomics; fixed Secret Shield template false positives; upgraded Admin Console to nonce CSP, strict `Origin`/CSRF checks, and accurate global tool-group inheritance UI; wired `GET /oauth/authorize` desktop notifications.
+- **Desktop, Browser, Terminal & OpenAPI Reliability** — Introduced persistent NDJSON Win32 desktop worker (~9ms warm latency); fixed Win32 coordinate scaling after 1:1 OCR/template/vision captures, window screenshot scaling, and Space key in `desktop_hotkey`; hardened `devtools-bridge` default tab ownership, legacy `<1.0` / `pageIdx` compatibility, and close generation race; fixed `read_file` `maxOutputChars` default & truncated pagination headers, terminal `list` `unreadChars` & cross-chunk secret redaction, `vision_inspect` array content parsing, `/openapi.json` non-loopback `https://` & `ngrok.dev`, `summarizeToolHandoff` args, `uncaughtException` process-tree cleanup, and `ask-gemini-mcp` IPv6/`core`-group health checks.
+
+## What's New in `v2.11.1`
 - **Two-Pass Full-Codebase Audit Hardening (`68/68` Automated Tests)** — Propagated `isSensitivePath` across `batch_search`, `project_diagnostics`, `project_bootstrap`, and `system_inspect(dir_size)`; hardened `git_inspect` & `git_action` (`add -A` / `commit -a`) symlink and sensitive-file checks; enforced per-client `allowedRoots` across conversation/skill tools and rendered the visual **Permission Center** UI in Mission Control (with fail-closed empty tool-group handling); refined `assertSafeRegex` for bounded IPv4/IPv6 patterns.
 - **`ask-gemini-mcp` `v0.2.3` & Multi-Platform Reliability** — Fixed symlinked npm bin entrypoint resolution, `stdio` EOF async RPC draining, `allowedRoots`-aware receipt fallback, and 170s MCP wall-clock budget; upgraded Win32 desktop fallback (multi-monitor `VirtualScreen`, DPI coordinate scaling, `desktop_drag`, auto temp-capture pruning); fixed JPEG `0xFF` header parsing & POSIX image cropping; added `cua-bridge`/`devtools-bridge` handshake timeouts, OAuth 2.1 `ngrok` host support, OpenAPI `dual` `bearerAuth`, and `.gitattributes` LF enforcement.
 
@@ -190,7 +194,7 @@ One local hub simultaneously serves all your cloud AI products — each with its
 ---
 
 ## Why It Feels Effortless Day-to-Day
-- **Zero Heavy Environment Setup**: Just install Node.js 20+ and you get file search, atomic edits, zero-shell hardware/system inspection (`system_inspect`), safe multi-step pipeli
+- **Zero Heavy Environment Setup**: Just install Node.js 20+ and you get file search, atomic edits, zero-shell hardware/system inspection (`system_inspect`), safe multi-step pipelines (`run_pipeline`), and persistent UTF-8 terminals (`terminal_session`) out of the box.
 - **Direct Speed for Quick Tasks, Background Delegation for Big Ones**: Quick code edits, script runs, browser checks, and desktop clicks happen directly in one step; heavy multi-module refactors can be handed off asynchronously to your local `Antigravity` / `Claude Code` / `Codex` / `Gemini CLI` without blocking chat.
 - **True-Desktop Auto-Start & Resilient Reconnect**: Runs in your real interactive Windows desktop (`WinSta0\Default`, avoiding blank screenshots / `EnumWindows=0`), stays awake via cross-platform wake locks, and auto-reconnects **Tailscale Funnel / Cloudflare Tunnel / ngrok** with exponential backoff.
 - **One-Command Health Check (`doctor`)**: Run `npx -y gemini-local-master-hub doctor` anytime to verify Node, config, `:28790`/`:28791`, tunnels, Chrome `9222`, and enabled local agents in one glance.
@@ -212,7 +216,7 @@ One local hub simultaneously serves all your cloud AI products — each with its
 | **`exec`** | 6 | `terminal_session`, `run_script`, `run_shell`, `run_checks`, `project_diagnostics`, `manage_process` | Persistent UTF-8 PowerShell/Bash/Python/Node REPL, shell-free Node/Python runner, parallel checks, deduplicated `list_ports` with `localAddress` & WMI detached launch |
 | **`agents`** | 7 | `dispatch_agent`, `dispatch_antigravity`, `dispatch_gemini_cli`, `list_tasks`, `get_task_status`, `wait_task`, `cancel_task` | Pluggable local CLI agents (Claude/Codex/Cline/OpenCode/Aider/DSH/Antigravity/Gemini CLI/custom), local `SKILL.md` discovery, multi-task `wait_task(any/all)` + SSE progress |
 | **`memory`** | 3 | `local_memory`, `list_antigravity_conversations`, `read_conversation_transcript` | Cross-client shared `MEMORY.md` + sidecar + auto rolling `MEMORY.handoff.md` |
-| **`desktop`** | 15 | 12 `desktop_*` (`cua-driver 0.73.1+`) + `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Shared `\\.\pipe\cua-driver` socket attach, merged single-text-block output, offline WinRT / Apple Vision / tesseract OCR, .NET C# NCC matching & cropped Gemini Vision |
+| **`desktop`** | 15 | 12 `desktop_*` (`cua-driver 0.73.1+` + built-in ~9ms persistent Win32 worker) + `desktop_ocr_find`, `desktop_find_image`, `vision_inspect` | Shared `\\.\pipe\cua-driver` socket attach (or zero-install ~9ms Win32 native fallback with multi-monitor/window scaling), offline WinRT / Apple Vision / tesseract OCR, .NET C# NCC matching & cropped Gemini Vision |
 | **`browser`** | 3 | `browser_devtools`, `browser_cua`, `browser_ask_user` | All 33 Chrome DevTools actions with **per-client tab isolation**, human-like `cua-driver` browser control & compliant manual 2FA/CAPTCHA desktop handoff |
 | **`mcp_hub`** | 1 | `mcp_hub` (+ dynamic `mcp_ext_*` direct tools) | Aggregates external local `stdio` MCPs (`catalog`/`direct`), process-tree cleanup, recursion guard & 1-click `+ ast-grep`/`+ serena`/`+ context7` Admin presets |
 | **`cocos`** | 1 | `cocos_build` *(optional)* | Managed Cocos CLI build with per-project mutex, env cleanup, false-success guard & serial postbuild |
@@ -255,7 +259,7 @@ npx -y gemini-local-master-hub --stdio
    node ./scripts/verify.mjs
    ```
 4. **Connect to Gemini & Enable "Always Allow"**:
-   - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Connected Apps (Custom apps) → Add Custom App** and paste the URL from `hub/current-public-url.txt`.
+   - Open **Gemini Web (`gemini.google.com`) or Gemini Desktop → Settings → Connected Apps (Custom apps) → Add Custom App** and paste the URL from `hub/current-public-url.txt` (or `https://<publicDomain><secretPath>` when using Cloudflare Named Tunnel).
    - Click into **`Gemini Local Master Hub`** under **Connected Apps** and set tool permissions to **Always allow** to avoid repeated confirmation prompts (re-enable once whenever tools are updated).
 5. **(Optional) Also Connect Meta Muse, Today, Manus Cue, Claude, ChatGPT or Open WebUI**:
    - **Remote MCP clients (Meta Muse / Today / Manus Cue / Claude / ChatGPT Developer Mode)**: Add a dedicated client route in the Studio Admin Console (or reuse your main URL) and paste it into the client's Remote MCP settings; toggle only 2–3 tool groups if the client caps tool counts.

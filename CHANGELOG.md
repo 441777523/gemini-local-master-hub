@@ -4,6 +4,22 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.11.2] - 2026-12-19
+
+### Cross-Agent Deep Audit & Performance Hardening: Persistent Win32 Worker, Sensitive Delete/Symlink Guards, DevTools Tab Isolation & 86/86 Tests
+- **Security & Sandbox Hardening (`hub/security-core.mjs`, `hub/local-tools.mjs`, `hub/server.mjs`, `hub/tools/system-tools.mjs`, `hub/admin-console.mjs`, `hub/oauth2.mjs`)**:
+  - Closed 3 `fs_manage(delete)` & `checkContainsSensitivePath` gaps: recursive descendant `resolvePathSafe` + nested symlink checks on directory deletes (both trash and permanent), explicit browser credential/profile directory guards (`Chrome/Edge/Brave/Chromium/Vivaldi User Data`, `Firefox Profiles`), and `fs.realpathSync` resolution in `checkContainsSensitivePath` to defeat Junction/symlink bypasses.
+  - Balanced built-in home-dir isolation (`hasRestrictedClientRoots`): enforced `allowedRoots` for OAuth 2.1 clients, named `clientPaths` sub-clients, `mcp_hub(action="scan")` (opt-in `allowBuiltInMcpScan`), and optional `strictBuiltInPaths: true` while keeping owner main-entry `local_memory`, conversation recall, and skill reading ergonomic.
+  - Fixed Secret Shield false positives on template variables (e.g. `/mcp-$secretHex`) and restored clean `scripts/setup.ps1`; upgraded Admin Console CSP to per-request cryptographic nonces (zero inline `onclick` / `unsafe-inline` scripts), strict `Origin` + `HttpOnly; SameSite=Strict` CSRF cookie, strict `/api/policy` validation, and accurate global `enabledToolGroups` inheritance rendering; wired `GET /oauth/authorize` to emit `oauth_authorize_page` desktop notifications.
+- **Win32 Desktop Performance & Coordinate Accuracy (`hub/win32-desktop.ps1`, `hub/tools/desktop-tools.mjs`, `hub/server.mjs`)**:
+  - Added persistent NDJSON Win32 desktop worker (`-Action worker`, warm latency ~9ms vs ~1.4s one-shot) with serialized queue and automatic fallback.
+  - Fixed Win32 fallback coordinate scaling after 1:1 OCR/template/vision captures (resets desktop scale to `1:1` to eliminate 1.5× double-scaling), added per-window scale tracking for `desktop_get_window_state`, and preserved Space (`" "`) keys in `desktop_hotkey`.
+- **Browser DevTools, Terminal, Vision, OpenAPI, Pipeline & `ask-gemini-mcp` Reliability (`hub/devtools-bridge.mjs`, `hub/lib/terminal-sessions.mjs`, `hub/lib/vision.mjs`, `hub/tools/pipeline-tools.mjs`, `hub/ask-gemini-mcp.mjs`, `scripts/verify.mjs`)**:
+  - Hardened `devtools-bridge.mjs`: auto-binds initial default tab ownership on first page-scoped call, detects legacy `chrome-devtools-mcp < 1.0` to avoid `--no-page-id-routing` crashes (plus `pageIdx` compatibility), and bumps `connectGeneration` in `closeDevtoolsBridge()`.
+  - Fixed `read_file` & `read_conversation_transcript` `maxOutputChars` default (`32000`) and accurate truncated line headers (`next startLine=`) so pagination never drops lines; fixed `terminal_session` pagination redaction boundary & `list` `unreadChars` (`pendingRedacted.length`); normalized array `message.content` in `vision_inspect` fallback gateways; fixed `/openapi.json` non-loopback `https://` default + `ngrok.dev` + `oauthAllowedPublicHosts`; fixed `summarizeToolHandoff` field names (`projectDir`, `workspaceDir`, `destPath`), `uncaughtException` `taskProcesses` cleanup, `ask-gemini-mcp` host normalization (`0.0.0.0`/`::`/`::1`) & `core` tool-group health check, and `npm pack` `README.md`/`LICENSE` packaging.
+
+---
+
 ## [2.11.1] - 2026-12-19
 
 ### Deep Multi-Pass Zero-Bug Hardening: Sandbox Guards, `ask-gemini-mcp` v0.2.3, Win32 Multi-Monitor & Permission Center UI (`68/68` Tests)
