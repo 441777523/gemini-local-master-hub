@@ -26,8 +26,9 @@ echo "  [1] Tailscale Funnel (Recommended: free permanent *.ts.net HTTPS, no dom
 echo "  [2] Cloudflare Quick Tunnel (Instant temporary trycloudflare.com URL)"
 echo "  [3] Cloudflare Named Tunnel (Your own domain via tunnel-config.yml)"
 echo "  [4] Local Only + Admin Console (127.0.0.1:28790 & 127.0.0.1:28791)"
+echo "  [5] ngrok HTTPS Tunnel (Requires ngrok in PATH)"
 echo ""
-read -r -p "Select tunnel mode [1-4] (default 1): " choice
+read -r -p "Select tunnel mode [1-5] (default 1): " choice
 choice="${choice:-1}"
 
 case "${choice}" in
@@ -35,6 +36,7 @@ case "${choice}" in
   2) MODE="--quick" ;;
   3) MODE="--named" ;;
   4) MODE="--local" ;;
+  5) MODE="--ngrok" ;;
   *) MODE="--tailscale" ;;
 esac
 

@@ -858,7 +858,7 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
   }
 
   // Stage 1: in-memory simulation across all files (atomic validation)
-  const isWin = process.platform === "win32";
+  const isCaseInsensitive = process.platform === "win32" || process.platform === "darwin";
   const fileStates = new Map();
   const plan = [];
 
@@ -868,7 +868,11 @@ export function batchEditSafe(edits, resolvePathSafe, { dryRun = false } = {}) {
       throw new Error(`Edit #${i + 1}: target must be a non-empty string.`);
     }
     const resolved = resolvePathSafe(e.filePath);
-    const stateKey = isWin ? resolved.toLowerCase() : resolved;
+    let stateKey = resolved;
+    if (isCaseInsensitive) {
+      try { stateKey = (fs.realpathSync?.native ? fs.realpathSync.native(resolved) : fs.realpathSync(resolved)).toLowerCase(); }
+      catch { stateKey = resolved.toLowerCase(); }
+    }
     if (!fileStates.has(stateKey)) {
       const rawBuf = fs.readFileSync(resolved);
       let origMode = null;
@@ -1116,8 +1120,8 @@ export function fsManageSafe({
 }) {
   if (action === "restore_backup") {
     const backupDir = getEditBackupDir();
-    const isWin = process.platform === "win32";
-    const normCmp = (p) => (isWin ? p.toLowerCase() : p);
+    const isCaseInsensitive = process.platform === "win32" || process.platform === "darwin";
+    const normCmp = (p) => (isCaseInsensitive ? p.toLowerCase() : p);
     let realBackupDir = path.resolve(backupDir);
     try { realBackupDir = fs.realpathSync(realBackupDir); } catch {}
     const backupRoot = normCmp(realBackupDir) + path.sep;
@@ -1165,8 +1169,8 @@ export function fsManageSafe({
 
   if (action === "delete") {
     if (backupOnDelete && trashDir) {
-      const isWin = process.platform === "win32";
-      const normCmp = (p) => (isWin ? p.toLowerCase() : p);
+      const isCaseInsensitive = process.platform === "win32" || process.platform === "darwin";
+      const normCmp = (p) => (isCaseInsensitive ? p.toLowerCase() : p);
       const normSrc = normCmp(path.resolve(src));
       const normTrash = normCmp(path.resolve(trashDir));
       const normSrcWithSep = normSrc.endsWith(path.sep) ? normSrc : normSrc + path.sep;
@@ -1200,15 +1204,24 @@ export function fsManageSafe({
     throw new Error(`destPath is required for action='${action}'`);
   }
   const dst = resolvePathSafe(destPath);
-  const isWin = process.platform === "win32";
+  const isCaseInsensitive = process.platform === "win32" || process.platform === "darwin";
   const samePathExact = src === dst;
-  const samePathFolded = isWin ? src.toLowerCase() === dst.toLowerCase() : samePathExact;
+  let samePathFolded = isCaseInsensitive ? src.toLowerCase() === dst.toLowerCase() : samePathExact;
+  if (!samePathFolded && fs.existsSync(dst)) {
+    try {
+      const sStat = fs.statSync(src);
+      const dStat = fs.statSync(dst);
+      if (sStat.ino && dStat.ino && sStat.dev === dStat.dev && sStat.ino === dStat.ino) {
+        samePathFolded = true;
+      }
+    } catch {}
+  }
 
   if (samePathExact) {
     return { ok: true, action, source: src, destination: dst, noop: true };
   }
-  const normSrcForNest = isWin ? path.resolve(src).toLowerCase() : path.resolve(src);
-  const normDstForNest = isWin ? path.resolve(dst).toLowerCase() : path.resolve(dst);
+  const normSrcForNest = isCaseInsensitive ? path.resolve(src).toLowerCase() : path.resolve(src);
+  const normDstForNest = isCaseInsensitive ? path.resolve(dst).toLowerCase() : path.resolve(dst);
   const normSrcPrefix = normSrcForNest.endsWith(path.sep) ? normSrcForNest : normSrcForNest + path.sep;
   if (normDstForNest.startsWith(normSrcPrefix)) {
     throw new Error(`Cannot ${action} a directory into its own subdirectory: ${src} -> ${dst}`);
@@ -1258,7 +1271,7 @@ export function fsManageSafe({
   throw new Error(`Unsupported fs_manage action: ${action}`);
 }
 
-export async function runProjectDiagnostics({ projectDir, kind = "auto", timeoutMs = 45000 }) {
+export async function runProjectDiagnostics({ projectDir, kind = "auto", timeoutMs = 45000, isSensitivePath = null }) {
   if (!fs.existsSync(projectDir)) {
     throw new Error(`Project directory not found: ${projectDir}`);
   }
@@ -1331,7 +1344,7 @@ export async function runProjectDiagnostics({ projectDir, kind = "auto", timeout
   }
 
   if (resolvedKind === "node_syntax") {
-    const found = findFilesSafe({ rootDir: projectDir, pattern: "*.*js", maxResults: 120 });
+    const found = findFilesSafe({ rootDir: projectDir, pattern: "*.*js", maxResults: 120, isSensitivePath });
     const jsFiles = found.files.filter((f) => /\.(m?js|cjs)$/i.test(f)).slice(0, 80);
     const errors = [];
     const deadline = Date.now() + Math.max(5000, timeoutMs);
@@ -1401,7 +1414,7 @@ function trimStructuredSearchResult(kind, data, quota) {
   return { item: outItem, size: JSON.stringify(outItem).length };
 }
 
-export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars = 16000, rgPath = null } = {}) {
+export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars = 16000, rgPath = null, isSensitivePath = null } = {}) {
   const prepared = [];
 
   for (const q of queries) {
@@ -1419,14 +1432,16 @@ export async function batchSearchSafe(queries, resolvePathSafe, { maxTotalChars 
           fileGlob: q.fileGlob || "*",
           maxResults: q.maxResults || 40,
           contextLines: q.contextLines || 0,
-          filesOnly: Boolean(q.filesOnly)
+          filesOnly: Boolean(q.filesOnly),
+          isSensitivePath
         };
         data = grepSearchSmart(grepArgs);
       } else if (q.kind === "find") {
         data = findFilesSafe({
           rootDir,
           pattern: q.pattern || "*",
-          maxResults: q.maxResults || 60
+          maxResults: q.maxResults || 60,
+          isSensitivePath
         });
       } else if (q.kind === "git") {
         const mode = q.mode || "status";
@@ -1576,12 +1591,14 @@ export async function runChecksSafe(checks, resolvePathSafe, { timeoutSec = 45, 
   };
 }
 
-export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath, maxChars = 14000, resolvePathSafe = null } = {}) {
+export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath, maxChars = 14000, resolvePathSafe = null, isSensitivePath = null } = {}) {
   if (!fs.existsSync(projectDir)) {
     throw new Error(`Project directory not found: ${projectDir}`);
   }
+  const isSens = (p) => (typeof isSensitivePath === "function" ? isSensitivePath(p) : checkSensitivePath(p).blocked);
   const projectName = path.basename(projectDir);
   const entries = fs.readdirSync(projectDir, { withFileTypes: true })
+    .filter((e) => !isSens(path.join(projectDir, e.name)))
     .slice(0, 50)
     .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
 
@@ -1606,7 +1623,7 @@ export async function projectBootstrapSafe(projectDir, { memoryPath, sidecarPath
       const lst = fs.lstatSync(filePath);
       if (!lst.isFile() || lst.isSymbolicLink() || lst.size > maxBytes) return null;
       if (typeof resolvePathSafe === "function") resolvePathSafe(filePath);
-      if (checkSensitivePath(filePath).blocked) return null;
+      if (isSens(filePath)) return null;
       return fs.readFileSync(filePath, "utf8");
     } catch {
       return null;

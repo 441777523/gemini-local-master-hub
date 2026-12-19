@@ -22,11 +22,12 @@ function killTree(pid, child) {
   return Promise.resolve(true);
 }
 
-function resolveShellSpawn(shellType = "default") {
+function resolveShellSpawn(shellType = "default", pythonPath = "") {
   const kind = String(shellType || "default").trim().toLowerCase();
   const isWin = process.platform === "win32";
   if (kind === "python") {
-    return { exe: isWin ? "python.exe" : "python3", args: ["-i", "-u"], kind: "python", initLines: [] };
+    const pyExe = (pythonPath && String(pythonPath).trim()) || (isWin ? "python.exe" : "python3");
+    return { exe: pyExe, args: ["-i", "-u"], kind: "python", initLines: [] };
   }
   if (kind === "node") {
     return { exe: process.execPath, args: ["-i"], kind: "node", initLines: [] };
@@ -134,6 +135,7 @@ export function createTerminalSessionManager({
     cwd = process.cwd(),
     initCommand = "",
     idleTimeoutSec = defaultIdleTimeoutSec,
+    pythonPath = "",
     env = process.env
   } = {}) {
     if (sessions.size >= MAX_SESSIONS) {
@@ -156,7 +158,7 @@ export function createTerminalSessionManager({
       throw new Error(`Terminal session "${sessionId}" is already active.`);
     }
 
-    const spec = resolveShellSpawn(shell);
+    const spec = resolveShellSpawn(shell, pythonPath);
     const cleanEnv = {};
     for (const [k, v] of Object.entries(env || {})) {
       if (/^GEMINI_HUB_/i.test(k)) continue;

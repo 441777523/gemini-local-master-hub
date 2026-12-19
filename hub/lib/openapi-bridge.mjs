@@ -226,10 +226,11 @@ export function applyCorsHeaders(req, res, allowedOrigins = []) {
 export function buildOpenApiSpec({
   tools = [],
   serverUrl = "http://127.0.0.1:28790/mcp/rest",
-  version = "2.11.0",
+  version = "2.11.1",
   title = "Gemini Local Master Hub (OpenAPI Bridge)",
   maxOps = 30,
-  authMode = "legacy"
+  authMode = "legacy",
+  requireBearerHeader = false
 } = {}) {
   const totalTools = Array.isArray(tools) ? tools.length : 0;
   const effectiveCap = Math.max(1, Math.min(60, Number(maxOps) || 30));
@@ -293,13 +294,14 @@ export function buildOpenApiSpec({
     "x-hub-tools-included": capped.length,
     "x-hub-tools-truncated": truncated
   };
-  if (String(authMode || "").toLowerCase() === "oauth2") {
+  const modeNorm = String(authMode || "").toLowerCase();
+  if (modeNorm === "oauth2" || modeNorm === "dual" || Boolean(requireBearerHeader)) {
     spec.components = {
       securitySchemes: {
         bearerAuth: {
           type: "http",
           scheme: "bearer",
-          bearerFormat: "OAuth2"
+          bearerFormat: modeNorm === "legacy" ? "BearerToken" : "OAuth2"
         }
       }
     };

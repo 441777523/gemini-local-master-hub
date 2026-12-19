@@ -929,6 +929,17 @@ function renderConsoleHtml(csrfToken) {
           </div>
         </div>
 
+        <div class="card" style="margin-bottom:16px;" id="permissionCenterCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="permCenterTitle">客户端精细权限中心（Permission Center）</div>
+              <div class="row-desc">针对 config.json 中配置的 clientPaths 独立通道设置专属权限档位、工具组裁剪与目录沙箱</div>
+            </div>
+            <button id="refreshClientPermsBtn">刷新</button>
+          </div>
+          <div id="clientPermsBox"></div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div class="card-title">改码 Checkpoints（一键回滚）</div>
@@ -1047,7 +1058,7 @@ const I18N = {
     agentsTitle: "本机可插拔多智能体", mcpHubTitle: "外部 stdio MCP 聚合", scanMcp: "扫描本机 IDE",
     popupTitle: "桌面面板弹出与更新", autoOpenLabel: "自动弹出时机", autoOpenDesc: "每次启动最多自动弹 1 次，绝不重复叠开窗口",
     winModeLabel: "窗口形态", winModeDesc: "独立小窗使用无地址栏 App 窗口", endpointsTitle: "MCP 接入端点与穿透",
-    secTitle: "实时安全策略", metricsTitle: "单工具调用统计与耗时（P95 / 错误率）", auditTitle: "工具调用审计日志（已脱敏）"
+    secTitle: "实时安全策略", permCenterTitle: "客户端精细权限中心（Permission Center）", metricsTitle: "单工具调用统计与耗时（P95 / 错误率）", auditTitle: "工具调用审计日志（已脱敏）"
   },
   en: {
     navConsole: "Console", tabLive: "Mission Control", tabHealth: "Health & Tools", tabSecurity: "Security & Access", tabAudit: "Audit & Metrics",
@@ -1058,7 +1069,7 @@ const I18N = {
     agentsTitle: "Pluggable Local Agents", mcpHubTitle: "External stdio MCP Hub", scanMcp: "Scan Local IDEs",
     popupTitle: "Desktop Window & Updates", autoOpenLabel: "Auto-Open Trigger", autoOpenDesc: "Opens at most once per session — never stacks windows",
     winModeLabel: "Window Mode", winModeDesc: "App mode opens a frameless desktop window", endpointsTitle: "Endpoints & Tunnel",
-    secTitle: "Live Security Policy", metricsTitle: "Tool Latency & Error Rate (P95)", auditTitle: "Tool Audit Log (Redacted)"
+    secTitle: "Live Security Policy", permCenterTitle: "Per-Client Permission Center", metricsTitle: "Tool Latency & Error Rate (P95)", auditTitle: "Tool Audit Log (Redacted)"
   }
 };
 
@@ -1457,7 +1468,7 @@ async function refreshAll() {
     '<div class="row-desc mono" style="word-break:break-all;">' + esc(a.resolvedCommand || a.command || "-") + '</div></div>'
   ).join("");
 
-  await Promise.all([refreshLive(), refreshHealth(), refreshUpdate(false), refreshAudit(), refreshCheckpoints(), refreshMcpHub(), refreshMetrics()]);
+  await Promise.all([refreshLive(), refreshHealth(), refreshUpdate(false), refreshAudit(), refreshCheckpoints(), refreshMcpHub(), refreshMetrics(), refreshClientPermissions()]);
 }
 
 async function refreshMetrics() {
@@ -1644,6 +1655,56 @@ document.getElementById("revokeAllBtn").onclick = async () => {
   toast("已吊销 " + r.revokedTokens + " 个 Token");
   await refreshAll();
 };
+async function refreshClientPermissions() {
+  try {
+    const res = await apiGet("/api/clients/permissions");
+    const box = document.getElementById("clientPermsBox");
+    if (!box) return;
+    const list = res?.clients || [];
+    const allGroups = Object.keys(res?.toolGroups || STATE?.toolGroupsCatalog || {});
+    if (!list.length) {
+      box.innerHTML = '<div class="row-desc">当前未配置多客户端专属路由（可在 config.json 的 <span class="mono">clientPaths</span> 中为不同 AI 分配独立路径后在此精细管控权限）。</div>';
+      return;
+    }
+    box.innerHTML = list.map((c) => {
+      const cm = clientMeta(c.id);
+      const cid = encodeURIComponent(c.id);
+      const activeGroups = Array.isArray(c.enabledToolGroups) ? c.enabledToolGroups : allGroups;
+      const rootsVal = (c.allowedRoots || []).join(", ");
+      const groupChips = allGroups.map((g) => {
+        const checked = activeGroups.includes(g) ? "checked" : "";
+        return '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:3px 7px;border:1px solid var(--border);border-radius:6px;cursor:pointer;">' +
+          '<input type="checkbox" data-client-group="' + cid + '" value="' + esc(g) + '" ' + checked + '> <span class="mono">' + esc(g) + '</span></label>';
+      }).join(" ");
+      return '<div class="task-card" style="margin-bottom:10px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+          '<div style="display:flex;align-items:center;gap:8px;">' +
+            '<div class="avatar" style="background:' + cm.color + ';">' + esc(cm.short) + '</div>' +
+            '<div><strong style="color:#fff;font-size:13px;">' + esc(cm.label) + '</strong> <span class="mono" style="font-size:11px;color:var(--text-3);">(' + esc(c.id) + ')</span></div>' +
+            (c.expired ? '<span class="tag err">已过期</span>' : '<span class="tag ok">epoch ' + esc(String(c.policyEpoch || 1)) + '</span>') +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<select data-client-profile="' + cid + '">' +
+              '<option value="power"' + (c.securityProfile === "power" ? " selected" : "") + '>power</option>' +
+              '<option value="standard"' + (c.securityProfile === "standard" ? " selected" : "") + '>standard</option>' +
+              '<option value="readonly"' + (c.securityProfile === "readonly" ? " selected" : "") + '>readonly</option>' +
+            '</select>' +
+            '<label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-client-pause="' + cid + '"' + (c.pauseWrites ? " checked" : "") + '> 423暂停写</label>' +
+            '<label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-client-noshell="' + cid + '"' + (c.disableShell ? " checked" : "") + '> 禁Shell</label>' +
+            '<button class="primary" data-action="save-client-perm" data-val="' + cid + '">保存权限</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">' + groupChips + '</div>' +
+        '<div style="display:flex;gap:6px;align-items:center;">' +
+          '<span class="row-desc" style="white-space:nowrap;">专属目录白名单:</span>' +
+          '<input type="text" class="mono" style="flex:1;font-size:11.5px;" data-client-roots="' + cid + '" placeholder="留空继承全局 allowedRoots，多个绝对路径用逗号分隔" value="' + esc(rootsVal) + '">' +
+        '</div>' +
+      '</div>';
+    }).join("");
+  } catch {}
+}
+
+document.getElementById("refreshClientPermsBtn").onclick = () => refreshClientPermissions();
 document.getElementById("refreshCpBtn").onclick = () => refreshCheckpoints();
 document.getElementById("refreshMetricsBtn").onclick = () => refreshMetrics();
 document.getElementById("refreshHealthBtn").onclick = () => refreshHealth();
@@ -1675,6 +1736,32 @@ document.addEventListener("click", (e) => {
   if (!btn) return;
   const action = btn.getAttribute("data-action");
   const val = decodeURIComponent(btn.getAttribute("data-val") || "");
+  if (action === "save-client-perm") {
+    const cid = encodeURIComponent(val);
+    const profEl = document.querySelector('select[data-client-profile="' + cid + '"]');
+    const pauseEl = document.querySelector('input[data-client-pause="' + cid + '"]');
+    const noShellEl = document.querySelector('input[data-client-noshell="' + cid + '"]');
+    const rootsEl = document.querySelector('input[data-client-roots="' + cid + '"]');
+    const groupEls = [...document.querySelectorAll('input[data-client-group="' + cid + '"]')];
+    const checkedGroups = groupEls.filter((el) => el.checked).map((el) => el.value);
+    const enabledToolGroups = checkedGroups.length >= groupEls.length ? null : (checkedGroups.length === 0 ? ["none"] : checkedGroups);
+    const rawRoots = (rootsEl?.value || "").split(",").map((x) => x.trim()).filter(Boolean);
+    apiPost("/api/clients/permissions", {
+      clientId: val,
+      patch: {
+        securityProfile: profEl?.value || "power",
+        pauseWrites: Boolean(pauseEl?.checked),
+        disableShell: Boolean(noShellEl?.checked),
+        enabledToolGroups,
+        allowedRoots: rawRoots
+      }
+    }).then((r) => {
+      toast(r?.ok ? ("已更新客户端 " + val + " 权限") : (r?.error || "保存失败"));
+      refreshClientPermissions();
+      refreshLive();
+    });
+    return;
+  }
   if (action === "remove-root") removeRoot(val);
   else if (action === "revoke-token") revokeOne(val);
   else if (action === "cancel-task") {
@@ -1781,7 +1868,7 @@ export function startAdminConsole({
   port,
   mcpPort,
   version,
-  dataDir,
+  dataDir = os.tmpdir(),
   getConfig,
   updateConfig,
   rotateSecretPath,

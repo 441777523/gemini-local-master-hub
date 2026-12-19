@@ -77,6 +77,7 @@ let configuredUserDataDir = DEFAULT_USER_DATA_DIR;
 let configuredIsolated = false;
 let configuredPageIdRouting = false;
 let activeAttachMode = "disconnected";
+let lastAttemptedAttachMode = "disconnected";
 let activeAttachedUrl = null;
 let recentStderr = "";
 const clientPageBindings = new Map();
@@ -328,6 +329,7 @@ async function ensureConnected({ forceIsolated = false } = {}) {
     }
 
     const { args, attachMode, attachedUrl } = await resolveDevtoolsArgs({ forceIsolated });
+    lastAttemptedAttachMode = attachMode;
     recentStderr = "";
     const nextTransport = new StdioClientTransport({
       command: configuredNode,
@@ -362,7 +364,11 @@ async function ensureConnected({ forceIsolated = false } = {}) {
     };
 
     try {
-      await nextClient.connect(nextTransport);
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error("chrome-devtools-mcp handshake timed out after 25000ms")), 25000);
+        if (typeof t.unref === "function") t.unref();
+        nextClient.connect(nextTransport).then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+      });
     } catch (connectErr) {
       nextTransport.close().catch(() => {});
       const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-600)}` : "";
@@ -520,9 +526,10 @@ async function callDevtoolsToolInner(toolName, rawArgs = {}, timeoutMs = 60000, 
 
   let attemptedNonIsolatedLaunch = false;
   try {
-    attemptedNonIsolatedLaunch = !configuredIsolated && !configuredBrowserUrl && !configuredWsEndpoint && !configuredAutoConnect;
+    const hasExplicitUrl = Boolean(configuredBrowserUrl && configuredBrowserUrl.toLowerCase() !== "auto");
+    attemptedNonIsolatedLaunch = !configuredIsolated && !hasExplicitUrl && !configuredWsEndpoint && !configuredAutoConnect;
     const first = await invokeOnce(false);
-    if (first.isError && (activeAttachMode === "launched" || attemptedNonIsolatedLaunch)) {
+    if (first.isError && (activeAttachMode === "launched" || lastAttemptedAttachMode === "launched" || attemptedNonIsolatedLaunch)) {
       const firstText = first.content.map((item) => item?.text || "").join("\n");
       if (isProfileLockError(firstText)) {
         console.error("[devtools-bridge] Chrome profile locked; resetting bridge and retrying once with --isolated...");
@@ -533,7 +540,7 @@ async function callDevtoolsToolInner(toolName, rawArgs = {}, timeoutMs = 60000, 
     return first;
   } catch (err) {
     const msg = err?.message || String(err);
-    const wasNonIsolatedLaunch = activeAttachMode === "launched" || attemptedNonIsolatedLaunch;
+    const wasNonIsolatedLaunch = activeAttachMode === "launched" || lastAttemptedAttachMode === "launched" || attemptedNonIsolatedLaunch;
     const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-400)}` : "";
     if (wasNonIsolatedLaunch && isProfileLockError(`${msg}\n${recentStderr}`)) {
       try {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export function registerTerminalTools(server, ctx) {
-  const { audit, resolvePathSafe, DEFAULT_CWD, terminalSessions } = ctx;
+  const { audit, resolvePathSafe, DEFAULT_CWD, getEffectiveDefaultCwd, getConfig, terminalSessions } = ctx;
 
   // 52. Pure-Node persistent interactive terminal / REPL session manager
   server.tool(
@@ -27,8 +27,10 @@ export function registerTerminalTools(server, ctx) {
           return { content: [{ type: "text", text: JSON.stringify({ sessions: terminalSessions.listSessions() }, null, 2) }] };
         }
         if (action === "start") {
-          const workDir = resolvePathSafe(cwd || DEFAULT_CWD);
-          const res = await terminalSessions.startSession({ id, shell, cwd: workDir, initCommand, idleTimeoutSec });
+          const fallbackCwd = typeof getEffectiveDefaultCwd === "function" ? getEffectiveDefaultCwd() : DEFAULT_CWD;
+          const workDir = resolvePathSafe(cwd || fallbackCwd);
+          const pythonPath = getConfig?.()?.pythonPath || "";
+          const res = await terminalSessions.startSession({ id, shell, cwd: workDir, initCommand, idleTimeoutSec, pythonPath });
           return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
         }
         if (!id) throw new Error(`Session id is required for action='${action}'.`);

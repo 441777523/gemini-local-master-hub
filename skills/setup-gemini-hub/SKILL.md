@@ -1,6 +1,6 @@
 ---
 name: setup-gemini-hub
-description: Install, configure, and verify Gemini Local Master Hub v2.0.0 (Windows / macOS / Linux, 53 tools across 9 selectable groups) — turning Gemini Web/Desktop/Mobile (plus Meta Muse, Today, Manus Cue, Claude, ChatGPT & OpenAPI clients) into a full local PC dev & automation agent with Tailscale Funnel / Cloudflare Tunnel / ngrok, SecretPath or OAuth 2.1 + PIN auth, loopback Studio Admin Console (:28791) with P95 metrics & Checkpoints, declarative pipelines, persistent UTF-8 terminals, multi-agent dispatch, external MCP aggregation, cua-driver 0.73.1+ GUI control, and offline OCR.
+description: Install, configure, and verify Gemini Local Master Hub v2.11.1 (Windows / macOS / Linux, 53 tools across 9 selectable groups) — turning Gemini Web/Desktop/Mobile (plus Meta Muse, Today, Manus Cue, Claude, ChatGPT & OpenAPI clients) into a full local PC dev & automation agent with Tailscale Funnel / Cloudflare Tunnel / ngrok, SecretPath or OAuth 2.1 + PIN auth, loopback Studio Admin Console (:28791) with P95 metrics & Checkpoints, declarative pipelines, persistent UTF-8 terminals, multi-agent dispatch, external MCP aggregation, cua-driver 0.73.1+ GUI control, and offline OCR.
 ---
 
 # Setup Gemini Local Master Hub
@@ -20,7 +20,7 @@ Use this skill when the user wants to install, configure, troubleshoot, or verif
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -AllowedRoots @("D:\projects")
    ```
-   - Never commit `hub/config.json`, `hub/tunnel-config.yml`, `hub/audit.log`, or `hub/tasks/`.
+   - Never commit `hub/config.json`, `hub/tunnel-config.yml`, `hub/audit.jsonl`, `hub/audit.log`, or `hub/tasks/`.
    - Keep `allowAllPaths: false` unless the user explicitly requests full-disk access.
 3. **Choose Which Local Agents Gemini May Dispatch Work To (REQUIRED — ask the user, never decide for them)**:
    - Every PC has a different set of AI agents, so the user decides. Run the scan first:

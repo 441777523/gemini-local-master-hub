@@ -265,6 +265,7 @@ export async function systemInspectSafe({
   maxResults = 50,
   includeSha256 = false,
   resolvePathSafe = (p) => path.resolve(p),
+  isSensitivePath = null,
   rgPath = "",
   hubDir = ""
 } = {}) {
@@ -326,6 +327,10 @@ export async function systemInspectSafe({
           break;
         }
         const full = path.join(dir, e.name);
+        if (typeof isSensitivePath === "function" && isSensitivePath(full)) {
+          skippedEntries++;
+          continue;
+        }
         const topBucket = bucket || e.name;
         if (!childStats.has(topBucket)) {
           childStats.set(topBucket, { name: topBucket, isDirectory: e.isDirectory(), bytes: 0, files: 0 });
@@ -398,8 +403,8 @@ export async function systemInspectSafe({
     }
     if (rawList.length === 0) throw new Error("filePath or filePaths[] is required for action='file_stat'");
 
-    // Normalize & deduplicate paths before enforcing the 30-file cap (case-insensitive on Windows)
-    const isWin = process.platform === "win32";
+    // Normalize & deduplicate paths before enforcing the 30-file cap (case-insensitive on Windows & macOS APFS)
+    const isCaseInsensitive = process.platform === "win32" || process.platform === "darwin";
     const seenKeys = new Set();
     const dedupEntries = [];
     for (const raw of rawList) {
@@ -414,9 +419,13 @@ export async function systemInspectSafe({
         }
         continue;
       }
-      const normKey = isWin ? resolved.toLowerCase() : resolved;
-      if (seenKeys.has(normKey)) continue;
-      seenKeys.add(normKey);
+      let realKey = resolved;
+      if (isCaseInsensitive) {
+        try { realKey = (fs.realpathSync?.native ? fs.realpathSync.native(resolved) : fs.realpathSync(resolved)).toLowerCase(); }
+        catch { realKey = resolved.toLowerCase(); }
+      }
+      if (seenKeys.has(realKey)) continue;
+      seenKeys.add(realKey);
       dedupEntries.push({ ok: true, resolved });
       if (dedupEntries.length >= 30) break;
     }

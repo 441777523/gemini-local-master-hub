@@ -1,9 +1,9 @@
-﻿param(
+param(
   [string]$PublicDomain = "",
   [string]$TunnelName = "gemini-hub",
-  [ValidateSet("", "tailscale-funnel", "cloudflare-quick", "cloudflare-named", "none")]
+  [ValidateSet("", "tailscale-funnel", "cloudflare-quick", "cloudflare-named", "ngrok", "none")]
   [string]$TunnelMode = "",
-  [ValidateSet("legacy", "oauth2")]
+  [ValidateSet("legacy", "oauth2", "dual")]
   [string]$AuthMode = "legacy",
   [string[]]$AllowedRoots = @($env:USERPROFILE),
   [string]$AgyStandardModel = "",
@@ -84,7 +84,7 @@ if (-not (Test-Path $ConfigPath)) {
     port = 28790
     adminPort = 28791
     disableAdminConsole = $false
-    secretPath = "/mcp-$secretHex"
+    secretPath = "[REDACTED:secret_value]"
     bearerToken = $tokenHex
     requireBearerHeader = $false
     authMode = $AuthMode

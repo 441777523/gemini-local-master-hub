@@ -20,9 +20,11 @@ if (!CONFIG_PATH) {
 
 const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
 const baseArg = process.argv[2];
+const tunnelMode = String(cfg.tunnelMode || "").trim().toLowerCase();
+const useNamedPublicDomain = tunnelMode === "cloudflare-named" && cfg.publicDomain && cfg.publicDomain !== "mcp.example.com";
 const BASE = baseArg
   ? baseArg.replace(/\/+$/, "")
-  : (cfg.publicDomain ? `https://${cfg.publicDomain}` : `http://${cfg.host || "127.0.0.1"}:${cfg.port || 28790}`);
+  : (useNamedPublicDomain ? `https://${cfg.publicDomain}` : `http://${cfg.host || "127.0.0.1"}:${cfg.port || 28790}`);
 const authMode = String(cfg.authMode || "legacy").toLowerCase();
 const isOAuth = authMode === "oauth2" || authMode === "oauth";
 const MCP_URL = isOAuth ? `${BASE}/mcp` : `${BASE}${cfg.secretPath}`;

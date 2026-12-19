@@ -787,31 +787,36 @@ export function evaluateToolPolicy(toolName, args = {}, policy = {}) {
 }
 
 // ---- Regex ReDoS Guard (rejects catastrophic nested quantifiers before JS RegExp execution) ----
-const REDOS_NESTED_QUANTIFIER_RE = /\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d+,\d*\})/;
-const REDOS_OVERLAP_ALT_RE = /\(([^()|]+)\|(\1)\)(?:[+*]|\{\d+,\d*\})/;
+const REDOS_OVERLAP_ALT_RE = /\(([^()|]+)\|(\1)\)(?:[+*]|\{\d+(?:,\d*)?\})/;
+const SAFE_BOUNDED_QUANT_MAX = 10;
 
 export function assertSafeRegex(pattern, { maxLength = 300 } = {}) {
   const s = String(pattern || "");
   if (s.length > maxLength) {
     throw new Error(`Unsafe regex rejected: length ${s.length} exceeds limit (${maxLength}).`);
   }
-  if (REDOS_NESTED_QUANTIFIER_RE.test(s) || REDOS_OVERLAP_ALT_RE.test(s)) {
+  if (REDOS_OVERLAP_ALT_RE.test(s)) {
     throw new Error("Unsafe regex rejected: nested quantifiers or overlapping repetition can cause catastrophic backtracking (ReDoS). Simplify the pattern.");
   }
   const stack = [];
   let inCharClass = false;
   const readQuantifier = (idx) => {
-    const ch = s[idx];
-    if (ch === "+" || ch === "*") return { repeating: true, next: idx + 1 };
+    let ch = s[idx];
+    if (ch === "+" || ch === "*") {
+      let next = idx + 1;
+      if (s[next] === "?") next++;
+      return { repeating: true, unbounded: true, max: Infinity, next };
+    }
     if (ch === "{") {
-      const m = s.slice(idx).match(/^\{(\d+)(?:,(\d*))?\}/);
+      const m = s.slice(idx).match(/^\{(\d+)(?:,(\d*))?\}\??/);
       if (m) {
         const min = Number(m[1]);
         const max = m[2] === undefined ? min : (m[2] === "" ? Infinity : Number(m[2]));
-        return { repeating: max >= 2, next: idx + m[0].length };
+        const unbounded = !Number.isFinite(max) || max > SAFE_BOUNDED_QUANT_MAX;
+        return { repeating: max >= 2, unbounded, max, next: idx + m[0].length };
       }
     }
-    return { repeating: false, next: idx };
+    return { repeating: false, unbounded: false, max: 1, next: idx };
   };
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
@@ -822,14 +827,19 @@ export function assertSafeRegex(pattern, { maxLength = 300 } = {}) {
     }
     if (ch === "[") { inCharClass = true; continue; }
     if (ch === "(") {
-      stack.push({ hasQuantifier: false, start: i });
+      stack.push({ hasUnbounded: false, hasBounded: false, boundedDepth: 0, start: i });
       continue;
     }
     if (ch === ")" && stack.length > 0) {
       const grp = stack.pop();
       const q = readQuantifier(i + 1);
       if (q.repeating) {
-        if (grp.hasQuantifier) {
+        // Unbounded or large-bound outer quantifier with ANY inner quantifier -> ReDoS risk
+        // Small-bounded outer quantifier with unbounded inner quantifier or multi-level nesting -> ReDoS risk
+        if (
+          (q.unbounded && (grp.hasUnbounded || grp.hasBounded)) ||
+          (!q.unbounded && (grp.hasUnbounded || grp.boundedDepth >= 1))
+        ) {
           throw new Error("Unsafe regex rejected: nested quantifiers can cause catastrophic backtracking (ReDoS). Simplify the pattern.");
         }
         const body = s.slice(grp.start + 1, i).replace(/^\?:/, "");
@@ -843,15 +853,31 @@ export function assertSafeRegex(pattern, { maxLength = 300 } = {}) {
             }
           }
         }
-        if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
-      } else if (grp.hasQuantifier && stack.length > 0) {
-        stack[stack.length - 1].hasQuantifier = true;
+        if (stack.length > 0) {
+          const parent = stack[stack.length - 1];
+          if (q.unbounded) parent.hasUnbounded = true;
+          else {
+            parent.hasBounded = true;
+            parent.boundedDepth = Math.max(parent.boundedDepth, (grp.hasBounded ? 1 : 0));
+          }
+        }
+        i = q.next - 1;
+      } else if (stack.length > 0) {
+        const parent = stack[stack.length - 1];
+        if (grp.hasUnbounded) parent.hasUnbounded = true;
+        if (grp.hasBounded) parent.hasBounded = true;
+        parent.boundedDepth = Math.max(parent.boundedDepth, grp.boundedDepth);
       }
       continue;
     }
     if (stack.length > 0 && (ch === "+" || ch === "*" || ch === "{")) {
       const q = readQuantifier(i);
-      if (q.repeating) stack[stack.length - 1].hasQuantifier = true;
+      if (q.repeating) {
+        const cur = stack[stack.length - 1];
+        if (q.unbounded) cur.hasUnbounded = true;
+        else cur.hasBounded = true;
+        i = q.next - 1;
+      }
     }
   }
 }

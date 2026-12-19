@@ -55,19 +55,24 @@ function detectImageMeta(filePath) {
     }
     if (n >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
       let i = 2;
-      while (i + 8 < n) {
+      while (i + 2 <= n) {
         if (buf[i] !== 0xff) { i++; continue; }
-        const marker = buf[i + 1];
-        if (marker === 0xd8 || marker === 0xd9) { i += 2; continue; }
-        const segLen = buf.readUInt16BE(i + 2);
+        while (i < n && buf[i] === 0xff) i++;
+        if (i >= n) break;
+        const marker = buf[i];
+        i++;
+        // Stuffed 0x00, TEM (0x01), RST0..RST7 (0xD0..0xD7), SOI (0xD8), EOI (0xD9) carry no length field
+        if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) continue;
+        if (i + 2 > n) break;
+        const segLen = buf.readUInt16BE(i);
         if (segLen < 2) break;
         if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
-          if (i + 9 <= n) {
-            return { mimeType: "image/jpeg", height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+          if (i + 7 <= n) {
+            return { mimeType: "image/jpeg", height: buf.readUInt16BE(i + 3), width: buf.readUInt16BE(i + 5) };
           }
           break;
         }
-        i += 2 + segLen;
+        i += segLen;
       }
       return { mimeType: "image/jpeg", width: 0, height: 0 };
     }
@@ -78,25 +83,95 @@ function detectImageMeta(filePath) {
   return { mimeType: "image/jpeg", width: 0, height: 0 };
 }
 
-// Helper: get image dimensions, optionally crop region, and downscale to maxDim (Windows .NET, macOS sips, or raw fallback)
+// Helper: get image dimensions, optionally crop region, and downscale to maxDim (Windows .NET, Python Pillow, macOS sips, or raw fallback)
 async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = null) {
   fs.mkdirSync(tmpDir, { recursive: true });
   const outPath = path.join(tmpDir, `vis_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.jpg`);
   const hasCrop = Boolean(crop && Number.isFinite(crop.width) && Number.isFinite(crop.height) && crop.width > 0 && crop.height > 0);
   if (process.platform !== "win32") {
     const origMeta = detectImageMeta(inputPath);
+    const cx = hasCrop ? Math.max(0, Math.round(Number(crop.x) || 0)) : 0;
+    const cy = hasCrop ? Math.max(0, Math.round(Number(crop.y) || 0)) : 0;
+    const cw = hasCrop ? Math.max(1, Math.round(Number(crop.width))) : 0;
+    const ch = hasCrop ? Math.max(1, Math.round(Number(crop.height))) : 0;
+
+    // Try Python3 + Pillow first when crop is requested or on Linux for accurate crop + downscale
+    if (hasCrop || process.platform !== "darwin") {
+      try {
+        const pyCode = [
+          "import json, os, sys",
+          "from PIL import Image",
+          "im = Image.open(os.environ['HUB_VIS_IN'])",
+          "fw, fh = im.size",
+          "has_crop = os.environ.get('HUB_VIS_CROP') == '1'",
+          "cx, cy, cw, ch = int(os.environ['HUB_VIS_CX']), int(os.environ['HUB_VIS_CY']), int(os.environ['HUB_VIS_CW']), int(os.environ['HUB_VIS_CH'])",
+          "rx, ry, rw, rh = 0, 0, fw, fh",
+          "if has_crop and cw > 0 and ch > 0:",
+          "    rx = min(max(0, cx), max(0, fw - 1))",
+          "    ry = min(max(0, cy), max(0, fh - 1))",
+          "    rw = max(1, min(cw, fw - rx))",
+          "    rh = max(1, min(ch, fh - ry))",
+          "    im = im.crop((rx, ry, rx + rw, ry + rh))",
+          "max_d = max(256, int(os.environ['HUB_VIS_MAX']))",
+          "sw, sh = im.size",
+          "if max_d > 0 and (sw > max_d or sh > max_d):",
+          "    scale = min(max_d / float(sw), max_d / float(sh))",
+          "    sw, sh = max(1, round(sw * scale)), max(1, round(sh * scale))",
+          "    im = im.resize((sw, sh))",
+          "if im.mode not in ('RGB', 'L'): im = im.convert('RGB')",
+          "im.save(os.environ['HUB_VIS_OUT'], format='JPEG', quality=84)",
+          "print(json.dumps({'origW': fw, 'origH': fh, 'sentW': sw, 'sentH': sh, 'crop': {'x': rx, 'y': ry, 'width': rw, 'height': rh} if has_crop else None}))"
+        ].join("\n");
+        const { stdout } = await execFileAsync("python3", ["-c", pyCode], {
+          timeout: 15000,
+          env: {
+            ...process.env,
+            HUB_VIS_IN: inputPath,
+            HUB_VIS_OUT: outPath,
+            HUB_VIS_MAX: String(Math.max(256, maxDim || 1280)),
+            HUB_VIS_CROP: hasCrop ? "1" : "0",
+            HUB_VIS_CX: String(cx),
+            HUB_VIS_CY: String(cy),
+            HUB_VIS_CW: String(cw),
+            HUB_VIS_CH: String(ch)
+          }
+        });
+        const meta = JSON.parse(stdout.trim());
+        return {
+          jpegPath: outPath,
+          mimeType: "image/jpeg",
+          origW: meta.origW,
+          origH: meta.origH,
+          sentW: meta.sentW,
+          sentH: meta.sentH,
+          cropApplied: meta.crop || null
+        };
+      } catch {}
+    }
+
     if (process.platform === "darwin") {
       try {
-        await execFileAsync("sips", ["-s", "format", "jpeg", "-Z", String(Math.max(256, maxDim)), inputPath, "--out", outPath], { timeout: 15000 });
+        let sipsInput = inputPath;
+        let appliedCrop = null;
+        if (hasCrop && origMeta.width > 0 && origMeta.height > 0) {
+          const rx = Math.min(Math.max(0, cx), Math.max(0, origMeta.width - 1));
+          const ry = Math.min(Math.max(0, cy), Math.max(0, origMeta.height - 1));
+          const rw = Math.max(1, Math.min(cw, origMeta.width - rx));
+          const rh = Math.max(1, Math.min(ch, origMeta.height - ry));
+          await execFileAsync("sips", ["-c", String(rh), String(rw), "--cropOffset", String(ry), String(rx), inputPath, "--out", outPath], { timeout: 15000 });
+          sipsInput = outPath;
+          appliedCrop = { x: rx, y: ry, width: rw, height: rh };
+        }
+        await execFileAsync("sips", ["-s", "format", "jpeg", "-Z", String(Math.max(256, maxDim)), sipsInput, "--out", outPath], { timeout: 15000 });
         const sentMeta = detectImageMeta(outPath);
         return {
           jpegPath: outPath,
           mimeType: sentMeta.mimeType || "image/jpeg",
           origW: origMeta.width,
           origH: origMeta.height,
-          sentW: sentMeta.width || origMeta.width,
-          sentH: sentMeta.height || origMeta.height,
-          cropApplied: null
+          sentW: sentMeta.width || (appliedCrop ? appliedCrop.width : origMeta.width),
+          sentH: sentMeta.height || (appliedCrop ? appliedCrop.height : origMeta.height),
+          cropApplied: appliedCrop
         };
       } catch {}
     }
@@ -108,7 +183,8 @@ async function prepareImageForVision(inputPath, tmpDir, maxDim = 1280, crop = nu
       origH: origMeta.height,
       sentW: origMeta.width,
       sentH: origMeta.height,
-      cropApplied: null
+      cropApplied: null,
+      ...(hasCrop ? { cropSkippedReason: "Image processing backend (Pillow/sips) unavailable on host" } : {})
     };
   }
   const cx = hasCrop ? Math.max(0, Math.round(Number(crop.x) || 0)) : 0;

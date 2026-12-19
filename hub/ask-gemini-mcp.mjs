@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ask-gemini-mcp.mjs (v0.2.2)
+ * ask-gemini-mcp.mjs (v0.2.3)
  * Lightweight MCP stdio server + CLI bridge allowing Antigravity (or any MCP client)
  * to offload heavy tasks to local Gemini Desktop (connected to gemini-local-master-hub)
  * using background UIA injection + Hub write_file receipt protocol (zero Agent Room dependency).
@@ -40,26 +40,75 @@ export function sanitizeTaskId(raw) {
   return cleaned;
 }
 
-const HUB_DIR = process.env.GEMINI_HUB_DIR || __dirname;
-const TASKS_DIR = process.env.ASK_GEMINI_TASKS_DIR || path.join(HUB_DIR, "receipts");
+import os from "node:os";
+const USER_HOME = process.env.USERPROFILE || process.env.HOME || os.homedir() || "";
+const IS_NPM_PKG = __dirname.split(path.sep).includes("node_modules");
+const HUB_DIR = path.resolve(
+  process.env.GEMINI_HUB_DATA_DIR ||
+  process.env.GEMINI_HUB_DIR ||
+  (IS_NPM_PKG && USER_HOME ? path.join(USER_HOME, ".gemini-local-master-hub") : __dirname)
+);
+const EXPLICIT_TASKS_DIR = Boolean(process.env.ASK_GEMINI_TASKS_DIR);
+const TASKS_DIR = path.resolve(process.env.ASK_GEMINI_TASKS_DIR || path.join(HUB_DIR, "receipts"));
 const LOCK_PATH = path.join(HUB_DIR, ".ask-gemini-mcp.lock");
 const HUB_URL = (process.env.GEMINI_HUB_URL || "http://127.0.0.1:28790").replace(/\/+$/, "");
 const MAX_RECEIPT_CHARS = safeBoundedInt(process.env.ASK_GEMINI_MAX_RECEIPT_CHARS, 6000, 1000, 100000);
 const DEFAULT_TIMEOUT_SEC = safeBoundedInt(process.env.ASK_GEMINI_TIMEOUT_SEC, 150, 15, 600);
 const DEFAULT_WAIT_IDLE_SEC = safeBoundedInt(process.env.ASK_GEMINI_WAIT_IDLE_SEC, 180, 15, 600);
+const MCP_HOST_MAX_TOTAL_SEC = 170;
 const PROMPT_FILE_THRESHOLD = 900;
 
-const RESERVED_HUB_DIRS = new Set(["tasks", "trash", "checkpoints", "edit_backups"]);
+const RESERVED_HUB_DIRS = new Set(["tasks", "trash", "checkpoints", "edit_backups", "audit"]);
 const UIA_QUERY =
   "为 Gemini 输入提示|停止回答|停止生成|发送|发起新对话|新对话|Enter a prompt|Ask Gemini|Stop|Send|New chat|輸入提示|停止回應|傳送|發起新對話";
 
 const cancelledRequestIds = new Set();
 
+function readHubConfigSafe(hubDir = HUB_DIR) {
+  try {
+    const cfgPath = path.join(hubDir, "config.json");
+    if (!fs.existsSync(cfgPath)) return null;
+    return JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return null;
+  }
+}
+
+function isDirAllowedByHubConfig(dirPath, cfg) {
+  if (!cfg || typeof cfg !== "object") return true;
+  if (cfg.allowAllPaths) return true;
+  const roots = Array.isArray(cfg.allowedRoots) ? cfg.allowedRoots.filter((r) => typeof r === "string" && r.trim()) : [];
+  if (roots.length === 0) return true;
+  const isCaseInsens = process.platform === "win32" || process.platform === "darwin";
+  const norm = (p) => {
+    const r = path.resolve(p);
+    return isCaseInsens ? r.toLowerCase() : r;
+  };
+  const cand = norm(dirPath);
+  return roots.some((root) => {
+    const nr = norm(root);
+    return cand === nr || cand.startsWith(nr.endsWith(path.sep) ? nr : nr + path.sep);
+  });
+}
+
+function resolveEffectiveTasksDir(workspace = "") {
+  if (EXPLICIT_TASKS_DIR) return TASKS_DIR;
+  const cfg = readHubConfigSafe();
+  if (isDirAllowedByHubConfig(TASKS_DIR, cfg)) return TASKS_DIR;
+  if (workspace) {
+    const wsCandidate = path.resolve(workspace, ".gemini-hub-receipts");
+    if (isDirAllowedByHubConfig(wsCandidate, cfg)) return wsCandidate;
+  }
+  const firstRoot = Array.isArray(cfg?.allowedRoots) && cfg.allowedRoots[0] ? String(cfg.allowedRoots[0]).trim() : "";
+  if (firstRoot && fs.existsSync(firstRoot)) {
+    return path.resolve(firstRoot, ".gemini-hub-receipts");
+  }
+  return TASKS_DIR;
+}
+
 function syncCuaConfigFromHub() {
   try {
-    const cfgPath = path.join(HUB_DIR, "config.json");
-    if (!fs.existsSync(cfgPath)) return;
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
+    const cfg = readHubConfigSafe();
     if (cfg?.cuaDriverPath || cfg?.cuaSocketPath) {
       configureCuaBridge(cfg.cuaDriverPath || "", cfg.cuaSocketPath || "");
     }
@@ -69,14 +118,15 @@ function syncCuaConfigFromHub() {
 syncCuaConfigFromHub();
 
 export function validateTasksDir(dirPath = TASKS_DIR, hubDir = HUB_DIR) {
+  const isCaseInsens = process.platform === "win32" || process.platform === "darwin";
+  const norm = (p) => (isCaseInsens ? path.resolve(p).toLowerCase() : path.resolve(p));
   const resolved = path.resolve(dirPath);
+  const cmpResolved = norm(resolved);
   const hubResolved = path.resolve(hubDir);
   for (const name of RESERVED_HUB_DIRS) {
     const blocked = path.resolve(hubResolved, name);
-    if (
-      resolved.toLowerCase() === blocked.toLowerCase() ||
-      resolved.toLowerCase().startsWith(blocked.toLowerCase() + path.sep)
-    ) {
+    const cmpBlocked = norm(blocked);
+    if (cmpResolved === cmpBlocked || cmpResolved.startsWith(cmpBlocked + path.sep)) {
       return {
         ok: false,
         reason: `Receipt dir "${resolved}" falls inside Hub SensitivePathGuard protected dir "${blocked}". Use a separate dir such as "${path.join(hubResolved, "receipts")}".`
@@ -86,10 +136,11 @@ export function validateTasksDir(dirPath = TASKS_DIR, hubDir = HUB_DIR) {
   return { ok: true, resolved };
 }
 
-function ensureTasksDir() {
-  const check = validateTasksDir();
+function ensureTasksDir(targetDir = TASKS_DIR) {
+  const check = validateTasksDir(targetDir);
   if (!check.ok) throw new Error(check.reason);
-  if (!fs.existsSync(TASKS_DIR)) fs.mkdirSync(TASKS_DIR, { recursive: true });
+  fs.mkdirSync(HUB_DIR, { recursive: true });
+  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
 }
 
 function sleep(ms) {
@@ -438,7 +489,10 @@ function readReceiptSafe(receiptFile) {
 }
 
 async function handleStatus() {
-  const dirCheck = validateTasksDir();
+  const effectiveDir = resolveEffectiveTasksDir();
+  const dirCheck = validateTasksDir(effectiveDir);
+  const cfg = readHubConfigSafe();
+  const allowedByHub = isDirAllowedByHubConfig(effectiveDir, cfg);
   const [hub, win] = await Promise.all([checkHubHealth(), locateGeminiWindow().catch((e) => ({ found: false, minimized: false, error: e.message }))]);
   let ui = null;
   if (win.found && !win.minimized) {
@@ -459,12 +513,14 @@ async function handleStatus() {
         type: "text",
         text: JSON.stringify(
           {
-            ok: Boolean(dirCheck.ok && hub.reachable && hub.writable && win.found && !win.minimized && ui?.hasPromptInput),
+            ok: Boolean(dirCheck.ok && allowedByHub && hub.reachable && hub.writable && win.found && !win.minimized && ui?.hasPromptInput),
             hubUrl: HUB_URL,
             hub,
-            tasksDir: TASKS_DIR,
-            tasksDirValid: dirCheck.ok,
-            tasksDirError: dirCheck.ok ? null : dirCheck.reason,
+            tasksDir: effectiveDir,
+            tasksDirValid: dirCheck.ok && allowedByHub,
+            tasksDirError: !dirCheck.ok
+              ? dirCheck.reason
+              : (!allowedByHub ? `Receipt dir "${effectiveDir}" is outside Hub allowedRoots; pass workspace inside allowedRoots or set ASK_GEMINI_TASKS_DIR.` : null),
             geminiWindow: {
               found: win.found,
               pid: win.pid || null,
@@ -489,9 +545,11 @@ async function handleAskGemini(args, rpcRequestId = null) {
   }
 
   const isCancelled = () => rpcRequestId !== null && cancelledRequestIds.has(rpcRequestId);
+  const workspace = args?.workspace ? String(args.workspace).trim() : "";
+  const effectiveTasksDir = resolveEffectiveTasksDir(workspace);
 
   try {
-    ensureTasksDir();
+    ensureTasksDir(effectiveTasksDir);
   } catch (err) {
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: err.message }, null, 2) }] };
   }
@@ -533,14 +591,14 @@ async function handleAskGemini(args, rpcRequestId = null) {
   const mode = ["analysis_only", "hub_readonly", "hub_readwrite"].includes(args?.mode)
     ? args.mode
     : "hub_readonly";
-  const workspace = args?.workspace ? String(args.workspace).trim() : "";
   const newChat = Boolean(args?.newChat);
-  const timeoutSec = safeBoundedInt(args?.timeoutSec, DEFAULT_TIMEOUT_SEC, 15, 600);
+  const maxAllowedTimeout = rpcRequestId !== null ? 165 : 600;
+  const timeoutSec = safeBoundedInt(args?.timeoutSec, Math.min(DEFAULT_TIMEOUT_SEC, maxAllowedTimeout), 15, maxAllowedTimeout);
   const taskId = sanitizeTaskId(args?.taskId);
 
-  const receiptFile = path.join(TASKS_DIR, `ask_gemini_${taskId}.done.md`);
-  const detailFile = path.join(TASKS_DIR, `ask_gemini_${taskId}.detail.md`);
-  const promptFile = path.join(TASKS_DIR, `ask_gemini_${taskId}.prompt.md`);
+  const receiptFile = path.join(effectiveTasksDir, `ask_gemini_${taskId}.done.md`);
+  const detailFile = path.join(effectiveTasksDir, `ask_gemini_${taskId}.detail.md`);
+  const promptFile = path.join(effectiveTasksDir, `ask_gemini_${taskId}.prompt.md`);
 
   const lock = acquireLock(taskId, timeoutSec);
   if (!lock.ok) {
@@ -564,8 +622,9 @@ async function handleAskGemini(args, rpcRequestId = null) {
   }
 
   const t0 = Date.now();
+  const hardWallDeadline = rpcRequestId !== null ? t0 + MCP_HOST_MAX_TOTAL_SEC * 1000 : Infinity;
   let keepDetachedLock = false;
-  pruneOldReceipts();
+  pruneOldReceipts(effectiveTasksDir);
   try {
     const win = await locateGeminiWindow();
     if (!win.found) {
@@ -602,15 +661,18 @@ async function handleAskGemini(args, rpcRequestId = null) {
     }
 
     const promptText = buildGeminiPrompt({ taskId, task, mode, workspace, receiptFile, detailFile, promptFile });
+    const idleWaitBudgetSec = rpcRequestId !== null
+      ? Math.min(DEFAULT_WAIT_IDLE_SEC, Math.max(10, Math.floor((hardWallDeadline - Date.now() - 15000) / 1000)))
+      : DEFAULT_WAIT_IDLE_SEC;
     await injectPromptToGemini(win, promptText, {
       newChat,
-      maxWaitIdleSec: DEFAULT_WAIT_IDLE_SEC,
+      maxWaitIdleSec: idleWaitBudgetSec,
       isCancelled
     });
     const tSent = Date.now();
 
-    // Timeout budget starts AFTER injection succeeds so busy-wait doesn't eat execution time
-    const deadline = tSent + timeoutSec * 1000;
+    // Timeout budget starts AFTER injection succeeds, capped by MCP host wall-clock limit when running as an MCP tool
+    const deadline = Math.min(tSent + timeoutSec * 1000, hardWallDeadline);
     let sawGenerating = false;
     let idleAfterGenCount = 0;
     let nudged = false;
@@ -770,25 +832,41 @@ async function handleGetTaskResult(args, rpcRequestId = null) {
     return { isError: true, content: [{ type: "text", text: "taskId is required" }] };
   }
   const taskId = sanitizeTaskId(rawId);
-  const waitSec = safeBoundedInt(args?.waitSec, 0, 0, 120);
-  const receiptFile = path.join(TASKS_DIR, `ask_gemini_${taskId}.done.md`);
-  const detailFile = path.join(TASKS_DIR, `ask_gemini_${taskId}.detail.md`);
+  const maxWaitSec = rpcRequestId !== null ? 120 : 600;
+  const waitSec = safeBoundedInt(args?.waitSec, 0, 0, maxWaitSec);
+  const workspace = args?.workspace ? String(args.workspace).trim() : "";
+  const effectiveDir = resolveEffectiveTasksDir(workspace);
+  const candidateDirs = effectiveDir === TASKS_DIR ? [effectiveDir] : [effectiveDir, TASKS_DIR];
+
+  const findReceiptAcrossDirs = () => {
+    for (const d of candidateDirs) {
+      const rf = path.join(d, `ask_gemini_${taskId}.done.md`);
+      const df = path.join(d, `ask_gemini_${taskId}.detail.md`);
+      const r = readReceiptSafe(rf);
+      if (r) return { receipt: r, receiptFile: rf, detailFile: df };
+    }
+    return {
+      receipt: null,
+      receiptFile: path.join(effectiveDir, `ask_gemini_${taskId}.done.md`),
+      detailFile: path.join(effectiveDir, `ask_gemini_${taskId}.detail.md`)
+    };
+  };
 
   const t0 = Date.now();
   const deadline = t0 + waitSec * 1000;
-  let receipt = readReceiptSafe(receiptFile);
+  let found = findReceiptAcrossDirs();
   let cancelled = false;
-  while (!receipt && Date.now() < deadline) {
+  while (!found.receipt && Date.now() < deadline) {
     if (rpcRequestId !== null && cancelledRequestIds.has(rpcRequestId)) {
       cancelled = true;
       break;
     }
     await sleep(1500);
-    receipt = readReceiptSafe(receiptFile);
+    found = findReceiptAcrossDirs();
   }
   if (rpcRequestId !== null) cancelledRequestIds.delete(rpcRequestId);
 
-  if (!receipt) {
+  if (!found.receipt) {
     return {
       content: [
         {
@@ -799,8 +877,8 @@ async function handleGetTaskResult(args, rpcRequestId = null) {
               status: cancelled ? "cancelled" : "pending_or_missing",
               taskId,
               waitedMs: Date.now() - t0,
-              receiptFile,
-              detailFile: fs.existsSync(detailFile) ? detailFile : null
+              receiptFile: found.receiptFile,
+              detailFile: fs.existsSync(found.detailFile) ? found.detailFile : null
             },
             null,
             2
@@ -819,11 +897,11 @@ async function handleGetTaskResult(args, rpcRequestId = null) {
             status: "completed",
             taskId,
             waitedMs: Date.now() - t0,
-            receiptFile,
-            detailFile: fs.existsSync(detailFile) ? detailFile : null,
-            result: receipt.text,
-            receiptBytes: receipt.bytes,
-            truncated: receipt.truncated
+            receiptFile: found.receiptFile,
+            detailFile: fs.existsSync(found.detailFile) ? found.detailFile : null,
+            result: found.receipt.text,
+            receiptBytes: found.receipt.bytes,
+            truncated: found.receipt.truncated
           },
           null,
           2
@@ -877,6 +955,7 @@ const TOOLS = [
       type: "object",
       properties: {
         taskId: { type: "string", description: "Task ID returned by ask_gemini." },
+        workspace: { type: "string", description: "Optional workspace path passed when ask_gemini was called." },
         waitSec: {
           type: "integer",
           minimum: 0,
@@ -919,7 +998,7 @@ export async function handleRpc(msg) {
         result: {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "ask-gemini", version: "0.2.2" }
+          serverInfo: { name: "ask-gemini", version: "0.2.3" }
         }
       });
     }
@@ -976,12 +1055,19 @@ async function runCli(argv) {
       const opts = { taskId: argv[1] || "" };
       for (let i = 2; i < argv.length; i++) {
         if (argv[i] === "--wait" && argv[i + 1]) opts.waitSec = argv[++i];
+        else if (argv[i] === "--workspace" && argv[i + 1]) opts.workspace = argv[++i];
       }
       const r = await handleGetTaskResult(opts);
-      console.log(r.content[0].text);
-      exitCode = r.isError ? 1 : 0;
+      const text = r.content[0].text;
+      console.log(text);
+      let okPayload = !r.isError;
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && parsed.ok === false) okPayload = false;
+      } catch {}
+      exitCode = okPayload ? 0 : 1;
     } else {
-      console.error("Usage: node ask-gemini-mcp.mjs [--status | --ask <task> [--mode ...] [--workspace ...] [--timeout N] [--new-chat] | --result <taskId> [--wait N]]");
+      console.error("Usage: node ask-gemini-mcp.mjs [--status | --ask <task> [--mode ...] [--workspace ...] [--timeout N] [--new-chat] | --result <taskId> [--wait N] [--workspace ...]]");
       exitCode = 2;
     }
   } finally {
@@ -990,8 +1076,18 @@ async function runCli(argv) {
   process.exit(exitCode);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === path.resolve(__filename).toLowerCase();
-if (isMain) {
+function isDirectEntrypoint() {
+  if (!process.argv[1]) return false;
+  const isCaseInsens = process.platform === "win32" || process.platform === "darwin";
+  const norm = (p) => (isCaseInsens ? p.toLowerCase() : p);
+  try {
+    return norm(fs.realpathSync(process.argv[1])) === norm(fs.realpathSync(__filename));
+  } catch {
+    return norm(path.resolve(process.argv[1])) === norm(path.resolve(__filename));
+  }
+}
+
+if (isDirectEntrypoint()) {
   const cliArgs = process.argv.slice(2);
   if (cliArgs.length > 0 && cliArgs[0].startsWith("--")) {
     runCli(cliArgs);
@@ -999,25 +1095,47 @@ if (isMain) {
     // Keep stdout strictly clean for MCP JSON-RPC frames (cua-bridge logs via console.log)
     console.log = (...a) => console.error(...a);
     let shuttingDown = false;
+    let stdinClosed = false;
+    let inFlightRpc = 0;
+
     const shutdown = async () => {
       if (shuttingDown) return;
       shuttingDown = true;
       await closeCuaBridge().catch(() => {});
       process.exit(0);
     };
+
+    const maybeShutdownOnEof = () => {
+      if (stdinClosed && inFlightRpc <= 0) {
+        shutdown();
+      }
+    };
+
     const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
     rl.on("line", (line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
+      let msg;
       try {
-        const msg = JSON.parse(trimmed);
-        handleRpc(msg);
+        msg = JSON.parse(trimmed);
       } catch (err) {
         sendRpc({ jsonrpc: "2.0", id: null, error: { code: -32700, message: `Parse error: ${err.message}` } });
+        return;
       }
+      inFlightRpc++;
+      Promise.resolve(handleRpc(msg))
+        .catch(() => {})
+        .finally(() => {
+          inFlightRpc--;
+          maybeShutdownOnEof();
+        });
     });
-    rl.on("close", shutdown);
-    process.stdin.on("end", shutdown);
+    const onInputEnd = () => {
+      stdinClosed = true;
+      maybeShutdownOnEof();
+    };
+    rl.on("close", onInputEnd);
+    process.stdin.on("end", onInputEnd);
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);
   }

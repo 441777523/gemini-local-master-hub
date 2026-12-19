@@ -280,8 +280,8 @@ export function localMemorySafe({ action = "read", query = "", entry = "", memor
   throw new Error(`Unsupported action: ${action}`);
 }
 
-export function pruneHubStorage({ auditLog, auditJsonl = "", tasksDir, trashDir, spillDir, checkpointsDir = "", maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14 } = {}) {
-  const report = { auditTrimmed: false, auditJsonlTrimmed: false, tasksRemoved: 0, trashRemoved: 0 };
+export function pruneHubStorage({ auditLog, auditJsonl = "", tasksDir, trashDir, spillDir, tmpCapturesDir = "", checkpointsDir = "", maxAuditBytes = 5 * 1024 * 1024, maxTasks = 100, maxTrashAgeDays = 14, maxTmpCaptureAgeDays = 1 } = {}) {
+  const report = { auditTrimmed: false, auditJsonlTrimmed: false, tasksRemoved: 0, trashRemoved: 0, tmpCapturesRemoved: 0 };
   const trimLogFile = (filePath) => {
     if (!filePath || !fs.existsSync(filePath)) return false;
     const st = fs.statSync(filePath);
@@ -391,6 +391,23 @@ export function pruneHubStorage({ auditLog, auditJsonl = "", tasksDir, trashDir,
   };
   pruneOld(getEditBackupDir(), 7, "editBackupsRemoved", protectedBackups);
   pruneOld(spillDir, 2, "spillsRemoved");
+
+  const effectiveTmpCaptures = tmpCapturesDir || (spillDir && path.basename(spillDir).toLowerCase() === "spills" ? path.dirname(spillDir) : "");
+  try {
+    if (effectiveTmpCaptures && fs.existsSync(effectiveTmpCaptures)) {
+      const capCutoff = Date.now() - maxTmpCaptureAgeDays * 86400 * 1000;
+      for (const ent of fs.readdirSync(effectiveTmpCaptures, { withFileTypes: true })) {
+        if (!ent.isFile()) continue;
+        const full = path.join(effectiveTmpCaptures, ent.name);
+        try {
+          if (fs.statSync(full).mtimeMs < capCutoff) {
+            fs.rmSync(full, { force: true });
+            report.tmpCapturesRemoved++;
+          }
+        } catch {}
+      }
+    }
+  } catch {}
 
   return report;
 }

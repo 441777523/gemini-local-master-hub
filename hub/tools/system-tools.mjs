@@ -61,7 +61,7 @@ export function registerSystemTools(server, ctx) {
         return { content: [{ type: "text", text: `Build config not found at ${cfgFile}` }], isError: true };
       }
 
-      const lockKey = resolvedProject.toLowerCase();
+      const lockKey = (IS_WIN || process.platform === "darwin") ? resolvedProject.toLowerCase() : resolvedProject;
       const existingLock = cocosProjectLocks.get(lockKey);
       if (existingLock) {
         const activeTask = loadTask(existingLock.taskId);
@@ -359,6 +359,7 @@ export function registerSystemTools(server, ctx) {
           maxResults,
           includeSha256,
           resolvePathSafe,
+          isSensitivePath: ctx.isSensitivePathSafe || null,
           rgPath: resolveRipgrepPath(config.rgPath || ""),
           hubDir: ROOT_DIR
         });

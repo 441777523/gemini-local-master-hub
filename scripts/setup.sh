@@ -18,6 +18,39 @@ echo "[OK] Node.js: $(node -v)"
 echo "[1/3] Installing npm dependencies..."
 (cd "${HUB_DIR}" && npm ci --omit=dev)
 
+if [ ! -f "${CONFIG_PATH}" ]; then
+  mkdir -p "${DATA_DIR}"
+  CONFIG_PATH="${CONFIG_PATH}" node -e '
+    const fs = require("fs"), os = require("os"), crypto = require("crypto");
+    const home = process.env.HOME || os.homedir() || process.cwd();
+    const cfg = {
+      host: "127.0.0.1",
+      port: 28790,
+      adminPort: 28791,
+      secretPath: "/mcp-" + crypto.randomBytes(16).toString("hex"),
+      bearerToken: crypto.randomBytes(24).toString("hex"),
+      requireBearerHeader: false,
+      authMode: "legacy",
+      secretShield: true,
+      sensitivePathGuard: true,
+      readOnlyMode: false,
+      disableShell: false,
+      allowAllPaths: false,
+      allowedRoots: [home],
+      defaultWorkspaceDir: home,
+      defaultCwd: home,
+      tunnelMode: "",
+      agents: {},
+      chromeDevtoolsBrowserUrl: "auto",
+      maxOutputChars: 32000
+    };
+    fs.writeFileSync(process.env.CONFIG_PATH, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
+    console.log("[OK] Created initial config at " + process.env.CONFIG_PATH);
+  '
+else
+  echo "[OK] Keeping existing ${CONFIG_PATH}"
+fi
+
 echo "[2/3] Scanning locally installed CLI agents..."
 node -e '
 const fs = require("fs");

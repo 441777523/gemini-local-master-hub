@@ -52,22 +52,15 @@ export function registerBrowserTools(server, ctx) {
       const cuaTool = toolMap[action];
       audit("browser_cua", { action, cuaTool });
       try {
-        const checkPaths = [
-          ...(Array.isArray(args?.files) ? args.files : []),
-          ...(Array.isArray(args?.paths) ? args.paths : []),
-          ...(typeof args?.file === "string" ? [args.file] : []),
-          ...(typeof args?.filePath === "string" ? [args.filePath] : []),
-          ...(typeof args?.file_path === "string" ? [args.file_path] : []),
-          ...(typeof args?.path === "string" ? [args.path] : []),
-          ...(typeof args?.destination_root === "string" ? [args.destination_root] : []),
-          ...(typeof args?.output_dir === "string" ? [args.output_dir] : []),
-          ...(typeof args?.savePath === "string" ? [args.savePath] : []),
-          ...(typeof args?.save_path === "string" ? [args.save_path] : []),
-          ...(typeof args?.outputPath === "string" ? [args.outputPath] : []),
-          ...(typeof args?.output_path === "string" ? [args.output_path] : []),
-          ...(typeof args?.screenshot_out_file === "string" ? [args.screenshot_out_file] : [])
-        ];
-        for (const p of checkPaths) resolvePathSafe(String(p));
+        validateToolPathArgs(
+          args,
+          [
+            "files", "paths", "file", "filePath", "file_path", "path",
+            "destination_root", "output_dir", "savePath", "save_path",
+            "outputPath", "output_path", "screenshot_out_file"
+          ],
+          resolvePathSafe
+        );
       } catch (err) {
         return { content: [{ type: "text", text: `[browser_cua security] ${err?.message || err}` }], isError: true };
       }

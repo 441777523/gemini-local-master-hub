@@ -311,7 +311,7 @@ function startWakeLock() {
       const ps = [
         "Add-Type -Namespace Win32 -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);';",
         "[Win32.Power]::SetThreadExecutionState([uint32]2147483649) | Out-Null;",
-        "while ($true) { Start-Sleep -Seconds 60 }"
+        `try { Wait-Process -Id ${process.pid} -ErrorAction Stop } catch { Start-Sleep -Seconds 5 }`
       ].join(" ");
       wakeLockChild = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps], {
         stdio: "ignore",
@@ -330,9 +330,8 @@ function startWakeLock() {
     } else {
       const hasInhibit = spawnSync("which", ["systemd-inhibit"], { encoding: "utf8" }).status === 0;
       if (hasInhibit) {
-        wakeLockChild = spawn("systemd-inhibit", ["--what=idle", "--who=gemini-local-master-hub", "--why=Active MCP hub", "--mode=block", "sleep", "infinity"], {
-          stdio: "ignore",
-          detached: true
+        wakeLockChild = spawn("systemd-inhibit", ["--what=idle", "--who=gemini-local-master-hub", "--why=Active MCP hub", "--mode=block", "sh", "-c", `while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`], {
+          stdio: "ignore"
         });
         const wl = wakeLockChild;
         wl.on("error", () => { if (wakeLockChild === wl) wakeLockChild = null; });

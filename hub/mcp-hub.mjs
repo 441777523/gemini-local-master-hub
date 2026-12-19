@@ -17,7 +17,7 @@ function killChildTreeBestEffort(pid) {
 
 function isSelfRecursiveCommand(command, args = []) {
   const joined = `${String(command || "")} ${(args || []).join(" ")}`.toLowerCase();
-  return /gemini-local-master-hub|gemini-hub[\\/](?:server|run-all)\.mjs/i.test(joined);
+  return /gemini-local-master-hub|ask-gemini-mcp|gemini-hub[\\/](?:server|run-all|ask-gemini-mcp)\.mjs/i.test(joined);
 }
 
 const STRIP_ENV_PREFIXES = [
@@ -51,6 +51,7 @@ export function sanitizeChildEnv(extraEnv = {}) {
 
 export function scanLocalMcpConfigs({ userHome = os.homedir() } = {}) {
   const candidates = [
+    { source: "antigravity", file: path.join(userHome, ".gemini", "config", "mcp_config.json") },
     { source: "antigravity", file: path.join(userHome, ".gemini", "antigravity", "mcp_config.json") },
     { source: "claude", file: path.join(userHome, ".claude.json") },
     { source: "cursor", file: path.join(userHome, ".cursor", "mcp.json") },
@@ -66,7 +67,7 @@ export function scanLocalMcpConfigs({ userHome = os.homedir() } = {}) {
       const servers = parsed?.mcpServers || parsed?.servers || {};
       for (const [name, cfg] of Object.entries(servers)) {
         if (!cfg || typeof cfg !== "object" || !cfg.command) continue;
-        if (/gemini-local-master-hub|gemini-hub/i.test(name)) continue;
+        if (/gemini-local-master-hub|gemini-hub|ask-gemini/i.test(name) || isSelfRecursiveCommand(cfg.command, cfg.args)) continue;
         const id = String(name).trim();
         if (!id || seen.has(id)) continue;
         seen.add(id);
@@ -330,6 +331,15 @@ export function createMcpHubManager({
         }
         totalChars += txt.length;
         return { ...block, text: txt };
+      }
+      if (block?.type === "resource" && block.resource && typeof block.resource.text === "string") {
+        let rTxt = redactText(block.resource.text);
+        const rem = Math.max(0, maxOutputChars - totalChars);
+        if (rTxt.length > rem) {
+          rTxt = rTxt.slice(0, rem) + `\n... [truncated at ${maxOutputChars} chars by mcp_hub]`;
+        }
+        totalChars += rTxt.length;
+        return { ...block, resource: { ...block.resource, text: rTxt } };
       }
       return block;
     });

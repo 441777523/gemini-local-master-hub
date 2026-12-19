@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)]
-  [ValidateSet("list-windows", "capture", "bring-to-front", "click", "type-text", "hotkey", "scroll", "clipboard-read", "clipboard-write")]
+  [ValidateSet("list-windows", "capture", "bring-to-front", "click", "drag", "type-text", "hotkey", "scroll", "clipboard-read", "clipboard-write")]
   [string]$Action,
   [string]$App = "",
   [int]$TargetPid = 0,
@@ -10,6 +10,10 @@ param(
   [int]$MaxDimension = 0,
   [double]$X = 0,
   [double]$Y = 0,
+  [double]$ToX = 0,
+  [double]$ToY = 0,
+  [int]$DurationMs = 500,
+  [int]$Steps = 20,
   [int]$HasPoint = 0,
   [ValidateSet("left", "right", "middle")]
   [string]$Button = "left",
@@ -346,6 +350,8 @@ public static class HubWin32Desktop
         EnableDpiAwareness();
         Bitmap raw = null;
         Bitmap finalBmp = null;
+        int originX = 0;
+        int originY = 0;
         try
         {
             if (pid > 0 || windowId > 0)
@@ -399,14 +405,17 @@ public static class HubWin32Desktop
             }
             else
             {
-                int w = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
-                int h = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+                Rectangle vs = SystemInformation.VirtualScreen;
+                originX = vs.Left;
+                originY = vs.Top;
+                int w = Math.Max(1, vs.Width > 0 ? vs.Width : GetSystemMetrics(SM_CXSCREEN));
+                int h = Math.Max(1, vs.Height > 0 ? vs.Height : GetSystemMetrics(SM_CYSCREEN));
                 raw = new Bitmap(w, h, PixelFormat.Format32bppArgb);
                 try
                 {
                     using (Graphics g = Graphics.FromImage(raw))
                     {
-                        g.CopyFromScreen(0, 0, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+                        g.CopyFromScreen(originX, originY, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
                     }
                 }
                 catch (System.ComponentModel.Win32Exception ex)
@@ -439,7 +448,7 @@ public static class HubWin32Desktop
                 raw.Save(outPath, ImageFormat.Png);
             }
 
-            return new int[] { outW, outH, origW, origH };
+            return new int[] { outW, outH, origW, origH, originX, originY };
         }
         finally
         {
@@ -518,6 +527,72 @@ public static class HubWin32Desktop
         }
 
         return new int[] { screenX, screenY };
+    }
+
+    public static int[] Drag(int pid, long windowId, double fromX, double fromY, double toX, double toY, string button, int durationMs, int steps)
+    {
+        EnableDpiAwareness();
+        int sx0 = (int)Math.Round(fromX);
+        int sy0 = (int)Math.Round(fromY);
+        int sx1 = (int)Math.Round(toX);
+        int sy1 = (int)Math.Round(toY);
+
+        if (pid > 0 || windowId > 0)
+        {
+            IntPtr hWnd = ResolveHwnd(pid, windowId);
+            if (hWnd == IntPtr.Zero)
+            {
+                throw new Exception("Target window not found for pid=" + pid + ", window_id=" + windowId);
+            }
+            if (IsIconic(hWnd))
+            {
+                ShowWindow(hWnd, SW_RESTORE);
+                Thread.Sleep(120);
+            }
+            SetForegroundWindow(hWnd);
+            Thread.Sleep(40);
+            RECT rect;
+            if (!GetWindowRect(hWnd, out rect))
+            {
+                throw new Exception("GetWindowRect failed for window_id=" + hWnd.ToInt64());
+            }
+            sx0 = rect.Left + (int)Math.Round(fromX);
+            sy0 = rect.Top + (int)Math.Round(fromY);
+            sx1 = rect.Left + (int)Math.Round(toX);
+            sy1 = rect.Top + (int)Math.Round(toY);
+        }
+
+        uint downFlag = MOUSEEVENTF_LEFTDOWN;
+        uint upFlag = MOUSEEVENTF_LEFTUP;
+        if (string.Equals(button, "right", StringComparison.OrdinalIgnoreCase))
+        {
+            downFlag = MOUSEEVENTF_RIGHTDOWN;
+            upFlag = MOUSEEVENTF_RIGHTUP;
+        }
+        else if (string.Equals(button, "middle", StringComparison.OrdinalIgnoreCase))
+        {
+            downFlag = MOUSEEVENTF_MIDDLEDOWN;
+            upFlag = MOUSEEVENTF_MIDDLEUP;
+        }
+
+        int nSteps = Math.Max(1, Math.Min(200, steps));
+        int totalMs = Math.Max(0, Math.Min(10000, durationMs));
+        int sleepPerStep = Math.Max(1, totalMs / nSteps);
+
+        SetCursorPos(sx0, sy0);
+        Thread.Sleep(25);
+        mouse_event(downFlag, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(20);
+        for (int i = 1; i <= nSteps; i++)
+        {
+            double t = (double)i / (double)nSteps;
+            int cx = (int)Math.Round(sx0 + (sx1 - sx0) * t);
+            int cy = (int)Math.Round(sy0 + (sy1 - sy0) * t);
+            SetCursorPos(cx, cy);
+            Thread.Sleep(sleepPerStep);
+        }
+        mouse_event(upFlag, 0, 0, 0, UIntPtr.Zero);
+        return new int[] { sx0, sy0, sx1, sy1 };
     }
 
     private static INPUT MakeKeyInput(ushort vk, ushort scan, uint flags)
@@ -871,6 +946,8 @@ switch ($Action) {
       New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
     }
     $dims = [HubWin32Desktop]::CaptureToPng($TargetPid, $WindowId, $fullOut, $MaxDimension)
+    $sx = if ($dims[0] -gt 0) { [Math]::Round([double]$dims[2] / [double]$dims[0], 4) } else { 1.0 }
+    $sy = if ($dims[1] -gt 0) { [Math]::Round([double]$dims[3] / [double]$dims[1], 4) } else { 1.0 }
     $payload = [ordered]@{
       ok = $true
       backend = "win32-native-fallback"
@@ -879,6 +956,10 @@ switch ($Action) {
       height = $dims[1]
       originalWidth = $dims[2]
       originalHeight = $dims[3]
+      originX = $dims[4]
+      originY = $dims[5]
+      scaleX = $sx
+      scaleY = $sy
     }
     $payload | ConvertTo-Json -Depth 4 -Compress
   }
@@ -901,6 +982,21 @@ switch ($Action) {
       screenY = $pos[1]
       button = $Button
       count = $Count
+    }
+    $payload | ConvertTo-Json -Depth 4 -Compress
+  }
+  "drag" {
+    $pos = [HubWin32Desktop]::Drag($TargetPid, $WindowId, $X, $Y, $ToX, $ToY, $Button, $DurationMs, $Steps)
+    $payload = [ordered]@{
+      ok = $true
+      backend = "win32-native-fallback"
+      fromScreenX = $pos[0]
+      fromScreenY = $pos[1]
+      toScreenX = $pos[2]
+      toScreenY = $pos[3]
+      button = $Button
+      durationMs = $DurationMs
+      steps = $Steps
     }
     $payload | ConvertTo-Json -Depth 4 -Compress
   }

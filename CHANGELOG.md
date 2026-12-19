@@ -4,6 +4,22 @@ All notable changes to **Gemini Local Master Hub** are documented in this file.
 
 ---
 
+## [2.11.1] - 2026-12-19
+
+### Deep Multi-Pass Zero-Bug Hardening: Sandbox Guards, `ask-gemini-mcp` v0.2.3, Win32 Multi-Monitor & Permission Center UI (`68/68` Tests)
+- **Sandbox, Path Guard & Per-Client Isolation (`hub/security-core.mjs`, `hub/local-tools.mjs`, `hub/lib/system-inspect.mjs`, `hub/tools/agent-task-tools.mjs`, `hub/server.mjs`)**:
+  - Propagated `isSensitivePath` across `batch_search`, `project_diagnostics` (including `node_syntax`), `project_bootstrap`, and `system_inspect(dir_size)`; hardened `git_inspect` and `git_action` (`add -A` & `commit -a`) with `realpathSync` repo containment, OS-aware case folding, and dirty sensitive-file blocking.
+  - Enforced per-client `allowedRoots` containment and symlink guards across `list_antigravity_conversations`, `read_conversation_transcript`, `dispatch_agent(list_skills | read_skill)`, and dynamic default workspace/`cwd`; fixed `saveClientPermission` preserving `disableShell`, rejecting relative `allowedRoots`, and storing `["none"]` fail-closed when 0 tool groups are checked.
+  - Refined `assertSafeRegex` to allow small bounded quantifiers (such as IPv4/IPv6 patterns and `[+]` character classes) while continuing to block catastrophic nested/overlapping backtracking.
+- **`ask-gemini-mcp` v0.2.3 Reliability & Portability (`hub/ask-gemini-mcp.mjs`, `Dockerfile`)**:
+  - Resolved symlinked global npm bin entrypoints via `fs.realpathSync`; drained in-flight async RPC responses before exiting on `stdio` EOF; aligned `GEMINI_HUB_DATA_DIR` and auto-fell back receipt storage to `<workspace>/.gemini-hub-receipts` when outside `allowedRoots`; bounded total MCP wall-clock budget under 170s; returned exit code `1` on failed CLI `--result`; included `ask-gemini-mcp.mjs` in `Dockerfile`.
+- **Desktop Win32 Fallback, Cross-Platform Vision, Bridges & Mission Control UI (`hub/win32-desktop.ps1`, `hub/tools/desktop-tools.mjs`, `hub/lib/vision.mjs`, `hub/devtools-bridge.mjs`, `hub/cua-bridge.mjs`, `hub/mcp-hub.mjs`, `hub/oauth2.mjs`, `hub/admin-console.mjs`, `hub/run-all.mjs`)**:
+  - Upgraded Win32 desktop fallback with `VirtualScreen` multi-monitor capture, unique capture filenames, inline MCP image blocks, DPI/multi-monitor coordinate mapping, `desktop_drag` fallback, `tmp_captures` screenshot access for OCR/vision/template-match, and automatic 24h stale capture pruning (`pruneHubStorage`).
+  - Fixed JPEG `0xFF` fill-byte header parsing and added Linux/macOS Pillow/`sips` crop & resize in `vision.mjs`; added handshake timeouts & auto-recovery in `cua-bridge` and `devtools-bridge`; added `ngrok` host support in OAuth 2.1 and `bearerAuth` declaration for `dual`/`requireBearerHeader` in OpenAPI 3.1; added Antigravity 2.x `~/.gemini/config/mcp_config.json` discovery & `ask-gemini-mcp` recursion guard in `mcp_hub`; bound Windows/Linux sleep-prevention helpers to parent daemon PID; and rendered the visual **Permission Center** card in Mission Control.
+  - Synced `setup.ps1`, `setup.sh`, `start.sh`, `verify.mjs`, and `.gitattributes` LF line-ending rules.
+
+---
+
 ## [2.11.0] - 2026-12-17
 
 ### Reverse Delegation MCP Bridge (`ask-gemini-mcp`) & Companion Antigravity Plugin Ecosystem

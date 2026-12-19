@@ -281,7 +281,15 @@ export function createOAuth2Manager({ dataDir, getConfig, onAudit = () => {} } =
       ? String(cfg.publicDomain).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "").replace(/:\d+$/, "")
       : "";
     if (normDomain && hostname === normDomain) return true;
-    if (hostname.endsWith(".ts.net") || hostname.endsWith(".trycloudflare.com")) return true;
+    if (
+      hostname.endsWith(".ts.net") ||
+      hostname.endsWith(".trycloudflare.com") ||
+      hostname.endsWith(".ngrok-free.app") ||
+      hostname.endsWith(".ngrok-free.dev") ||
+      hostname.endsWith(".ngrok.app") ||
+      hostname.endsWith(".ngrok.dev") ||
+      hostname.endsWith(".ngrok.io")
+    ) return true;
     const extra = Array.isArray(cfg?.oauthAllowedPublicHosts) ? cfg.oauthAllowedPublicHosts : [];
     return extra.some((h) => String(h || "").trim().toLowerCase() === hostname);
   }

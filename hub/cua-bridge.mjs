@@ -7,8 +7,13 @@ import { sanitizeChildEnv } from "./mcp-hub.mjs";
 
 function defaultCuaPath() {
   if (process.env.CUA_DRIVER_PATH) return process.env.CUA_DRIVER_PATH;
-  const localAppData = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || "", "AppData", "Local");
-  return path.join(localAppData, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
+  const userHome = process.env.USERPROFILE || process.env.HOME || "";
+  const localAppData = process.env.LOCALAPPDATA || path.join(userHome, "AppData", "Local");
+  const primary = path.join(localAppData, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
+  if (fs.existsSync(primary)) return primary;
+  const alt = userHome ? path.join(userHome, ".cua-driver", "bin", process.platform === "win32" ? "cua-driver.exe" : "cua-driver") : "";
+  if (alt && fs.existsSync(alt)) return alt;
+  return primary;
 }
 
 let client = null;
@@ -108,10 +113,53 @@ async function ensureConnected() {
       console.error("[cua-bridge] transport error:", err?.message || err);
     };
 
+    const connectWithTimeout = (cli, tr, ms = 15000) => new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`cua-driver MCP handshake timed out after ${ms}ms`)), ms);
+      if (typeof t.unref === "function") t.unref();
+      cli.connect(tr).then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+    });
     try {
-      await nextClient.connect(nextTransport);
+      await connectWithTimeout(nextClient, nextTransport, 15000);
     } catch (connectErr) {
       nextTransport.close().catch(() => {});
+      if (socketToUse && configuredSocket === "auto") {
+        // Auto-detected socket may be stale; retry once in direct mode
+        recentStderr = "";
+        const directTransport = new StdioClientTransport({
+          command: configuredPath,
+          args: ["mcp"],
+          env: sanitizeChildEnv(),
+          stderr: "pipe"
+        });
+        if (directTransport.stderr) {
+          directTransport.stderr.on("data", (chunk) => {
+            recentStderr = (recentStderr + chunk.toString("utf8")).slice(-2048);
+          });
+        }
+        const directClient = new Client({ name: "gemini-local-master-hub-cua-bridge", version: "1.0.0" }, { capabilities: {} });
+        directTransport.onclose = () => {
+          if (transport === directTransport) {
+            client = null;
+            transport = null;
+            connectedVersion = null;
+            attachedSocket = null;
+          }
+        };
+        directTransport.onerror = (err) => console.error("[cua-bridge] transport error:", err?.message || err);
+        try {
+          await connectWithTimeout(directClient, directTransport, 15000);
+          client = directClient;
+          transport = directTransport;
+          connectedVersion = directClient.getServerVersion?.()?.version || "unknown";
+          attachedSocket = null;
+          console.error(`[cua-bridge] Connected to cua-driver ${connectedVersion} (direct runtime fallback after stale socket)`);
+          return client;
+        } catch (directErr) {
+          directTransport.close().catch(() => {});
+          const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-600)}` : "";
+          throw new Error(`${directErr?.message || directErr}${stderrNote}`);
+        }
+      }
       const stderrNote = recentStderr.trim() ? ` | stderr: ${recentStderr.trim().slice(-600)}` : "";
       throw new Error(`${connectErr?.message || connectErr}${stderrNote}`);
     }

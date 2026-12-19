@@ -34,10 +34,14 @@ export function registerAgentTaskTools(server, ctx) {
     taskProcesses,
     activeTaskCancels,
     tasks,
+    isSensitivePathSafe,
+    hasRestrictedClientRoots,
+    getEffectiveDefaultWorkspace,
     localMemorySafe,
     memorySync
   } = ctx;
   const config = new Proxy({}, { get: (_, prop) => getConfig()?.[prop] });
+  const resolveDefaultWs = () => (typeof getEffectiveDefaultWorkspace === "function" ? getEffectiveDefaultWorkspace() : DEFAULT_WORKSPACE);
 
   // 5. List all Antigravity conversations on this machine
   server.tool(
@@ -48,11 +52,14 @@ export function registerAgentTaskTools(server, ctx) {
     },
     async ({ limit }) => {
       audit("list_antigravity_conversations", { limit });
+      if (typeof hasRestrictedClientRoots === "function" && hasRestrictedClientRoots()) {
+        resolvePathSafe(BRAIN_DIR);
+      }
       if (!fs.existsSync(BRAIN_DIR)) {
         return { content: [{ type: "text", text: `Brain dir not found: ${BRAIN_DIR}` }], isError: true };
       }
       const dirs = fs.readdirSync(BRAIN_DIR, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && /^[0-9a-f-]{36}$/i.test(d.name))
+        .filter((d) => d.isDirectory() && !d.isSymbolicLink() && /^[0-9a-f-]{36}$/i.test(d.name))
         .map((d) => {
           const full = path.join(BRAIN_DIR, d.name);
           const stat = fs.statSync(full);
@@ -78,9 +85,16 @@ export function registerAgentTaskTools(server, ctx) {
       if (!isValidTaskId(conversationId)) {
         return { content: [{ type: "text", text: `Invalid conversationId: ${conversationId}` }], isError: true };
       }
-      const p = path.join(BRAIN_DIR, conversationId, ".system_generated", "logs", "transcript.jsonl");
+      const convDir = path.join(BRAIN_DIR, conversationId);
+      const p = path.join(convDir, ".system_generated", "logs", "transcript.jsonl");
+      if (typeof hasRestrictedClientRoots === "function" && hasRestrictedClientRoots()) {
+        resolvePathSafe(p);
+      }
       if (!fs.existsSync(p)) {
         return { content: [{ type: "text", text: `Transcript not found: ${p}` }], isError: true };
+      }
+      if (fs.lstatSync(convDir).isSymbolicLink() || fs.lstatSync(p).isSymbolicLink()) {
+        return { content: [{ type: "text", text: "Refusing to read symbolic-linked conversation transcript." }], isError: true };
       }
       const lines = readTailLinesSafe(p, tailLines);
       const joined = lines.join("\n");
@@ -95,7 +109,7 @@ export function registerAgentTaskTools(server, ctx) {
     "Dispatch a task asynchronously to local Antigravity (agy.exe). Automatically omits conflicting --effort when the selected model already embeds an effort suffix (e.g. -medium), and falls back from --mode auto to accept-edits on Windows builds without sandbox support. Note: mode='plan' exits after generating a plan (use accept-edits for autonomous execution).",
     {
       prompt: z.string().describe("Clear task instruction for Antigravity"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target project directory"),
+      workspaceDir: z.string().optional().describe("Target project directory"),
       tier: z.enum(["standard", "heavy"]).optional().default("standard").describe("standard = config.agyStandardModel; heavy = config.agyHeavyModel"),
       model: z.string().optional().describe("Optional explicit Antigravity model ID override"),
       mode: z.enum(["plan", "accept-edits", "auto"]).optional().default(supportsWindowsSandbox() ? "auto" : "accept-edits").describe("Execution mode ('accept-edits' recommended on Win10; 'plan' stops after outputting a plan)"),
@@ -109,7 +123,7 @@ export function registerAgentTaskTools(server, ctx) {
       if (reg?.entries?.agy && !reg.entries.agy.enabled) {
         return { content: [{ type: "text", text: "[dispatch_antigravity] Agent 'agy' is disabled in config.json -> agents.agy.enabled." }], isError: true };
       }
-      const resolvedDir = resolvePathSafe(workspaceDir);
+      const resolvedDir = resolvePathSafe(workspaceDir || resolveDefaultWs());
       const liveCfg = readFreshConfigSafe();
       audit("dispatch_antigravity", { workspaceDir: resolvedDir, tier, model: model || "(cfg)", mode, effort: effort || null, conversationId, timeoutSec, prompt: prompt.slice(0, 200) });
       return await launchAntigravityTask({ prompt, workspaceDir: resolvedDir, tier, model, mode, effort, fullPermissions, conversationId, timeoutSec, liveCfg });
@@ -122,7 +136,7 @@ export function registerAgentTaskTools(server, ctx) {
     "Dispatch a task asynchronously to local official Gemini CLI (supports Google OAuth login or GEMINI_API_KEY via geminiCliAuthMode='auto'|'oauth'|'api_key', with automatic JS bundle resolution and timeout circuit-breaker).",
     {
       prompt: z.string().describe("Prompt for Gemini CLI"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE),
+      workspaceDir: z.string().optional(),
       model: z.string().optional().describe("Optional Gemini model override (e.g. gemini-3.5-flash-lite)"),
       timeoutSec: z.number().int().min(15).max(900).optional().default(180).describe("Max runtime before automatic process-tree termination (default 180s)")
     },
@@ -131,7 +145,7 @@ export function registerAgentTaskTools(server, ctx) {
       if (reg?.entries?.gemini && !reg.entries.gemini.enabled) {
         return { content: [{ type: "text", text: "[dispatch_gemini_cli] Agent 'gemini' is disabled in config.json -> agents.gemini.enabled." }], isError: true };
       }
-      const resolvedDir = resolvePathSafe(workspaceDir);
+      const resolvedDir = resolvePathSafe(workspaceDir || resolveDefaultWs());
       const liveCfg = readFreshConfigSafe();
       audit("dispatch_gemini_cli", { workspaceDir: resolvedDir, model: model || liveCfg.geminiCliDefaultModel || "(cli-default)", timeoutSec, prompt: prompt.slice(0, 200) });
       return await launchGeminiCliTask({ prompt, workspaceDir: resolvedDir, model, timeoutSec, liveCfg });
@@ -146,14 +160,18 @@ export function registerAgentTaskTools(server, ctx) {
       action: z.enum(["list", "run", "list_skills", "read_skill"]).default("list").describe("'list' agents, 'run' an async task, 'list_skills' local SKILL.md skills, 'read_skill' by skill name"),
       agent: z.string().optional().describe("Agent ID from action='list' (required when action='run'); skill name when action='read_skill'"),
       prompt: z.string().optional().describe("Task prompt for the agent (required when action='run')"),
-      workspaceDir: z.string().optional().default(DEFAULT_WORKSPACE).describe("Target workspace directory"),
+      workspaceDir: z.string().optional().describe("Target workspace directory"),
       model: z.string().optional().describe("Optional model override for the chosen agent"),
       timeoutSec: z.number().int().min(15).max(1800).optional().describe("Optional timeout override in seconds"),
       extraArgs: z.array(z.string()).max(12).optional().describe("Optional extra CLI flags (only honored when allowExtraArgs=true for that agent in config.json)")
     },
     async ({ action, agent, prompt, workspaceDir, model, timeoutSec, extraArgs }) => {
       if (action === "list_skills" || action === "read_skill") {
-        const rawSkills = collectLocalSkills(readFreshConfigSafe());
+        const restrictedClient = typeof hasRestrictedClientRoots === "function" && hasRestrictedClientRoots();
+        const rawSkills = collectLocalSkills(readFreshConfigSafe()).filter((s) => {
+          if (!restrictedClient) return true;
+          try { resolvePathSafe(s.path); return true; } catch { return false; }
+        });
         const deriveSourceLabel = (srcDir) => {
           const norm = String(srcDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
           const parts = norm.split("/").filter(Boolean);
@@ -195,7 +213,19 @@ export function registerAgentTaskTools(server, ctx) {
         if (!hit) {
           return { content: [{ type: "text", text: `Skill '${wanted}' not found. Call dispatch_agent(action='list_skills') first.` }], isError: true };
         }
-        const body = fs.readFileSync(hit.path, "utf8");
+        let realSkillPath = hit.path;
+        try {
+          if (fs.lstatSync(hit.path).isSymbolicLink()) {
+            return { content: [{ type: "text", text: "Refusing to read symbolic-linked SKILL.md." }], isError: true };
+          }
+          realSkillPath = fs.realpathSync(hit.path);
+        } catch (err) {
+          return { content: [{ type: "text", text: `Skill file unreadable: ${err?.message || err}` }], isError: true };
+        }
+        if (path.basename(realSkillPath).toLowerCase() !== "skill.md") {
+          return { content: [{ type: "text", text: "Invalid SKILL.md target." }], isError: true };
+        }
+        const body = fs.readFileSync(realSkillPath, "utf8");
         const cap = 16000;
         const altMatches = exactNameMatches.length > 1 && exactNameMatches[0] === hit
           ? exactNameMatches.slice(1).map((s) => s.id)
@@ -262,7 +292,7 @@ export function registerAgentTaskTools(server, ctx) {
         };
       }
 
-      const resolvedDir = resolvePathSafe(workspaceDir);
+      const resolvedDir = resolvePathSafe(workspaceDir || resolveDefaultWs());
       const effectiveTimeout = timeoutSec || entry.timeoutSec || 300;
       const resolvedModel = (model && model.trim()) || entry.defaultModel || "";
       audit("dispatch_agent", { action: "run", agent: agentId, workspaceDir: resolvedDir, model: resolvedModel || "(default)", timeoutSec: effectiveTimeout, prompt: prompt.slice(0, 200) });
